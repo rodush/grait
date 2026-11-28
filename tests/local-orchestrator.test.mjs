@@ -59,6 +59,7 @@ function fixture({
   const comments = new Map();
   const blockers = new Map([[1, []]]);
   const requests = [];
+  const openClaimPulls = [];
   const publishedReviews = [];
   const linkedReviewPulls = new Map();
   const reviewPulls = new Map();
@@ -169,6 +170,7 @@ function fixture({
       throw new Error(`Unsupported local API operation: ${method} ${path}`);
     },
     async list(path, key) {
+      if (path.startsWith(`repos/${repo}/pulls?`)) return openClaimPulls;
       const checks = path.match(
         /^repos\/acme\/service\/commits\/([a-f0-9]{40})\/check-runs(?:\?|$)/,
       );
@@ -276,6 +278,7 @@ function fixture({
     requests,
     moves,
     comments,
+    openClaimPulls,
     publishedReviews,
     linkedReviewPulls,
     reviewPulls,
@@ -328,6 +331,127 @@ test("local claiming rejects stale scope and native blocker-set changes", async 
   ]);
   await assert.rejects(() => g.orchestrator.claim(1));
   assert.equal(g.item.status, g.config.statuses.ready);
+});
+
+test("a stale In Progress claim points to scope recovery", async () => {
+  const f = fixture();
+  await f.orchestrator.ready(1, f.assessment());
+  await f.orchestrator.claim(1);
+  f.issue.body = "Corrected acceptance criteria";
+
+  await assert.rejects(() => f.newOrchestrator().claim(1), /rescope/);
+  assert.equal(f.item.status, f.config.statuses.inProgress);
+});
+
+test("scope recovery rebinds the same In Progress claim and invalidates its Green handoff", async () => {
+  const f = fixture();
+  assert.equal(typeof f.orchestrator.rescope, "function");
+  await f.orchestrator.ready(1, f.assessment());
+  const original = await f.orchestrator.claim(1);
+  const { state } = await f.orchestrator.ledger.load(1);
+  const oldGreen = {
+    issue: 1,
+    branch: original.branch,
+    phase: "review",
+    owner: "reviewer",
+    head,
+    acceptanceDigest: original.digest,
+  };
+  state.tdd = oldGreen;
+  await f.orchestrator.ledger.save(1);
+  const movesBeforeRecovery = f.moves.slice();
+
+  f.issue.body = "Corrected acceptance criteria";
+  const revised = f.assessment();
+  f.pull.draft = true;
+  f.openClaimPulls.push(f.pull);
+  await f.newOrchestrator().rescope(1, revised);
+
+  const resumed = f.newOrchestrator();
+  const recovered = await resumed.claim(1);
+  assert.equal(recovered.issue, original.issue);
+  assert.equal(recovered.branch, original.branch);
+  assert.equal(recovered.digest, revised.digest);
+  assert.notEqual(recovered.digest, original.digest);
+  assert.equal(f.item.status, f.config.statuses.inProgress);
+  assert.deepEqual(f.moves, movesBeforeRecovery);
+
+  const { state: recoveredState } = await resumed.ledger.load(1);
+  assert.equal(recoveredState.triage.digest, revised.digest);
+  assert.equal(recoveredState.triagedDigest, revised.digest);
+  assert.equal(recoveredState.tdd, undefined);
+
+  const newHandoff = { ...oldGreen, acceptanceDigest: revised.digest };
+  recoveredState.tdd = newHandoff;
+  await resumed.ledger.save(1);
+  const savedLedger = f.comments.get(1)[0].body;
+  await assert.rejects(() => f.newOrchestrator().rescope(1, revised));
+  assert.equal(f.comments.get(1)[0].body, savedLedger);
+});
+
+test("scope recovery accepts a changed native blocker set after all blockers complete", async () => {
+  const f = fixture();
+  assert.equal(typeof f.orchestrator.rescope, "function");
+  await f.orchestrator.ready(1, f.assessment());
+  const original = await f.orchestrator.claim(1);
+  const blocker = {
+    number: 2,
+    repository_url: "https://api.github.com/repos/acme/service",
+    state: "open",
+  };
+  f.blockers.set(1, [blocker]);
+  const revised = f.assessment({ blockers: ["acme/service#2"] });
+  const savedLedger = f.comments.get(1)[0].body;
+
+  await assert.rejects(() => f.newOrchestrator().rescope(1, revised));
+  assert.equal(f.comments.get(1)[0].body, savedLedger);
+
+  blocker.state = "closed";
+  blocker.state_reason = "completed";
+  await f.newOrchestrator().rescope(1, revised);
+  assert.equal((await f.newOrchestrator().claim(1)).branch, original.branch);
+  const { state } = await f.newOrchestrator().ledger.load(1);
+  assert.deepEqual(state.triage.blockers, revised.blockers);
+});
+
+test("scope recovery leaves active state intact when its prerequisites fail", async () => {
+  const f = fixture();
+  assert.equal(typeof f.orchestrator.rescope, "function");
+  const oldAssessment = f.assessment();
+  await f.orchestrator.ready(1, oldAssessment);
+  await f.orchestrator.claim(1);
+  f.issue.title = "Corrected feature scope";
+  const revised = f.assessment();
+  const savedLedger = f.comments.get(1)[0].body;
+  const savedMoves = f.moves.slice();
+
+  for (const invalid of [
+    oldAssessment,
+    f.assessment({ ready: false }),
+    f.assessment({ blockers: ["acme/service#2"] }),
+  ]) {
+    await assert.rejects(() => f.newOrchestrator().rescope(1, invalid));
+  }
+
+  f.issue.labels = [{ name: f.config.labels.paused }];
+  await assert.rejects(() => f.newOrchestrator().rescope(1, revised));
+  f.issue.labels = [];
+  f.item.status = f.config.statuses.review;
+  await assert.rejects(() => f.newOrchestrator().rescope(1, revised));
+  f.item.status = f.config.statuses.inProgress;
+  f.openClaimPulls.push(f.pull);
+  await assert.rejects(() => f.newOrchestrator().rescope(1, revised));
+  f.openClaimPulls.pop();
+  assert.equal(f.comments.get(1)[0].body, savedLedger);
+  assert.deepEqual(f.moves, savedMoves);
+
+  const { state } = await f.orchestrator.ledger.load(1);
+  state.pendingClaim = { id: "uncertain-claim", digest: oldAssessment.digest };
+  await f.orchestrator.ledger.save(1);
+  const pendingLedger = f.comments.get(1)[0].body;
+  await assert.rejects(() => f.newOrchestrator().rescope(1, revised));
+  assert.equal(f.comments.get(1)[0].body, pendingLedger);
+  assert.deepEqual(f.moves, savedMoves);
 });
 
 test("local readiness keeps a blocked issue in Backlog until its dependencies complete", async () => {
