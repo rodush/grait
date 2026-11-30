@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
+import { registerHooks } from "node:module";
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { issueDigest } from "../scripts/lib/policy.mjs";
 import { tmpdir } from "node:os";
@@ -59,6 +60,7 @@ function fixture({
   const comments = new Map();
   const blockers = new Map([[1, []]]);
   const requests = [];
+  const openClaimPulls = [];
   const publishedReviews = [];
   const linkedReviewPulls = new Map();
   const reviewPulls = new Map();
@@ -169,6 +171,7 @@ function fixture({
       throw new Error(`Unsupported local API operation: ${method} ${path}`);
     },
     async list(path, key) {
+      if (path.startsWith(`repos/${repo}/pulls?`)) return openClaimPulls;
       const checks = path.match(
         /^repos\/acme\/service\/commits\/([a-f0-9]{40})\/check-runs(?:\?|$)/,
       );
@@ -276,6 +279,7 @@ function fixture({
     requests,
     moves,
     comments,
+    openClaimPulls,
     publishedReviews,
     linkedReviewPulls,
     reviewPulls,
@@ -328,6 +332,244 @@ test("local claiming rejects stale scope and native blocker-set changes", async 
   ]);
   await assert.rejects(() => g.orchestrator.claim(1));
   assert.equal(g.item.status, g.config.statuses.ready);
+});
+
+test("a stale In Progress claim points to scope recovery", async () => {
+  const f = fixture();
+  await f.orchestrator.ready(1, f.assessment());
+  await f.orchestrator.claim(1);
+  f.issue.body = "Corrected acceptance criteria";
+
+  await assert.rejects(() => f.newOrchestrator().claim(1), /rescope/);
+  assert.equal(f.item.status, f.config.statuses.inProgress);
+});
+
+test("scope recovery rebinds the same In Progress claim and invalidates its Green handoff", async () => {
+  const f = fixture();
+  assert.equal(typeof f.orchestrator.rescope, "function");
+  await f.orchestrator.ready(1, f.assessment());
+  const original = await f.orchestrator.claim(1);
+  const { state } = await f.orchestrator.ledger.load(1);
+  const oldGreen = {
+    issue: 1,
+    branch: original.branch,
+    phase: "review",
+    owner: "reviewer",
+    head,
+    acceptanceDigest: original.digest,
+  };
+  state.tdd = oldGreen;
+  await f.orchestrator.ledger.save(1);
+  const movesBeforeRecovery = f.moves.slice();
+
+  f.issue.body = "Corrected acceptance criteria";
+  const revised = f.assessment();
+  f.pull.draft = true;
+  f.openClaimPulls.push(f.pull);
+  await f.newOrchestrator().rescope(1, revised);
+
+  const resumed = f.newOrchestrator();
+  const recovered = await resumed.claim(1);
+  assert.equal(recovered.issue, original.issue);
+  assert.equal(recovered.branch, original.branch);
+  assert.equal(recovered.digest, revised.digest);
+  assert.notEqual(recovered.digest, original.digest);
+  assert.equal(f.item.status, f.config.statuses.inProgress);
+  assert.deepEqual(f.moves, movesBeforeRecovery);
+
+  const { state: recoveredState } = await resumed.ledger.load(1);
+  assert.equal(recoveredState.triage.digest, revised.digest);
+  assert.equal(recoveredState.triagedDigest, revised.digest);
+  assert.equal(recoveredState.tdd, undefined);
+
+  f.pull.draft = false;
+  await assert.rejects(() => f.newOrchestrator().sync(7), /Green evidence/);
+  assert.equal(f.item.status, f.config.statuses.inProgress);
+
+  recoveredState.tdd = oldGreen;
+  await resumed.ledger.save(1);
+  await assert.rejects(() => f.newOrchestrator().sync(7), /Green evidence/);
+  assert.equal(f.item.status, f.config.statuses.inProgress);
+
+  recoveredState.tdd = { ...oldGreen, acceptanceDigest: revised.digest };
+  await resumed.ledger.save(1);
+  const savedLedger = f.comments.get(1)[0].body;
+  await assert.rejects(() => f.newOrchestrator().rescope(1, revised));
+  assert.equal(f.comments.get(1)[0].body, savedLedger);
+  assert.equal((await f.newOrchestrator().sync(7)).status, f.config.statuses.review);
+});
+
+test("scope recovery verifies revised tests after an interrupted Red handoff", async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), "grait-rescope-test-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const git = (...args) =>
+    execFileSync("git", args, {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  git("init", "--initial-branch=agent/issue-1");
+  git("config", "user.name", "Recovery Test");
+  git("config", "user.email", "recovery@example.test");
+  git("config", "commit.gpgsign", "false");
+
+  const store = { release() {} };
+  const f = fixture({ store });
+  const testFile = "tests/outcome.test.mjs";
+  const expectedPath = join(cwd, ".git", "expected.json");
+  Object.assign(f.config, {
+    allowedWritePaths: ["tests/**", "outcome.mjs"],
+    protectedPaths: [],
+    tdd: {
+      ...f.config.tdd,
+      testPatterns: ["tests/*.test.mjs"],
+      implementationPaths: ["outcome.mjs"],
+      runner: { command: [process.execPath, "{nodeAdapter}", "{testFiles}"] },
+    },
+  });
+
+  await mkdir(join(cwd, "tests"));
+  await writeFile(join(cwd, "outcome.mjs"), "export const outcome = 1;\n");
+  async function commitTest(name, expected) {
+    await writeFile(
+      join(cwd, testFile),
+      `import { strictEqual } from "node:assert";
+import test from "node:test";
+import { outcome } from "../outcome.mjs";
+test(${JSON.stringify(name)}, () => strictEqual(outcome, ${expected}));
+`,
+    );
+    git("add", testFile);
+    git("commit", "-m", name);
+    await writeFile(expectedPath, JSON.stringify([`${testFile}::${name}`]));
+    return git("rev-parse", "HEAD");
+  }
+  git("add", "outcome.mjs");
+  const passingBaseline = await commitTest("Original passing behavior", 1);
+
+  // Substitute the live GitHub context while exercising the CLI against real committed snapshots.
+  const cli = pathToFileURL(resolve(sourceRoot, "scripts/orchestrator.mjs"));
+  const contextKey = "grait.scope-recovery.test-context";
+  const hook = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (context.parentURL === cli.href && specifier === "./lib/local-context.mjs") {
+        const source = `export const localContext = async () => globalThis[Symbol.for("${contextKey}")];`;
+        return {
+          shortCircuit: true,
+          url: `data:text/javascript,${encodeURIComponent(source)}`,
+        };
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+  const { orchestratorMain } = await import(cli);
+  hook.deregister();
+  globalThis[Symbol.for(contextKey)] = {
+    ...f,
+    repo,
+    writerId: 10101,
+    reviewerId: 10102,
+    store,
+  };
+  const initialCwd = process.cwd();
+  const initialArgv = process.argv;
+  const output = t.mock.method(console, "log", () => {});
+  async function run(...args) {
+    process.argv = [process.execPath, fileURLToPath(cli), ...args, "--issue", "1"];
+    await orchestratorMain();
+  }
+
+  await f.orchestrator.ready(1, f.assessment());
+  await f.orchestrator.claim(1);
+  process.chdir(cwd);
+  try {
+    await run("worktree");
+    const interruptedRed = await commitTest("Superseded acceptance", 2);
+    await run("verify", "--phase", "red", "--expected", expectedPath);
+
+    f.issue.body = "Revised acceptance criteria";
+    await writeFile(join(cwd, ".git", "triage.json"), JSON.stringify(f.assessment()));
+    await run("rescope", "--file", join(cwd, ".git", "triage.json"));
+    await run("worktree");
+    assert.equal(git("rev-parse", "HEAD"), interruptedRed);
+
+    const revisedRed = await commitTest("Revised acceptance", 3);
+    await assert.doesNotReject(() => run("verify", "--phase", "red", "--expected", expectedPath));
+    const { state } = await f.newOrchestrator().ledger.load(1);
+    assert.equal(state.tdd.baseline, passingBaseline);
+    assert.equal(state.tdd.head, revisedRed);
+    assert.equal(state.tdd.acceptanceDigest, f.assessment().digest);
+  } finally {
+    output.mock.restore();
+    process.argv = initialArgv;
+    process.chdir(initialCwd);
+    delete globalThis[Symbol.for(contextKey)];
+  }
+});
+
+test("scope recovery accepts a changed native blocker set after all blockers complete", async () => {
+  const f = fixture();
+  assert.equal(typeof f.orchestrator.rescope, "function");
+  await f.orchestrator.ready(1, f.assessment());
+  const original = await f.orchestrator.claim(1);
+  const blocker = {
+    number: 2,
+    repository_url: "https://api.github.com/repos/acme/service",
+    state: "open",
+  };
+  f.blockers.set(1, [blocker]);
+  const revised = f.assessment({ blockers: ["acme/service#2"] });
+  const savedLedger = f.comments.get(1)[0].body;
+
+  await assert.rejects(() => f.newOrchestrator().rescope(1, revised));
+  assert.equal(f.comments.get(1)[0].body, savedLedger);
+
+  blocker.state = "closed";
+  blocker.state_reason = "completed";
+  await f.newOrchestrator().rescope(1, revised);
+  assert.equal((await f.newOrchestrator().claim(1)).branch, original.branch);
+  const { state } = await f.newOrchestrator().ledger.load(1);
+  assert.deepEqual(state.triage.blockers, revised.blockers);
+});
+
+test("scope recovery leaves active state intact when its prerequisites fail", async () => {
+  const f = fixture();
+  assert.equal(typeof f.orchestrator.rescope, "function");
+  const oldAssessment = f.assessment();
+  await f.orchestrator.ready(1, oldAssessment);
+  await f.orchestrator.claim(1);
+  f.issue.title = "Corrected feature scope";
+  const revised = f.assessment();
+  const savedLedger = f.comments.get(1)[0].body;
+  const savedMoves = f.moves.slice();
+
+  for (const invalid of [
+    oldAssessment,
+    f.assessment({ ready: false }),
+    f.assessment({ blockers: ["acme/service#2"] }),
+  ]) {
+    await assert.rejects(() => f.newOrchestrator().rescope(1, invalid));
+  }
+
+  f.issue.labels = [{ name: f.config.labels.paused }];
+  await assert.rejects(() => f.newOrchestrator().rescope(1, revised));
+  f.issue.labels = [];
+  f.item.status = f.config.statuses.review;
+  await assert.rejects(() => f.newOrchestrator().rescope(1, revised));
+  f.item.status = f.config.statuses.inProgress;
+  f.openClaimPulls.push(f.pull);
+  await assert.rejects(() => f.newOrchestrator().rescope(1, revised));
+  f.openClaimPulls.pop();
+  assert.equal(f.comments.get(1)[0].body, savedLedger);
+  assert.deepEqual(f.moves, savedMoves);
+
+  const { state } = await f.orchestrator.ledger.load(1);
+  state.pendingClaim = { id: "uncertain-claim", digest: oldAssessment.digest };
+  await f.orchestrator.ledger.save(1);
+  const pendingLedger = f.comments.get(1)[0].body;
+  await assert.rejects(() => f.newOrchestrator().rescope(1, revised));
+  assert.equal(f.comments.get(1)[0].body, pendingLedger);
+  assert.deepEqual(f.moves, savedMoves);
 });
 
 test("local readiness keeps a blocked issue in Backlog until its dependencies complete", async () => {

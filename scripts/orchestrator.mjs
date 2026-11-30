@@ -4,7 +4,7 @@ import { parseArgs } from "node:util";
 import { readFile, mkdir } from "node:fs/promises";
 import { resolve, join, dirname } from "node:path";
 import { command, withoutCredentials, requireSubscription } from "./lib/setup-process.mjs";
-import { LocalOrchestrator } from "./lib/orchestrator.mjs";
+import { hasCurrentGreen, LocalOrchestrator } from "./lib/orchestrator.mjs";
 import { localContext } from "./lib/local-context.mjs";
 import { harnessArguments } from "./lib/harness-runtime.mjs";
 import { resolveRoleProfile } from "./lib/role-profiles.mjs";
@@ -46,7 +46,7 @@ export async function orchestratorMain() {
   const task = positionals[0] || "start";
   if (values.help) {
     console.log(
-      "Local GRAIT orchestrator\n\nstart                         Launch the native subscription-backed harness\nready --issue N --file JSON    Accept current triage against native blockers\nclaim --issue N                Reserve one of five Project story slots\nworktree --issue N             Prepare/reuse the claimed issue branch\nworker --issue N --role test|implement|fix  Launch a native session at that worktree\nverify --issue N --phase red|green [--expected FILE]  Verify committed snapshots and hand off\nhandoff --issue N --reason TEXT   Return test ownership for a correction\nnext --issue N --pr N [--ci]   Start a review-driven fix or recover from required CI failure\nready-pr --pr N                Mark the exact Green head ready for review\nreview --pr N --file JSON      Publish exact-head review using the reviewer App\nsync --pr N                   Update Project status; Done requires a merged PR\nstatus                        Show the Project queue\n\nUse one orchestrator host per Project. See docs/operations.md.",
+      "Local GRAIT orchestrator\n\nstart                         Launch the native subscription-backed harness\nready --issue N --file JSON    Accept current triage against native blockers\nrescope --issue N --file JSON  Accept changed scope for an In Progress claim\nclaim --issue N                Reserve one of five Project story slots\nworktree --issue N             Prepare/reuse the claimed issue branch\nworker --issue N --role test|implement|fix  Launch a native session at that worktree\nverify --issue N --phase red|green [--expected FILE]  Verify committed snapshots and hand off\nhandoff --issue N --reason TEXT   Return test ownership for a correction\nnext --issue N --pr N [--ci]   Start a review-driven fix or recover from required CI failure\nready-pr --pr N                Mark the exact Green head ready for review\nreview --pr N --file JSON      Publish exact-head review using the reviewer App\nsync --pr N                   Update Project status; Done requires a merged PR\nstatus                        Show the Project queue\n\nUse one orchestrator host per Project. See docs/operations.md.",
     );
     return;
   }
@@ -54,6 +54,7 @@ export async function orchestratorMain() {
     ![
       "start",
       "ready",
+      "rescope",
       "claim",
       "worktree",
       "worker",
@@ -105,6 +106,8 @@ export async function orchestratorMain() {
     throw new Error(
       "--setup-review only publishes an operator-authorized setup review; it cannot start agent work",
     );
+  if (task === "rescope" && (!values.issue || values.pr || !values.file))
+    throw new Error("Use rescope --issue N --file with the current ready triage JSON");
   const context = await localContext({
     reviewer: task === "review",
     setupReview: values["setup-review"],
@@ -120,7 +123,7 @@ export async function orchestratorMain() {
         title: item.content?.title,
         status: item.status,
       }));
-    else if (task === "ready" || task === "review") {
+    else if (["ready", "rescope", "review"].includes(task)) {
       if (!values.file) throw new Error("Provide --file with the triage assessment or review JSON");
       result = await orchestrator[task](number, JSON.parse(await readFile(values.file, "utf8")));
     } else if (["verify", "handoff", "next"].includes(task)) {
@@ -259,10 +262,7 @@ export async function orchestratorMain() {
       if (!match) throw new Error("PR must link its claimed issue with Closes #N");
       await orchestrator.claim(Number(match[1]));
       const { state } = await orchestrator.ledger.load(Number(match[1]));
-      if (
-        state.triage?.tdd?.required !== false &&
-        (state.tdd?.phase !== "review" || state.tdd.head !== pr.head.sha)
-      )
+      if (state.triage?.tdd?.required !== false && !hasCurrentGreen(state, pr.head.sha))
         throw new Error("Independent Green evidence for this exact PR head is required");
       if (pr.draft)
         await context.api.graphql(
@@ -299,14 +299,27 @@ export async function orchestratorMain() {
       let target = path;
       if (existing) target = existing.split("\n")[0].slice("worktree ".length);
       else {
-        const repository = await context.api.request(`repos/${context.repo}`);
-        await command(
+        const localBranch = await command(
           "git",
-          ["fetch", `https://github.com/${context.repo}.git`, repository.default_branch],
-          { env: withoutCredentials() },
+          ["show-ref", "--verify", "--quiet", `refs/heads/${claim.branch}`],
+          {
+            allowFailure: true,
+          },
         );
+        if (![0, 1].includes(localBranch.code))
+          throw new Error("Cannot verify the local issue branch");
         await mkdir(dirname(path), { recursive: true });
-        await command("git", ["worktree", "add", "-b", claim.branch, path, "FETCH_HEAD"]);
+        if (localBranch.code === 0) {
+          await command("git", ["worktree", "add", path, claim.branch]);
+        } else {
+          const repository = await context.api.request(`repos/${context.repo}`);
+          await command(
+            "git",
+            ["fetch", `https://github.com/${context.repo}.git`, repository.default_branch],
+            { env: withoutCredentials() },
+          );
+          await command("git", ["worktree", "add", "-b", claim.branch, path, "FETCH_HEAD"]);
+        }
       }
       result = {
         ...claim,
@@ -314,13 +327,27 @@ export async function orchestratorMain() {
         head: (await command("git", ["rev-parse", "HEAD"], { cwd: target })).stdout.trim(),
       };
       if (!state.tdd && state.triage?.tdd?.required !== false) {
-        state.tdd = createHandoff({
+        if ((await command("git", ["status", "--porcelain"], { cwd: target })).stdout.trim())
+          throw new Error("Commit the previous owner's changes before starting a tester handoff");
+        const handoff = createHandoff({
           issue: number,
           branch: claim.branch,
           head: result.head,
-          baseline: result.head,
+          baseline: state.scopeRecoveryBaseline ?? result.head,
           acceptanceDigest: claim.digest,
         });
+        if (
+          handoff.baseline !== result.head &&
+          (
+            await command("git", ["merge-base", "--is-ancestor", handoff.baseline, result.head], {
+              cwd: target,
+              allowFailure: true,
+            })
+          ).code !== 0
+        )
+          throw new Error("Reconcile the issue branch with the recovered test baseline");
+        state.tdd = handoff;
+        delete state.scopeRecoveryBaseline;
         await orchestrator.ledger.save(number);
       }
       if (task === "worker") {

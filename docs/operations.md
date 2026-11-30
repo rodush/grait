@@ -170,6 +170,23 @@ The ledger preserves review rounds, exact heads, claims, pending intentions, and
 
 For a test correction use the explicit [handoff](tdd.md#test-corrections). For interrupted setup, a failed configuration push, or host migration follow [installation recovery](installation.md#resume-remote-hosts-and-credentials). A lock in `<git-common-dir>/grait-setup/lock` is exclusive. Inspect it and confirm its recorded process has stopped before removing a stale lock.
 
+### Recover an In Progress claim after a scope change
+
+If a claimed issue's title, body, or native blocking dependencies change while it is In Progress, stop the previous worker in its harness and confirm it has relinquished the worktree. Preserve its changes as commits and leave the worktree clean. A remaining worker reservation or unresolved operation needs reconciliation before recovery.
+
+Prepare fresh [triage JSON](#triage-and-claim) with the current issue digest, the current native blocker references, and `ready: true`. Complete the updated checklist, resolve open questions, and wait for every blocking dependency to complete. If the claim has a PR, it must still be an open draft on the issue branch with `Closes #123` for this example. Resolve issue and PR pauses before continuing.
+
+```sh
+grait orchestrator rescope --issue 123 --file /tmp/updated-triage.json
+grait orchestrator worktree --issue 123
+```
+
+Recovery keeps the In Progress reservation, branch, and existing commits. It discards the old TDD handoff and its Red and Green evidence. The worktree command gives the tester ownership at the current committed head and carries forward the previous passing baseline for verification. For an unfinished cycle this is its original baseline, even if the branch already contains failing tests. After a completed cycle the latest verified Green head becomes the baseline. The tester covers the revised scope and the orchestrator verifies fresh Red and Green. Follow the reasoned triage exemption if the updated assessment declares one. Push the accepted revision and use `grait orchestrator ready-pr --pr 456` to promote an existing draft after validation. Open a ready-for-review PR through the usual publisher if the issue has no PR.
+
+Repeating recovery with unchanged scope leaves the current handoff intact. Once the issue enters Review or the PR is ready, use the [review and fix workflow](workflow.md#review-and-fixes) or obtain operator reconciliation before continuing.
+
+### Reconcile an interrupted publication
+
 If a claimed story's writer publication was interrupted, preserve the clean committed worktree and compare its head with the remote issue branch. Check for a PR before retrying creation:
 
 ```sh
