@@ -22,6 +22,7 @@ import {
 import { setupWarning } from "../scripts/lib/bootstrap.mjs";
 import { confirmSetup } from "./setup-terminal.mjs";
 
+/** Renders the planned installation changes for operator review. */
 export function renderInstallationPlan(plan) {
   return (
     plan.changes
@@ -32,14 +33,18 @@ export function renderInstallationPlan(plan) {
               ? ""
               : before
                   .split("\n")
-                  .map((line) => `-${line}`)
+                  .map(
+                    (line) => `-${line}`,
+                  )
                   .join("\n") + "\n"
           }${
             after === null
               ? ""
               : after
                   .split("\n")
-                  .map((line) => `+${line}`)
+                  .map(
+                    (line) => `+${line}`,
+                  )
                   .join("\n")
           }`,
       )
@@ -47,6 +52,7 @@ export function renderInstallationPlan(plan) {
   );
 }
 
+/** Builds Git arguments for fetching the requested revision. */
 function selectedRevisionArgs(args, revision) {
   const forwarded = [];
   for (let index = 0; index < args.length; index++) {
@@ -57,6 +63,7 @@ function selectedRevisionArgs(args, revision) {
   return [...forwarded, "--revision", revision];
 }
 
+/** Runs initialization using the selected repository and harness. */
 async function runSelectedInit(root, selector, args) {
   const stage = await privateStagingDirectory(root, "grait-init-");
   try {
@@ -72,9 +79,12 @@ async function runSelectedInit(root, selector, args) {
   }
 }
 
+/** Summarizes the inputs inferred for installation. */
 function summarizeInputs(options) {
   const savedApps = Object.entries(options.state.apps)
-    .filter(([, value]) => value.installed)
+    .filter(
+      ([, value]) => value.installed,
+    )
     .map(([role]) => role);
   const project =
     options.projectSummary ??
@@ -105,6 +115,7 @@ function summarizeInputs(options) {
   );
 }
 
+/** Runs the installation workflow for the selected target repository. */
 export async function runInstallation({ command: operation, args, cwd, version }) {
   const initOptions = {
     plan: { type: "boolean" },
@@ -228,12 +239,17 @@ export async function runInstallation({ command: operation, args, cwd, version }
   if (values.plan || unchanged) return 0;
   const additions = options.maintainers.filter(
     (login) =>
-      !options.knownMaintainers.some((known) => known.toLowerCase() === login.toLowerCase()),
+      !options.knownMaintainers.some(
+        (known) =>
+          known.toLowerCase() === login.toLowerCase(),
+      ),
   );
   if (additions.length) {
     await confirmSetup(
       "Confirm the proposed maintainer access for " +
-        additions.map((login) => "@" + login).join(", ") +
+        additions
+          .map((login) => "@" + login)
+          .join(", ") +
         ".",
       values.yes,
     );
@@ -249,12 +265,14 @@ export async function runInstallation({ command: operation, args, cwd, version }
     revision: plan.revision,
     preview: plan.changes,
     pendingRecovery: plan.pendingRecovery,
-    onRecoveredPlan: async (recoveredPlan) => {
+    onRecoveredPlan: /** Reports that installation recovered a previously staged plan. */ async (
+      recoveredPlan,
+    ) => {
       console.log("\n" + renderInstallationPlan(recoveredPlan));
       if (recoveredPlan.changes.length)
         await confirmSetup("Apply this plan and provision the local workflow?", values.yes);
     },
-    onPlan: async (finalPlan) => {
+    onPlan: /** Reports the plan before applying installation changes. */ async (finalPlan) => {
       console.log("\n" + renderInstallationPlan(finalPlan));
       await confirmSetup("Apply this complete configuration to the worktree?", values.yes);
     },

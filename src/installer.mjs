@@ -24,8 +24,10 @@ import { resolveInstallRevision } from "./installation-revision.mjs";
 const configPath = "workflow.config.json";
 const ownersPath = ".github/CODEOWNERS";
 const workflowPath = `.github/workflows/${installerWorkflow}`;
-const serialize = (value) => `${JSON.stringify(value, null, 2)}\n`;
+const serialize = /** Serializes the value into the required persisted format. */ (value) =>
+  `${JSON.stringify(value, null, 2)}\n`;
 
+/** Builds the default workflow configuration for the target project. */
 function defaultConfig() {
   return {
     schemaVersion: 2,
@@ -72,6 +74,7 @@ function defaultConfig() {
   };
 }
 
+/** Builds the validation workflow pinned to the selected revision. */
 export function pinnedValidationWorkflow(revision) {
   return `name: GRAIT validation
 on:
@@ -95,6 +98,7 @@ jobs:
 `;
 }
 
+/** Collects the inputs required to install GRAIT. */
 async function installationInputs(input) {
   const root = await realpath(input.root);
   const installation = await readInstallation(root);
@@ -120,7 +124,10 @@ async function installationInputs(input) {
   const maintainers = input.maintainers ?? existingConfig.humanOperators ?? [];
   if (
     !Array.isArray(maintainers) ||
-    maintainers.some((login) => typeof login !== "string" || !/^[a-zA-Z0-9-]+$/.test(login))
+    maintainers.some(
+      (login) =>
+        typeof login !== "string" || !/^[a-zA-Z0-9-]+$/.test(login),
+    )
   )
     throw new Error("Maintainers must be GitHub user logins");
   if (
@@ -160,6 +167,7 @@ async function installationInputs(input) {
   };
 }
 
+/** Prepares and validates artifacts before the installation plan is applied. */
 async function prepareArtifacts(options) {
   const generated = await generateProjectArtifacts(options);
   const before = { ...options.initial };
@@ -184,13 +192,19 @@ async function prepareArtifacts(options) {
     "# Human ownership is required for every change.\n";
   const existing = Object.fromEntries(
     Object.keys(generated)
-      .filter((path) => before[path] !== null)
-      .map((path) => [path, before[path]]),
+      .filter(
+        (path) =>
+          before[path] !== null,
+      )
+      .map(
+        (path) => [path, before[path]],
+      ),
   );
   const policy = await generateProjectArtifacts({ ...options, existing });
   return { before, policy, owners, generatedWorkflow };
 }
 
+/** Builds the installation plan for the selected repository and harness. */
 function planFor(options, prepared, config, codeowners) {
   const artifacts = {
     ...prepared.policy,
@@ -206,17 +220,32 @@ function planFor(options, prepared, config, codeowners) {
     harness: options.harness,
     project: options.project,
     artifacts: Object.fromEntries(
-      Object.entries(artifacts).map(([path, content]) => [path, artifactOwnership(path, content)]),
+      Object.entries(artifacts).map(
+        ([path, content]) => [
+          path,
+          artifactOwnership(path, content),
+        ],
+      ),
     ),
   };
   artifacts[installationPath] = serialize(record);
   const changes = Object.keys(artifacts)
     .sort()
-    .filter((path) => prepared.before[path] !== artifacts[path])
-    .map((path) => ({ path, before: prepared.before[path], after: artifacts[path] }));
+    .filter(
+      (path) =>
+        prepared.before[path] !== artifacts[path],
+    )
+    .map(
+      (path) => ({
+        path,
+        before: prepared.before[path],
+        after: artifacts[path],
+      }),
+    );
   return { artifacts, changes, record };
 }
 
+/** Determines which managed owners apply to the planned artifacts. */
 function plannedOwners(options, prepared) {
   return !options.prior && options.maintainers.length
     ? preserveCodeowners(prepared.owners, options.maintainers)

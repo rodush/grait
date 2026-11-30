@@ -27,6 +27,7 @@ const commands = {
   "migration apply": "migrate --yes --revision GIT_PIN --legacy-revision TEMPLATE_SHA",
 };
 
+/** Resolves the command name from the supplied CLI arguments. */
 function commandName(args) {
   const [command, subcommand] = args;
   if (command === "activate") return "activate";
@@ -36,11 +37,14 @@ function commandName(args) {
   if (operation && args.includes("--yes")) return operation + " apply";
 }
 
+/** Builds the user guidance for adopting GRAIT in the target project. */
 export async function adoptionGuide() {
-  const guide = await readFile(join(sourceRoot, guidePath), "utf8").catch((error) => {
-    if (error.code !== "ENOENT") throw error;
-    return null;
-  });
+  const guide = await readFile(join(sourceRoot, guidePath), "utf8").catch(
+    (error) => {
+      if (error.code !== "ENOENT") throw error;
+      return null;
+    },
+  );
   if (guide === null) return { examples: new Map(), versionedGuideExists: false };
 
   // Only the public CLI and its arguments are executed. Treat the rest of the
@@ -53,7 +57,10 @@ export async function adoptionGuide() {
       if (!match) continue;
       const args = match[1]
         .split(/\s+/)
-        .map((argument) => argument.replace(/^(['"])(.*)\1$/, "$2"));
+        .map(
+          (argument) =>
+            argument.replace(/^(['"])(.*)\1$/, "$2"),
+        );
       const name = commandName(args);
       if (name && !examples.has(name)) examples.set(name, args);
     }
@@ -61,6 +68,7 @@ export async function adoptionGuide() {
   return { examples, versionedGuideExists: true };
 }
 
+/** Validates the example commands in the adoption guidance. */
 export function assertAdoptionExamples({ examples, versionedGuideExists }) {
   assert.ok(versionedGuideExists, "Publish a tested CLI adoption guide for operators");
   assert.deepEqual(
@@ -70,12 +78,14 @@ export function assertAdoptionExamples({ examples, versionedGuideExists }) {
   );
 }
 
+/** Parses the arguments used by the adoption validation command. */
 export function adoptionArguments({ examples }, operation, values = {}) {
   return (examples.get(operation) ?? commands[operation].split(" ")).map(
     (argument) => values[argument] ?? argument,
   );
 }
 
+/** Executes the requested command and reports its result. */
 function execute(program, args, cwd, env) {
   const result = spawnSync(program, args, {
     cwd,
@@ -116,6 +126,7 @@ export const applicationStacks = {
   },
 };
 
+/** Finds application files while excluding generated and dependency directories. */
 export function applicationFiles(stack) {
   return {
     ...stack.files,
@@ -131,6 +142,7 @@ ${stack.command[0] === "npm" ? "      - uses: actions/setup-node@v4\n        wit
   };
 }
 
+/** Validates the application commands documented for the target project. */
 export async function assertApplicationWorks(target, stack, env) {
   for (const [path, contents] of Object.entries(applicationFiles(stack)))
     assert.equal(await readFile(join(target, path), "utf8"), contents);
@@ -139,9 +151,13 @@ export async function assertApplicationWorks(target, stack, env) {
   assert.equal(result.status, 0, result.output);
 }
 
+/** Validates the Git-pinned distribution in an isolated project. */
 export async function gitPinnedDistribution(t) {
   const directory = await mkdtemp(join(tmpdir(), "grait-git-adoption-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(
+    () =>
+      rm(directory, { recursive: true, force: true }),
+  );
   const repository = join(directory, "source");
   const home = join(directory, "home");
   const runtime = join(directory, "runtime");
@@ -154,7 +170,7 @@ export async function gitPinnedDistribution(t) {
     GIT_ALLOW_PROTOCOL: "file",
     npm_config_update_notifier: "false",
   };
-  const git = (...args) => {
+  const git = /** Runs a Git command in the selected repository. */ (...args) => {
     const result = execute("git", args, repository, env);
     assert.equal(result.status, 0, result.output);
     return result.output.trim();
@@ -182,15 +198,28 @@ export async function gitPinnedDistribution(t) {
 
   // npm tries the GitHub tarball first. Reply with a local 404 so npm
   // takes its normal Git fallback and Git's file-only transport resolves the pin.
-  const proxy = createServer((_request, response) => {
-    response.writeHead(404).end();
-  });
-  proxy.on("connect", (_request, socket) =>
-    socket.end("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+  const proxy = createServer(
+    (
+      _request,
+      response,
+    ) => {
+      response.writeHead(404).end();
+    },
+  );
+  proxy.on(
+    "connect",
+    (_request, socket) =>
+      socket.end("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
   );
   proxy.listen(0, "127.0.0.1");
   await once(proxy, "listening");
-  t.after(() => new Promise((resolve) => proxy.close(resolve)));
+  t.after(
+    () =>
+      new Promise(
+        (resolve) =>
+          proxy.close(resolve),
+      ),
+  );
   const proxyUrl = "http://127.0.0.1:" + proxy.address().port;
 
   const npmEnvironment = {
@@ -200,47 +229,51 @@ export async function gitPinnedDistribution(t) {
     npm_config_proxy: proxyUrl,
     npm_config_fetch_retries: "0",
   };
-  const install = async (pin) => {
-    const cache = join(directory, "npm-" + pin);
-    await runAsync(
-      "npm",
-      [
-        "exec",
-        "--yes",
-        "--allow-git=root",
-        "--ignore-scripts",
-        "--cache",
-        cache,
-        `--package=git+${canonical}#${pin}`,
-        "--",
-        "grait",
-        "--version",
-      ],
-      {
-        cwd: runtime,
-        timeout: 45_000,
-        env: npmEnvironment,
-      },
-    );
-    const [installed] = await readdir(join(cache, "_npx"));
-    const prefix = join(cache, "_npx", installed);
-    const lock = JSON.parse(await readFile(join(prefix, "package-lock.json"), "utf8"));
-    const resolved = new URL(lock.packages["node_modules/grait"].resolved);
-    assert.equal(resolved.host, "github.com");
-    assert.equal(resolved.pathname, "/rodush/grait.git");
-    assert.equal(resolved.hash, "#" + pin);
-    const packageRoot = join(prefix, "node_modules/grait");
-    return join(packageRoot, "dist/cli.mjs");
-  };
+  const install =
+    /** Installs the selected package revision in the isolated target project. */ async (pin) => {
+      const cache = join(directory, "npm-" + pin);
+      await runAsync(
+        "npm",
+        [
+          "exec",
+          "--yes",
+          "--allow-git=root",
+          "--ignore-scripts",
+          "--cache",
+          cache,
+          `--package=git+${canonical}#${pin}`,
+          "--",
+          "grait",
+          "--version",
+        ],
+        {
+          cwd: runtime,
+          timeout: 45_000,
+          env: npmEnvironment,
+        },
+      );
+      const [installed] = await readdir(join(cache, "_npx"));
+      const prefix = join(cache, "_npx", installed);
+      const lock = JSON.parse(await readFile(join(prefix, "package-lock.json"), "utf8"));
+      const resolved = new URL(lock.packages["node_modules/grait"].resolved);
+      assert.equal(resolved.host, "github.com");
+      assert.equal(resolved.pathname, "/rodush/grait.git");
+      assert.equal(resolved.hash, "#" + pin);
+      const packageRoot = join(prefix, "node_modules/grait");
+      return join(packageRoot, "dist/cli.mjs");
+    };
 
   return {
     env,
     npmEnvironment,
-    tag: (name, pin) => git("tag", "--force", name, pin),
+    tag: /** Creates the immutable tag for the validated release revision. */ (name, pin) =>
+      git("tag", "--force", name, pin),
     initial,
     next,
     install,
-    includeLegacyTemplate: (legacyRepo, revision) =>
-      git("fetch", "--quiet", legacyRepo, revision + ":refs/heads/legacy-template"),
+    includeLegacyTemplate: /** Determines whether legacy templates belong in the distribution. */ (
+      legacyRepo,
+      revision,
+    ) => git("fetch", "--quiet", legacyRepo, revision + ":refs/heads/legacy-template"),
   };
 }

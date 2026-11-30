@@ -37,6 +37,7 @@ const configPath = "workflow.config.json";
 const ownersPath = ".github/CODEOWNERS";
 const workflowPath = `.github/workflows/${installerWorkflow}`;
 
+/** Checks whether project scripts invoke the legacy tooling. */
 function npmScriptsInvoked(source) {
   return Array.from(
     source.matchAll(
@@ -46,6 +47,7 @@ function npmScriptsInvoked(source) {
   );
 }
 
+/** Ensures the stock CI workflow runs only template checks. */
 async function assertStockCiRunsOnlyTemplateChecks({
   root,
   workflow,
@@ -77,8 +79,18 @@ async function assertStockCiRunsOnlyTemplateChecks({
         /^node[ \t]+--test(?:[ \t]+--[\w-]+(?:=[\w-]+)?)*[ \t]+((?:\.\/)?tests\/[\w.*?/-]+(?:[ \t]+(?:\.\/)?tests\/[\w.*?/-]+)*)$/,
       );
       if (selection) {
-        const patterns = selection[1].split(/[ \t]+/).map((path) => path.replace(/^\.\//, ""));
-        if (patterns.some((path) => path.split("/").includes("..")))
+        const patterns = selection[1]
+          .split(/[ \t]+/)
+          .map(
+            (path) =>
+              path.replace(/^\.\//, ""),
+          );
+        if (
+          patterns.some(
+            (path) =>
+              path.split("/").includes(".."),
+          )
+        )
           throw new Error(
             `Could not verify test paths selected by ${invocation} in ${legacyValidationWorkflow}. ${remediation}`,
           );
@@ -100,6 +112,7 @@ async function assertStockCiRunsOnlyTemplateChecks({
   }
 }
 
+/** Builds the set of project changes needed for migration. */
 async function migrationPlan({
   root,
   config,
@@ -149,7 +162,13 @@ async function migrationPlan({
     (await readArtifact(root, "CODEOWNERS")) ??
     (await readArtifact(root, "docs/CODEOWNERS"));
   if (owners === null) {
-    if (!maintainers.length || maintainers.some((login) => !/^[a-z0-9-]+$/i.test(login)))
+    if (
+      !maintainers.length ||
+      maintainers.some(
+        (login) =>
+          !/^[a-z0-9-]+$/i.test(login),
+      )
+    )
       throw new Error("Configure human CODEOWNERS before migrating this template");
     owners = preserveCodeowners("", maintainers);
   }
@@ -178,7 +197,12 @@ async function migrationPlan({
     harness,
     project,
     artifacts: Object.fromEntries(
-      Object.entries(artifacts).map(([path, content]) => [path, artifactOwnership(path, content)]),
+      Object.entries(artifacts).map(
+        ([path, content]) => [
+          path,
+          artifactOwnership(path, content),
+        ],
+      ),
     ),
   };
   artifacts[installationPath] = `${JSON.stringify(record, null, 2)}\n`;
@@ -204,12 +228,22 @@ async function migrationPlan({
       manifest: await readArtifact(root, "package.json"),
     });
   const runnerArgs = [runner?.install, runner?.command].filter(Array.isArray).flat();
-  const findReferences = async (paths, superseded) => {
+  const findReferences = /** Finds project files that reference a selected path. */ async (
+    paths,
+    superseded,
+  ) => {
     // The workflow config also lists paths for policy and permissions. Only its
     // actual runner commands make a legacy file an execution dependency.
     const references = await retainedLegacyReferences(root, paths, [configPath, ...superseded]);
     if (
-      runnerArgs.some((arg) => typeof arg === "string" && paths.some((path) => arg.includes(path)))
+      runnerArgs.some(
+        (arg) =>
+          typeof arg === "string" &&
+          paths.some(
+            (path) =>
+              arg.includes(path),
+          ),
+      )
     )
       references.push(configPath);
     return references;
@@ -236,16 +270,22 @@ async function migrationPlan({
   }
   const changes = Object.keys(artifacts)
     .sort()
-    .filter((path) => before[path] !== artifacts[path])
-    .map((path) => ({
-      path,
-      before: before[path],
-      after: artifacts[path],
-      mode: removable.get(path)?.mode,
-    }));
+    .filter(
+      (path) =>
+        before[path] !== artifacts[path],
+    )
+    .map(
+      (path) => ({
+        path,
+        before: before[path],
+        after: artifacts[path],
+        mode: removable.get(path)?.mode,
+      }),
+    );
   return { artifacts, changes, retained, references };
 }
 
+/** Prints the migration plan for operator review. */
 function printPlan(plan) {
   console.log(renderInstallationPlan(plan));
   if (plan.references.length)
@@ -258,22 +298,29 @@ function printPlan(plan) {
     );
 }
 
+/** Confirms the migration changes match the accepted plan. */
 function assertSameChanges(expected, actual) {
   if (
     expected.length !== actual.length ||
-    expected.some(({ path, before, after, mode }, index) => {
-      const change = actual[index];
-      return (
-        path !== change.path ||
-        before !== change.before ||
-        after !== change.after ||
-        (mode !== undefined && mode !== change.mode)
-      );
-    })
+    expected.some(
+      (
+        { path, before, after, mode },
+        index,
+      ) => {
+        const change = actual[index];
+        return (
+          path !== change.path ||
+          before !== change.before ||
+          after !== change.after ||
+          (mode !== undefined && mode !== change.mode)
+        );
+      },
+    )
   )
     throw new Error("Project artifacts changed since preview. Review the plan and retry");
 }
 
+/** Removes the completed artifact transaction record. */
 async function clearTransaction(store, transaction) {
   delete store.state.artifactTransaction;
   try {
@@ -285,6 +332,7 @@ async function clearTransaction(store, transaction) {
   await rm(transaction.directory, { recursive: true, force: true });
 }
 
+/** Applies the validated migration changes to the target repository. */
 async function applyMigration({ root, revision, legacyRevision, store, plan }) {
   const directory = await privateStagingDirectory(root, "grait-artifacts-");
   try {
@@ -310,6 +358,7 @@ async function applyMigration({ root, revision, legacyRevision, store, plan }) {
   }
 }
 
+/** Runs the legacy repository migration workflow. */
 export async function runMigration({ args, cwd, version }) {
   const { values } = parseArgs({
     args,

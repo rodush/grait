@@ -13,12 +13,14 @@ import {
 } from "./lib/local-auth.mjs";
 import { githubRequest } from "./lib/setup-apps.mjs";
 
+/** Loads publishing variables from the target repository. */
 async function repositoryPublishingVariables(repo, token) {
   return publishingVariableMap(
     await new GitHub(token).list(`repos/${repo}/actions/variables`, "variables"),
   );
 }
 
+/** Publishes the prepared workflow configuration. */
 async function publishConfiguration(repo, repository, store, operatorToken) {
   const saved = store.state.configuration;
   const branch = (await command("git", ["branch", "--show-current"])).stdout.trim();
@@ -80,12 +82,14 @@ async function publishConfiguration(repo, repository, store, operatorToken) {
   console.log(`Configuration PR: ${pr.html_url}`);
 }
 
+/** Requires the configuration path to be a regular file. */
 async function requireRegularConfig() {
   const info = await lstat("workflow.config.json");
   if (!info.isFile() || info.isSymbolicLink())
     throw new Error("workflow.config.json must be a regular file, not a symbolic link");
 }
 
+/** Requires a valid setup workspace before continuing. */
 async function requireSetupWorkspace() {
   const { stdout } = await command("git", [
     "status",
@@ -114,6 +118,7 @@ async function requireSetupWorkspace() {
   await requireRegularConfig();
 }
 
+/** Runs the command-line entry point and reports failures. */
 async function main() {
   const { values } = parseArgs({
     options: {
@@ -199,7 +204,10 @@ async function main() {
     if (
       actor.type !== "User" ||
       !repository.permissions?.admin ||
-      !config.humanOperators.some((login) => login.toLowerCase() === actor.login.toLowerCase())
+      !config.humanOperators.some(
+        (login) =>
+          login.toLowerCase() === actor.login.toLowerCase(),
+      )
     )
       throw new Error("Publish recovery requires the configured human administrator");
     const { directory, state } = await SetupState.read(repo);
@@ -240,7 +248,10 @@ async function main() {
   if (
     !maintainers
       .split(",")
-      .some((login) => login.replace(/^@/, "").toLowerCase() === operator.login.toLowerCase())
+      .some(
+        (login) =>
+          login.replace(/^@/, "").toLowerCase() === operator.login.toLowerCase(),
+      )
   )
     throw new Error("Include the applying administrator among --maintainers");
   await requireSubscription(harness, { login: true });
@@ -253,7 +264,8 @@ async function main() {
   await store.acquire();
   try {
     const publishedVariables = await repositoryPublishingVariables(repo, token);
-    const variable = (name) => publishedVariables.get(name);
+    const variable = /** Reads the configured repository variable by name. */ (name) =>
+      publishedVariables.get(name);
     if (variable("AUTOMATION_ENABLED") === "true")
       throw new Error(
         "Pause the existing installation first: set AUTOMATION_ENABLED=false and stop any old hosted runs before upgrading",
@@ -268,7 +280,9 @@ async function main() {
       keys: { writer: values["writer-key"], reviewer: values["reviewer-key"] },
       openBrowser: values["no-browser"]
         ? null
-        : async (url) => {
+        : /** Opens the GitHub App installation URL in a browser and prints it if launching fails. */ async (
+            url,
+          ) => {
             const opened = await command("gh", ["browse", url], { allowFailure: true });
             if (opened.code) console.log("Open the printed URL in your browser to continue.");
           },
@@ -399,7 +413,9 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error.message);
-  process.exitCode = 1;
-});
+main().catch(
+  (error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  },
+);

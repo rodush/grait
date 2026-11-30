@@ -2,6 +2,7 @@ import { workflowRoles } from "./role-profiles.mjs";
 
 // CLI arguments are kept separate from GitHub publishing credentials and from
 // native permission controls. No engine receives automatic approval-bypass flags.
+/** Builds the arguments used to invoke the selected harness. */
 export function harnessArguments(harness, { prompt, role, profile = {}, reasoning = "medium" }) {
   if (typeof prompt !== "string" || !prompt.trim())
     throw new Error("A native harness prompt is required");

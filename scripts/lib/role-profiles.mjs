@@ -13,12 +13,14 @@ const nativeEffortKeys = {
 };
 const legacyRoles = { test: "tester", implement: "implementer", fix: "implementer" };
 
+/** Extracts configured agent profile entries. */
 function profileEntries(value, path) {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new Error(`${path} must be an object`);
   return Object.entries(value);
 }
 
+/** Validates role-specific model and reasoning preferences. */
 export function validateRoleProfiles(profiles) {
   if (profiles === undefined) return;
   for (const [engine, roles] of profileEntries(profiles, "roleProfiles")) {
@@ -51,6 +53,7 @@ export function validateRoleProfiles(profiles) {
   }
 }
 
+/** Resolves the configured profile for a workflow role. */
 export function resolveRoleProfile(config, engine, role) {
   const selected = config.engine === engine;
   const override = selected ? config.roleProfiles?.[engine]?.[role] : undefined;
@@ -68,6 +71,7 @@ export function resolveRoleProfile(config, engine, role) {
   };
 }
 
+/** Extracts role configuration fields used by native harness adapters. */
 export function nativeRoleFields(engine, { model, reasoning }) {
   return {
     ...(model ? { model } : {}),

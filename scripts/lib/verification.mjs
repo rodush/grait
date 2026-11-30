@@ -5,19 +5,29 @@ import { packageResource, bundledRuntime, runtimeFile } from "./runtime-resource
 import { command } from "./setup-process.mjs";
 import { isTestPath, validateEvidence } from "./tdd.mjs";
 
+/** Confirms the configured application test runner is usable. */
 export function assertApplicationRunner(runner) {
   if (
     !Array.isArray(runner?.command) ||
-    runner.command.some((arg) => typeof arg !== "string") ||
+    runner.command.some(
+      (arg) =>
+        typeof arg !== "string",
+    ) ||
     !runner.command[0]?.trim()
   )
     throw new Error(
       "Configure tdd.runner.command in workflow.config.json with the application's test adapter command before verification",
     );
-  const selections = runner.command.filter((arg) => arg.includes("{testFiles}"));
+  const selections = runner.command.filter(
+    (arg) =>
+      arg.includes("{testFiles}"),
+  );
   if (
     selections.length > 1 ||
-    selections.some((arg) => arg !== "{testFiles}") ||
+    selections.some(
+      (arg) =>
+        arg !== "{testFiles}",
+    ) ||
     runner.command[0] === "{testFiles}"
   )
     throw new Error("Use {testFiles} once as a separate test adapter argument");
@@ -32,12 +42,19 @@ export function assertApplicationRunner(runner) {
   )
     throw new Error("Configure tdd.runner.filePatterns as repository-relative focused test globs");
   const install = runner.install ?? [];
-  if (!Array.isArray(install) || install.some((arg) => typeof arg !== "string"))
+  if (
+    !Array.isArray(install) ||
+    install.some(
+      (arg) =>
+        typeof arg !== "string",
+    )
+  )
     throw new Error(
       "Configure tdd.runner.install in workflow.config.json as an optional argument array",
     );
 }
 
+/** Selects the changed test files for focused verification. */
 export async function selectTestFiles({ root, baseline, redHead, config }) {
   const { stdout } = await command(
     "git",
@@ -45,25 +62,30 @@ export async function selectTestFiles({ root, baseline, redHead, config }) {
     { cwd: root },
   );
   const patterns = config.tdd.runner.filePatterns;
-  const files = stdout
-    .split("\0")
-    .filter(
-      (file) =>
-        isTestPath(file, config) &&
-        (!patterns || patterns.some((pattern) => matchesGlob(file, pattern))),
-    );
+  const files = stdout.split("\0").filter(
+    (file) =>
+      isTestPath(file, config) &&
+      (!patterns ||
+        patterns.some(
+          (pattern) =>
+            matchesGlob(file, pattern),
+        )),
+  );
   if (!files.length)
     throw new Error("Focused verification requires changed acceptance test files at the Red head");
   return files;
 }
 
+/** Captures the test files used by the verification baseline. */
 async function snapshotTestFiles(cwd, testFiles, allowMissing) {
   const files = [];
   for (const path of testFiles) {
-    const entry = await lstat(join(cwd, path)).catch((error) => {
-      if (allowMissing && error.code === "ENOENT") return null;
-      throw error;
-    });
+    const entry = await lstat(join(cwd, path)).catch(
+      (error) => {
+        if (allowMissing && error.code === "ENOENT") return null;
+        throw error;
+      },
+    );
     if (!entry) continue;
     if (!entry.isFile()) throw new Error("Focused test paths must resolve to regular files");
     files.push(path);
@@ -73,6 +95,7 @@ async function snapshotTestFiles(cwd, testFiles, allowMissing) {
 
 // Runs committed snapshots, not the mutable agent checkout. This strips process
 // credentials but is not an OS sandbox: use an isolated host for untrusted tests.
+/** Verifies the accepted commit snapshots for the requested phase. */
 export async function verifyCommits({
   root,
   head,
@@ -85,7 +108,10 @@ export async function verifyCommits({
   testFiles,
 }) {
   if (
-    ![head, baseline].every((sha) => /^[a-f0-9]{40}$/.test(sha)) ||
+    ![head, baseline].every(
+      (sha) =>
+        /^[a-f0-9]{40}$/.test(sha),
+    ) ||
     !["red", "green"].includes(phase)
   )
     throw new Error("Verification needs exact committed SHAs and red/green phase");
@@ -96,7 +122,10 @@ export async function verifyCommits({
   const temporary = await mkdtemp(join(tmpdir(), "grait-verification-"));
   const binding = { issue, acceptanceDigest, head, baseline, phase, ...(focused && { testFiles }) };
   try {
-    const run = async (sha, name) => {
+    const run = /** Runs the requested command with the configured environment. */ async (
+      sha,
+      name,
+    ) => {
       const cwd = join(temporary, name);
       await mkdir(cwd);
       const archive = join(temporary, `${name}.tar`);
@@ -122,21 +151,23 @@ export async function verifyCommits({
       };
       if (runner.install?.length)
         await command(runner.install[0], runner.install.slice(1), { cwd, env });
-      const args = runner.command.flatMap((arg) => {
-        if (arg === "{testFiles}") return selected;
-        if (focused && arg === "{nodeAdapter}")
-          return bundledRuntime
-            ? [runtimeFile, "--grait-internal-node-adapter", "--literal-files"]
-            : [packageResource("scripts/adapters/node-suite.mjs"), "--literal-files"];
-        if (bundledRuntime && arg.includes("{nodeAdapter}")) {
-          if (arg !== "{nodeAdapter}")
-            throw new Error("Use {nodeAdapter} as a separate command argument");
-          return [runtimeFile, "--grait-internal-node-adapter"];
-        }
-        return [
-          arg.replaceAll("{nodeAdapter}", packageResource("scripts/adapters/node-suite.mjs")),
-        ];
-      });
+      const args = runner.command.flatMap(
+        (arg) => {
+          if (arg === "{testFiles}") return selected;
+          if (focused && arg === "{nodeAdapter}")
+            return bundledRuntime
+              ? [runtimeFile, "--grait-internal-node-adapter", "--literal-files"]
+              : [packageResource("scripts/adapters/node-suite.mjs"), "--literal-files"];
+          if (bundledRuntime && arg.includes("{nodeAdapter}")) {
+            if (arg !== "{nodeAdapter}")
+              throw new Error("Use {nodeAdapter} as a separate command argument");
+            return [runtimeFile, "--grait-internal-node-adapter"];
+          }
+          return [
+            arg.replaceAll("{nodeAdapter}", packageResource("scripts/adapters/node-suite.mjs")),
+          ];
+        },
+      );
       const result = await command(args[0], args.slice(1), { cwd, env, allowFailure: true });
       let report;
       try {
@@ -162,11 +193,13 @@ export async function verifyCommits({
       const { sanitizeObservation } = await import("../adapters/test-observation.mjs");
       return {
         passed: report.passed,
-        failed: report.failed.map((test) => ({
-          id: test.id,
-          kind: test.kind,
-          ...(test.observation ? { observation: sanitizeObservation(test.observation) } : {}),
-        })),
+        failed: report.failed.map(
+          (test) => ({
+            id: test.id,
+            kind: test.kind,
+            ...(test.observation ? { observation: sanitizeObservation(test.observation) } : {}),
+          }),
+        ),
         infrastructureErrors: report.infrastructureErrors,
       };
     };

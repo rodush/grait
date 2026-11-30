@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 
+/** Runs a subprocess with the configured environment and returns its result. */
 export async function command(program, args = [], options = {}) {
   const {
     input,
@@ -10,55 +11,84 @@ export async function command(program, args = [], options = {}) {
     env = process.env,
     timeoutMs = interactive ? 0 : 600000,
   } = options;
-  return new Promise((resolve, reject) => {
-    const child = spawn(program, args, {
-      cwd,
-      env,
-      shell: false,
-      stdio: interactive ? "inherit" : ["pipe", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    let exceeded = false;
-    const collect = (chunk, channel) => {
-      if (Buffer.byteLength(stdout) + Buffer.byteLength(stderr) + chunk.length > 8 * 1024 * 1024) {
-        exceeded = true;
-        child.kill("SIGKILL");
-        return;
-      }
-      if (channel === "out") stdout += chunk;
-      else stderr += chunk;
-    };
-    child.stdout?.on("data", (chunk) => collect(chunk, "out"));
-    child.stderr?.on("data", (chunk) => collect(chunk, "err"));
-    let timedOut = false;
-    const timer = timeoutMs
-      ? setTimeout(() => {
-          timedOut = true;
+  return new Promise(
+    (resolve, reject) => {
+      const child = spawn(program, args, {
+        cwd,
+        env,
+        shell: false,
+        stdio: interactive ? "inherit" : ["pipe", "pipe", "pipe"],
+      });
+      let stdout = "";
+      let stderr = "";
+      let exceeded = false;
+      const collect = /** Collects the requested values from the workflow state. */ (
+        chunk,
+        channel,
+      ) => {
+        if (
+          Buffer.byteLength(stdout) + Buffer.byteLength(stderr) + chunk.length >
+          8 * 1024 * 1024
+        ) {
+          exceeded = true;
           child.kill("SIGKILL");
-        }, timeoutMs)
-      : null;
-    child.on("error", () => {
-      clearTimeout(timer);
-      reject(new Error(`Unable to run ${program}; check that it is installed and accessible`));
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      if (timedOut || exceeded)
-        reject(new Error(`${program} exceeded its execution or output limit`));
-      else if (code !== 0 && !allowFailure)
-        reject(
-          new Error(
-            `${program} command failed (exit ${code ?? "signal"}); resolve the reported setup step and rerun`,
-          ),
-        );
-      else resolve({ stdout, stderr, code });
-    });
-    child.stdin?.on("error", () => {});
-    if (!interactive) child.stdin?.end(input);
-  });
+          return;
+        }
+        if (channel === "out") stdout += chunk;
+        else stderr += chunk;
+      };
+      child.stdout?.on(
+        "data",
+        (chunk) =>
+          collect(chunk, "out"),
+      );
+      child.stderr?.on(
+        "data",
+        (chunk) =>
+          collect(chunk, "err"),
+      );
+      let timedOut = false;
+      const timer = timeoutMs
+        ? setTimeout(
+            () => {
+              timedOut = true;
+              child.kill("SIGKILL");
+            },
+            timeoutMs,
+          )
+        : null;
+      child.on(
+        "error",
+        () => {
+          clearTimeout(timer);
+          reject(new Error(`Unable to run ${program}; check that it is installed and accessible`));
+        },
+      );
+      child.on(
+        "close",
+        (code) => {
+          clearTimeout(timer);
+          if (timedOut || exceeded)
+            reject(new Error(`${program} exceeded its execution or output limit`));
+          else if (code !== 0 && !allowFailure)
+            reject(
+              new Error(
+                `${program} command failed (exit ${code ?? "signal"}); resolve the reported setup step and rerun`,
+              ),
+            );
+          else resolve({ stdout, stderr, code });
+        },
+      );
+      child.stdin?.on(
+        "error",
+        () => {},
+      );
+      if (!interactive) child.stdin?.end(input);
+    },
+  );
 }
 
+/** Confirms the operator-provided setup value. */
 export async function confirm(message, yes = false) {
   if (yes) return;
   if (!process.stdin.isTTY)
@@ -75,6 +105,7 @@ export async function confirm(message, yes = false) {
   }
 }
 
+/** Runs an operation without exposing publishing credentials. */
 export function withoutCredentials(environment = process.env) {
   const result = { ...environment };
   for (const name of [
@@ -105,6 +136,7 @@ export function withoutCredentials(environment = process.env) {
   return result;
 }
 
+/** Requires the active local subscription before starting a worker. */
 export async function requireSubscription(harness, { login = false } = {}) {
   if (!["codex", "claude", "copilot"].includes(harness))
     throw new Error("Choose Codex, Claude Code, or GitHub Copilot CLI");

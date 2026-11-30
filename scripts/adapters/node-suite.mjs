@@ -5,10 +5,15 @@ import { fileURLToPath } from "node:url";
 import { isEntrypoint } from "../lib/entrypoint.mjs";
 import { bundledRuntime, runtimeFile } from "../lib/runtime-resources.mjs";
 
+/** Runs the selected Node.js test files and reports the results. */
 export async function runNodeSuite(patterns = process.argv.slice(2)) {
   const files = [];
   if (patterns[0] === "--literal-files") {
-    files.push(...patterns.slice(1).map((file) => `./${file}`));
+    files.push(
+      ...patterns
+        .slice(1)
+        .map((file) => `./${file}`),
+    );
   } else {
     for (const pattern of patterns) for await (const file of glob(pattern)) files.push(file);
   }

@@ -2,13 +2,18 @@ import { validateTddConfig, validateTddExemption } from "./tdd.mjs";
 import { createHash } from "node:crypto";
 import { validateRoleProfiles } from "./role-profiles.mjs";
 
-export const digest = (value) => createHash("sha256").update(value).digest("hex");
-export const issueDigest = (issue) => digest(JSON.stringify([issue.title, issue.body || ""]));
-export const sameLogin = (a, b) =>
-  typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase();
-export const positiveInteger = (value) =>
+export const digest = /** Computes a stable digest for the supplied workflow data. */ (value) =>
+  createHash("sha256").update(value).digest("hex");
+export const issueDigest = /** Computes the current issue title and body digest. */ (issue) =>
+  digest(JSON.stringify([issue.title, issue.body || ""]));
+export const sameLogin = /** Checks whether two GitHub login names refer to the same user. */ (
+  a,
+  b,
+) => typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase();
+export const positiveInteger = /** Validates and normalizes a positive integer. */ (value) =>
   /^\d+$/.test(String(value)) && Number.isSafeInteger(Number(value)) && Number(value) > 0;
 
+/** Parses a native issue blocker reference. */
 export function parseBlock(body, name) {
   const matches = [
     ...(body || "").matchAll(new RegExp("```" + name + "\\s*\\n([\\s\\S]*?)\\n```", "g")),
@@ -19,6 +24,7 @@ export function parseBlock(body, name) {
 
 export const defaultMaxReady = 5;
 
+/** Loads the required CI check names and publisher IDs. */
 export function requiredChecks(config) {
   const ci = config.ci;
   if (ci === undefined) return [];
@@ -32,12 +38,18 @@ export function requiredChecks(config) {
         !Number.isSafeInteger(check.appId) ||
         check.appId < 1,
     ) ||
-    new Set(checks.map(({ name, appId }) => JSON.stringify([name, appId]))).size !== checks.length
+    new Set(
+      checks.map(
+        ({ name, appId }) =>
+          JSON.stringify([name, appId]),
+      ),
+    ).size !== checks.length
   )
     throw new Error("Configure ci.requiredChecks as unique check names and publisher App IDs");
   return checks;
 }
 
+/** Validates the workflow configuration against its schema. */
 export function validateConfig(config) {
   requiredChecks(config);
   if (config.schemaVersion !== 2 || config.execution !== "local")
@@ -52,7 +64,10 @@ export function validateConfig(config) {
   if (
     !Array.isArray(config.supportedEngines) ||
     config.supportedEngines.length !== 3 ||
-    !["codex", "claude", "copilot"].every((engine) => config.supportedEngines.includes(engine)) ||
+    !["codex", "claude", "copilot"].every(
+      (engine) =>
+        config.supportedEngines.includes(engine),
+    ) ||
     !config.supportedEngines.includes(config.engine)
   )
     throw new Error("Choose the Codex, Claude Code, or GitHub Copilot CLI local harness");
@@ -107,7 +122,10 @@ export function validateConfig(config) {
     validateTddConfig(config);
     if (
       config.engine === "copilot" &&
-      Object.values(config.tdd.profiles).some((profile) => profile.model?.includes("/"))
+      Object.values(config.tdd.profiles).some(
+        (profile) =>
+          profile.model?.includes("/"),
+      )
     )
       throw new Error(
         "Copilot profiles must select Copilot-served models, not provider-qualified BYOK models",
@@ -117,6 +135,7 @@ export function validateConfig(config) {
   return config;
 }
 
+/** Validates the triage assessment for the current issue. */
 export function validateTriage(data, issue) {
   if (data.version !== 1 || data.issue !== issue.number || data.digest !== issueDigest(issue))
     throw new Error("Stale or invalid triage attestation");
@@ -124,7 +143,10 @@ export function validateTriage(data, issue) {
     typeof data.ready !== "boolean" ||
     !Array.isArray(data.blockers) ||
     !Array.isArray(data.questions) ||
-    data.questions.some((question) => typeof question !== "string" || !question.trim())
+    data.questions.some(
+      (question) =>
+        typeof question !== "string" || !question.trim(),
+    )
   )
     throw new Error("Invalid triage metadata");
   for (const ref of data.blockers) {
@@ -135,13 +157,20 @@ export function validateTriage(data, issue) {
   const checklist = ["scope", "acceptance", "validation", "dependencies", "alignment"];
   if (
     data.ready &&
-    (data.questions.length || !checklist.every((key) => data.checklist?.[key] === true))
+    (data.questions.length ||
+      !checklist.every(
+        (key) =>
+          data.checklist?.[key] === true,
+      ))
   ) {
     throw new Error("Ready requires a complete triage checklist and no open questions");
   }
   if (data.humanAttention === undefined) {
     if (!data.questions.length) return data;
-    const questions = data.questions.map((question) => question.trim().replace(/\s+/g, " "));
+    const questions = data.questions.map(
+      (question) =>
+        question.trim().replace(/\s+/g, " "),
+    );
     return {
       ...data,
       humanAttention: {
@@ -169,6 +198,7 @@ export function validateTriage(data, issue) {
   };
 }
 
+/** Validates the formal review payload and its exact-head metadata. */
 export function validateReview(data, review, { number, head, round }) {
   if (
     data.version !== 1 ||
@@ -191,7 +221,10 @@ export function validateReview(data, review, { number, head, round }) {
     throw new Error("Review verdict differs from GitHub's recorded decision");
   if (
     !Array.isArray(data.blockers) ||
-    data.blockers.some((id) => typeof id !== "string" || !id || id.length > 200)
+    data.blockers.some(
+      (id) =>
+        typeof id !== "string" || !id || id.length > 200,
+    )
   )
     throw new Error("Invalid blocker IDs");
   if (new Set(data.blockers).size !== data.blockers.length)
@@ -210,21 +243,35 @@ export function validateReview(data, review, { number, head, round }) {
   return data;
 }
 
+/** Computes the digest of the proposed repository patch. */
 export function patchDigest(files) {
   // Ignore diff line positions so moving an unchanged finding does not reset the loop.
-  const changes = files.map((file) => [
-    file.filename,
-    file.status,
-    file.previous_filename || "",
-    (file.patch || "")
-      .split("\n")
-      .filter((line) => line.startsWith("+") || line.startsWith("-"))
-      .join("\n"),
-    file.sha,
-  ]);
-  return digest(JSON.stringify(changes.sort((a, b) => a[0].localeCompare(b[0]))));
+  const changes = files.map(
+    (file) => [
+      file.filename,
+      file.status,
+      file.previous_filename || "",
+      (file.patch || "")
+        .split("\n")
+        .filter(
+          (line) =>
+            line.startsWith("+") || line.startsWith("-"),
+        )
+        .join("\n"),
+      file.sha,
+    ],
+  );
+  return digest(
+    JSON.stringify(
+      changes.sort(
+        (a, b) =>
+          a[0].localeCompare(b[0]),
+      ),
+    ),
+  );
 }
 
+/** Determines whether the automated review loop may continue. */
 export function loopDecision(history, config) {
   const current = history.at(-1);
   if (!current) return { action: "review" };
@@ -237,7 +284,12 @@ export function loopDecision(history, config) {
     return { action: "pause", reason: "Reviewer needs human input or additional evidence" };
   if (
     history.at(-2)?.patch !== current.patch &&
-    history.slice(0, -2).some((entry) => entry.patch === current.patch)
+    history
+      .slice(0, -2)
+      .some(
+        (entry) =>
+          entry.patch === current.patch,
+      )
   )
     return {
       action: "pause",
@@ -247,13 +299,20 @@ export function loopDecision(history, config) {
   if (
     recent.length === config.maxRepeatedBlockingReviews &&
     current.fixAttempts - recent[0].fixAttempts >= 2 &&
-    current.blockers.some((id) => recent.every((entry) => entry.blockers.includes(id)))
+    current.blockers.some(
+      (id) =>
+        recent.every(
+          (entry) =>
+            entry.blockers.includes(id),
+        ),
+    )
   ) {
     return { action: "pause", reason: "The same blocking finding survived two fix attempts" };
   }
   return { action: current.rethink ? "rethink" : "fix" };
 }
 
+/** Builds the stable key used to identify a Project story. */
 export function projectStoryKey(item) {
   const { content } = item;
   const repository = content?.repository?.nameWithOwner;
@@ -266,6 +325,7 @@ export function projectStoryKey(item) {
   return item.id ? `item:${item.id}` : item;
 }
 
+/** Counts the story slots currently available for work. */
 export function availableSlots(items, config, reviewReservations = [], replacing) {
   const occupied = new Set(reviewReservations.map(projectStoryKey));
   for (const item of items) {
@@ -280,6 +340,7 @@ export function availableSlots(items, config, reviewReservations = [], replacing
   return Math.max(0, config.maxInProgress - occupied.size);
 }
 
+/** Checks whether the blocking issue has been completed. */
 export function dependencyComplete(issue) {
   return (
     issue.state?.toLowerCase() === "closed" &&
@@ -287,9 +348,11 @@ export function dependencyComplete(issue) {
   );
 }
 
+/** Rejects dependency graphs that contain a cycle. */
 export function assertAcyclic(graph) {
   const visiting = new Set();
   const visited = new Set();
+  /** Visits each item in the dependency graph and detects cycles. */
   function visit(node) {
     if (visiting.has(node)) throw new Error(`Blocking dependency cycle includes ${node}`);
     if (visited.has(node)) return;
@@ -301,6 +364,7 @@ export function assertAcyclic(graph) {
   for (const node of graph.keys()) visit(node);
 }
 
+/** Validates that a pull request title follows Conventional Commits. */
 export function conventionalTitle(title) {
   return /^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-zA-Z0-9._/-]+\))?!?: .+/.test(
     title || "",

@@ -7,6 +7,7 @@ export const runtimeDirectory = bundledRuntime
   ? fileURLToPath(new URL("./", import.meta.url))
   : fileURLToPath(new URL("../../", import.meta.url));
 
+/** Loads a packaged resource from the installed GRAIT distribution. */
 export function packageResource(path) {
   return join(runtimeDirectory, path);
 }

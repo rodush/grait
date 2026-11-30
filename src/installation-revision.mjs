@@ -17,10 +17,12 @@ const pinPattern = /^(?:[a-f0-9]{12}|[a-f0-9]{40})$/i;
 const tagPattern = /^v\d+\.\d+\.\d+$/;
 const receiptName = "grait-provenance.json";
 
+/** Computes the digest of the installed CLI revision. */
 function cliDigest(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+/** Resolves the installed package revision from its lock data. */
 async function resolvedFromLock(lockPath, lockRoot, packageRoot) {
   let text;
   try {
@@ -34,12 +36,15 @@ async function resolvedFromLock(lockPath, lockRoot, packageRoot) {
   return packages && Object.hasOwn(packages, key) ? (packages[key]?.resolved ?? null) : undefined;
 }
 
+/** Reads the installation receipt for the selected revision. */
 async function readReceipt(packageRoot, cliPath) {
   const path = join(packageRoot, receiptName);
-  const info = await lstat(path).catch((error) => {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  });
+  const info = await lstat(path).catch(
+    (error) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    },
+  );
   if (!info) return undefined;
   if (!info.isFile() || info.mode & 0o022 || info.size > 1024)
     throw new Error("Unsafe GRAIT global installation provenance");
@@ -50,6 +55,7 @@ async function readReceipt(packageRoot, cliPath) {
   return match[1].toLowerCase();
 }
 
+/** Loads provenance proving where the installed CLI came from. */
 export async function installedProvenance({
   cliPath = bundledRuntime ? runtimeFile : undefined,
   searchParents = true,
@@ -73,16 +79,19 @@ export async function installedProvenance({
   return match ? { revision: match[1].toLowerCase(), kind: "npm" } : undefined;
 }
 
+/** Resolves the exact installed GRAIT revision. */
 export async function installedRevision(options) {
   return (await installedProvenance(options))?.revision;
 }
 
+/** Formats the immutable Git revision pin for installation metadata. */
 export function revisionPin(requested) {
   if (typeof requested !== "string" || !pinPattern.test(requested))
     throw new Error("Provide a full Git commit SHA or its 12-character prefix with --revision");
   return requested.toLowerCase();
 }
 
+/** Creates the error used when installed provenance is missing or invalid. */
 export function provenanceError(
   message = "Cannot verify the running GRAIT package's Git revision.",
 ) {
@@ -91,6 +100,7 @@ export function provenanceError(
   );
 }
 
+/** Requires trusted provenance before using the installed CLI. */
 export async function requireInstalledProvenance() {
   let provenance;
   try {
@@ -104,11 +114,14 @@ export async function requireInstalledProvenance() {
   return provenance;
 }
 
+/** Resolves the revision requested for a new installation. */
 export async function resolveInstallRevision(requested, { requireInstalled } = {}) {
   const pin = revisionPin(requested);
-  const revision = await installedRevision().catch(() => {
-    throw provenanceError("Could not read the installed GRAIT Git revision.");
-  });
+  const revision = await installedRevision().catch(
+    () => {
+      throw provenanceError("Could not read the installed GRAIT Git revision.");
+    },
+  );
   if (!revision) {
     if (!requireInstalled && pin.length === 40) return pin;
     throw provenanceError();
@@ -124,11 +137,13 @@ export async function resolveInstallRevision(requested, { requireInstalled } = {
   return revision;
 }
 
+/** Selects the requested revision for initialization. */
 export function initSelector(requested) {
   if (requested === undefined || tagPattern.test(requested)) return requested;
   return revisionPin(requested);
 }
 
+/** Fetches the selected GRAIT revision for initialization. */
 export async function fetchInitRevision({ stage, selector }) {
   const cliPath = join(stage, "node_modules", "grait", "dist", "cli.mjs");
   try {
@@ -166,6 +181,7 @@ export async function fetchInitRevision({ stage, selector }) {
   }
 }
 
+/** Installs the selected GRAIT revision in the target environment. */
 export async function installGlobal({ args, cwd }) {
   const { values } = parseArgs({
     args,

@@ -1,5 +1,6 @@
 // Create-only semantics avoid accepting a tag planted before the operator's run.
 // Tag rules must independently prohibit updates/deletions, including by release actors.
+/** Creates the requested release from the verified source revision. */
 export async function createRelease(api, repo, version, sha) {
   const rules = await api.list(`repos/${repo}/rulesets`);
   const protection = rules.find(
@@ -14,7 +15,13 @@ export async function createRelease(api, repo, version, sha) {
     rule.bypass_actors?.length ||
     rule.conditions?.ref_name?.exclude?.length ||
     !rule.conditions?.ref_name?.include?.includes("refs/tags/v*") ||
-    !["update", "deletion"].every((type) => rule.rules?.some((entry) => entry.type === type))
+    !["update", "deletion"].every(
+      (type) =>
+        rule.rules?.some(
+          (entry) =>
+            entry.type === type,
+        ),
+    )
   )
     throw new Error("Release tags must prohibit updates and deletions without bypass");
   await api.request(`repos/${repo}/git/refs`, {

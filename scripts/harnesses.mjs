@@ -8,7 +8,9 @@ const files = await generateHarnessFiles(root);
 for (const [path, expected] of files) {
   const target = resolve(root, path);
   if (check) {
-    const actual = await readFile(target, "utf8").catch(() => null);
+    const actual = await readFile(target, "utf8").catch(
+      () => null,
+    );
     if (actual !== expected)
       throw new Error(`Generated harness file is stale: ${path}; run npm run harness:generate`);
   } else {

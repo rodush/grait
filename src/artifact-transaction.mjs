@@ -2,6 +2,7 @@ import { rm } from "node:fs/promises";
 import { applyArtifacts, recoverArtifacts, stageArtifacts } from "./artifact-stage.mjs";
 import { privateStagingDirectory } from "./installer-services.mjs";
 
+/** Prevents starting a new operation while another artifact transaction remains pending. */
 export function pendingArtifactTransaction(store, operation) {
   const transaction = store.state.artifactTransaction;
   if (transaction && (transaction.operation ?? "init") !== operation)
@@ -11,6 +12,7 @@ export function pendingArtifactTransaction(store, operation) {
   return transaction;
 }
 
+/** Removes the completed artifact transaction record. */
 async function clearTransaction(store, transaction) {
   delete store.state.artifactTransaction;
   try {
@@ -22,12 +24,14 @@ async function clearTransaction(store, transaction) {
   }
 }
 
+/** Resumes or rolls back an interrupted artifact transaction. */
 export async function recoverArtifactTransaction({ root, store, transaction }) {
   await recoverArtifacts({ root, stateDirectory: transaction.directory, id: transaction.id });
   await clearTransaction(store, transaction);
   await rm(transaction.directory, { recursive: true, force: true });
 }
 
+/** Confirms the staged change set matches the accepted plan. */
 export function assertExpectedChanges(expected, actual) {
   if (
     actual.length !== expected.length ||

@@ -1,4 +1,5 @@
 export class Project {
+  /** Initializes the instance with its required state. */
   constructor(api, id, statuses) {
     this.api = api;
     this.id = id;
@@ -6,6 +7,7 @@ export class Project {
     this.items = [];
   }
 
+  /** Loads the GitHub Project fields and items required by the workflow. */
   async load() {
     const { node } = await this.api.graphql(
       `query($id: ID!) {
@@ -18,11 +20,18 @@ export class Project {
     );
     if (!node) throw new Error("Configured project is inaccessible");
     this.controller = node.shortDescription?.match(/\[agent-controller:([^\]]+)\]/)?.[1];
-    this.field = node.fields.nodes.find((field) => field.name === "Status");
+    this.field = node.fields.nodes.find(
+      (field) =>
+        field.name === "Status",
+    );
     if (
       !this.field ||
       Object.values(this.statuses).some(
-        (name) => !this.field.options.some((option) => option.name === name),
+        (name) =>
+          !this.field.options.some(
+            (option) =>
+              option.name === name,
+          ),
       )
     )
       throw new Error("Project is missing the configured Status options");
@@ -47,13 +56,19 @@ export class Project {
       );
       if (!project) throw new Error("Project became inaccessible while reading items");
       this.items.push(
-        ...project.items.nodes.map((item) => ({ ...item, status: item.fieldValueByName?.name })),
+        ...project.items.nodes.map(
+          (item) => ({
+            ...item,
+            status: item.fieldValueByName?.name,
+          }),
+        ),
       );
       cursor = project.items.pageInfo.hasNextPage ? project.items.pageInfo.endCursor : null;
     } while (cursor);
     return this;
   }
 
+  /** Finds the active Project item for the specified issue and repository. */
   find(repo, number) {
     return this.items.find(
       (item) =>
@@ -64,6 +79,7 @@ export class Project {
     );
   }
 
+  /** Adds the issue to the configured GitHub Project when it is not already present. */
   async add(issue, repo) {
     const existing = this.find(repo, issue.number);
     if (existing) return existing;
@@ -83,9 +99,13 @@ export class Project {
     return item;
   }
 
+  /** Moves the issue to the requested Project workflow status. */
   async move(item, status) {
     if (item.status === status) return;
-    const option = this.field.options.find((entry) => entry.name === status);
+    const option = this.field.options.find(
+      (entry) =>
+        entry.name === status,
+    );
     if (!option) throw new Error(`Unknown project status ${status}`);
     await this.api.graphql(
       `mutation($project: ID!, $item: ID!, $field: ID!, $option: String!) {

@@ -4,6 +4,7 @@ import { assertApplicationRunner } from "./verification.mjs";
 const sourceRepository = "rodush/grait";
 const configPath = "workflow.config.json";
 
+/** Loads the trusted source-repository development configuration. */
 export async function repositoryDevelopmentConfig(config, api) {
   if (!sameLogin(config.controllerRepository, sourceRepository))
     return { config, development: false };

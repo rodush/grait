@@ -1,4 +1,5 @@
 export class GitHub {
+  /** Initializes the instance with its required state. */
   constructor(
     token,
     { fetcher = fetch, apiUrl = process.env.GITHUB_API_URL || "https://api.github.com" } = {},
@@ -9,6 +10,7 @@ export class GitHub {
     this.apiUrl = apiUrl.replace(/\/$/, "");
   }
 
+  /** Sends an authenticated GitHub API request and returns its response. */
   async request(path, { method = "GET", body, binary = false } = {}) {
     const response = await this.fetcher(`${this.apiUrl}/${path.replace(/^\//, "")}`, {
       method,
@@ -34,6 +36,7 @@ export class GitHub {
         : response.json();
   }
 
+  /** Retrieves all pages of results from a GitHub API endpoint. */
   async list(path, key) {
     const values = [];
     for (let page = 1; page <= 1000; page++) {
@@ -47,6 +50,7 @@ export class GitHub {
     throw new Error(`Pagination limit reached for ${path}`);
   }
 
+  /** Sends an authenticated GitHub GraphQL request. */
   async graphql(query, variables = {}) {
     const response = await this.request("graphql", { method: "POST", body: { query, variables } });
     if (response.errors?.length || !response.data)

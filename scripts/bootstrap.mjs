@@ -23,6 +23,7 @@ import { configureRepositoryRules } from "./lib/ruleset-setup.mjs";
 import { isEntrypoint } from "./lib/entrypoint.mjs";
 import { bundledRuntime } from "./lib/runtime-resources.mjs";
 
+/** Runs the bootstrap CLI workflow. */
 export async function bootstrapMain(args = process.argv.slice(2)) {
   const { values } = parseArgs({
     args,
@@ -48,7 +49,10 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
   let projectOwner = values["project-owner"] || repo?.split("/")[0];
   const maintainers = (values.maintainers || "")
     .split(",")
-    .map((name) => name.trim().replace(/^@/, ""))
+    .map(
+      (name) =>
+        name.trim().replace(/^@/, ""),
+    )
     .filter(Boolean);
   const plan = {
     repository: repo || "UNCONFIGURED",
@@ -106,7 +110,10 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
         "writer-bot-user-id",
         "reviewer-app-id",
         "reviewer-bot-user-id",
-      ].some((name) => values[name] !== undefined);
+      ].some(
+        (name) =>
+          values[name] !== undefined,
+      );
       const suppliedBindings = hasNumericOptions
         ? publishingBindings({
             writer: {
@@ -135,14 +142,31 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
       const repository = await api.request(`repos/${repo}`);
       const currentVariables = await api.list(`repos/${repo}/actions/variables`, "variables");
       const publishedVariables = publishingVariableMap(currentVariables);
-      const variable = (name) => publishedVariables.get(name);
+      const variable = /** Reads the configured repository variable by name. */ (name) =>
+        publishedVariables.get(name);
       const roles = Object.values(publishingRoles);
-      const bindingNames = roles.flatMap(({ app, bot }) => [app, bot]);
-      const hasPublishingVariables = roles.some(({ app, bot, login }) =>
-        [app, bot, login].some((name) => publishedVariables.has(name)),
+      const bindingNames = roles.flatMap(
+        ({ app, bot }) => [
+          app,
+          bot,
+        ],
+      );
+      const hasPublishingVariables = roles.some(
+        ({
+          app,
+          bot,
+          login,
+        }) =>
+          [app, bot, login].some(
+            (name) =>
+              publishedVariables.has(name),
+          ),
       );
       if (hasPublishingVariables) {
-        const partial = bindingNames.some((name) => !publishedVariables.has(name));
+        const partial = bindingNames.some(
+          (name) =>
+            !publishedVariables.has(name),
+        );
         const { state } =
           partial && suppliedBindings
             ? await SetupState.read(repo, values["setup-root"])
@@ -160,8 +184,12 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
           throw new Error(
             `Bootstrap publishing identity differs from the recorded value for ${name}`,
           );
+      /** Sets the variable. */
       async function setVariable(name, value) {
-        const existing = currentVariables.find((item) => item.name === name);
+        const existing = currentVariables.find(
+          (item) =>
+            item.name === name,
+        );
         await api.request(
           existing ? `repos/${repo}/actions/variables/${name}` : `repos/${repo}/actions/variables`,
           { method: existing ? "PATCH" : "POST", body: { name, value: String(value) } },
@@ -175,7 +203,10 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
       const operator = await api.request("user");
       if (
         operator.type !== "User" ||
-        !actors.some((actor) => sameLogin(actor.login, operator.login))
+        !actors.some(
+          (actor) =>
+            sameLogin(actor.login, operator.login),
+        )
       )
         throw new Error("Bootstrap must authenticate as a configured human operator");
       if (variable("PROJECT_OWNER")) {
@@ -198,10 +229,18 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
           "Project creation was interrupted. Inspect GitHub and provide the existing --project-number before retrying",
         );
       if (
-        currentVariables.some((item) => item.name === "AUTOMATION_ENABLED" && item.value === "true")
+        currentVariables.some(
+          (item) =>
+            item.name === "AUTOMATION_ENABLED" && item.value === "true",
+        )
       )
         throw new Error("Disable automation before reconfiguring a live repository");
-      if (!currentVariables.some((item) => item.name === "AUTOMATION_ENABLED")) {
+      if (
+        !currentVariables.some(
+          (item) =>
+            item.name === "AUTOMATION_ENABLED",
+        )
+      ) {
         await api.request(`repos/${repo}/actions/variables`, {
           method: "POST",
           body: { name: "AUTOMATION_ENABLED", value: "false" },
@@ -281,12 +320,21 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
     }`,
         { id: project.id },
       );
-      const status = details.node.fields.nodes.find((field) => field.name === "Status");
+      const status = details.node.fields.nodes.find(
+        (field) =>
+          field.name === "Status",
+      );
       if (!status) throw new Error("Project has no Status field");
       const names = Object.values(config.statuses);
       if (
         !initializeProject &&
-        names.some((name) => !status.options.some((option) => option.name === name))
+        names.some(
+          (name) =>
+            !status.options.some(
+              (option) =>
+                option.name === name,
+            ),
+        )
       )
         throw new Error(
           "Configure all five Status options on the existing project before binding it",
@@ -299,11 +347,13 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
       }`,
           {
             field: status.id,
-            options: names.map((name, index) => ({
-              name,
-              color: colors[index],
-              description: name,
-            })),
+            options: names.map(
+              (name, index) => ({
+                name,
+                color: colors[index],
+                description: name,
+              }),
+            ),
           },
         );
         const firstView = details.node.views.nodes[0];
@@ -351,7 +401,13 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
         rules: repositoryRules(actors, statusAppId, values["release-app-id"], actionsAppId),
         phase: "stage",
         acknowledgeUnenforced: Boolean(values["acknowledge-unenforced-rules"]),
-        ...(values["setup-root"] ? { prompt: () => askSetupRules(), log: rulesetSetupLog } : {}),
+        ...(values["setup-root"]
+          ? {
+              prompt: /** Prompts for the user input required by the enclosing workflow. */ () =>
+                askSetupRules(),
+              log: rulesetSetupLog,
+            }
+          : {}),
       });
       await setVariable("RULESET_ENFORCEMENT", enforcement);
       for (const [name, color] of [
@@ -361,7 +417,12 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
         [config.labels.needsHuman, "B60205"],
       ]) {
         const labels = await api.list(`repos/${repo}/labels`);
-        if (!labels.some((label) => label.name === name))
+        if (
+          !labels.some(
+            (label) =>
+              label.name === name,
+          )
+        )
           await api.request(`repos/${repo}/labels`, { method: "POST", body: { name, color } });
       }
       if (values["release-app-id"]) {
@@ -369,7 +430,12 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
           method: "PUT",
           body: {
             prevent_self_review: false,
-            reviewers: actors.map((actor) => ({ type: "User", id: actor.id })),
+            reviewers: actors.map(
+              (actor) => ({
+                type: "User",
+                id: actor.id,
+              }),
+            ),
             deployment_branch_policy: { protected_branches: true, custom_branch_policies: false },
           },
         });
@@ -388,12 +454,16 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
       };
       for (const [name, value] of Object.entries(variables)) await setVariable(name, value);
       config.controllerRepository = repo;
-      config.humanOperators = actors.map((actor) => actor.login);
+      config.humanOperators = actors.map(
+        (actor) => actor.login,
+      );
       await writeFile("workflow.config.json", `${JSON.stringify(config, null, 2)}\n`);
-      const originalOwners = await readFile(".github/CODEOWNERS", "utf8").catch((error) => {
-        if (error.code === "ENOENT") return "# Human ownership is required for every change.\n";
-        throw error;
-      });
+      const originalOwners = await readFile(".github/CODEOWNERS", "utf8").catch(
+        (error) => {
+          if (error.code === "ENOENT") return "# Human ownership is required for every change.\n";
+          throw error;
+        },
+      );
       await writeFile(
         ".github/CODEOWNERS",
         preserveCodeowners(originalOwners, config.humanOperators),

@@ -18,6 +18,7 @@ const mandatoryArtifacts = [
   `.github/workflows/${installerWorkflow}`,
 ];
 
+/** Validates the requested Git revision before fetching it. */
 export function validateRevision(revision) {
   if (typeof revision !== "string" || !revisionPattern.test(revision))
     throw new Error(
@@ -26,6 +27,7 @@ export function validateRevision(revision) {
   return revision;
 }
 
+/** Validates the installation target repository and directory. */
 export function validateTarget({ repository, harness, version }) {
   if (typeof repository !== "string" || !repoPattern.test(repository))
     throw new Error("Provide --repo OWNER/REPOSITORY");
@@ -34,6 +36,7 @@ export function validateTarget({ repository, harness, version }) {
     throw new Error("Invalid installed GRAIT package version");
 }
 
+/** Builds the managed file contents for the target project. */
 function managedText(content) {
   const markdown = content.match(
     /<!-- grait:policy:start version=[^\r\n<>]+ -->\r?\n[\s\S]*?<!-- grait:policy:end -->/,
@@ -44,6 +47,7 @@ function managedText(content) {
   return markdown?.[0] || comments?.[0] || content;
 }
 
+/** Determines which managed workflow owns the target artifact. */
 export function artifactOwnership(path, content) {
   const profile = /^\.(?:claude|github)\/agents\/.+\.md$/.test(path)
     ? managedRoleFrontmatter(content)
@@ -55,6 +59,7 @@ export function artifactOwnership(path, content) {
   };
 }
 
+/** Reads the persisted installation record from the target project. */
 export async function readInstallation(root) {
   const content = await readArtifact(root, installationPath);
   if (content === null) return null;
@@ -64,7 +69,10 @@ export async function readInstallation(root) {
     !record.artifacts ||
     typeof record.artifacts !== "object" ||
     Array.isArray(record.artifacts) ||
-    !mandatoryArtifacts.every((path) => Object.hasOwn(record.artifacts, path))
+    !mandatoryArtifacts.every(
+      (path) =>
+        Object.hasOwn(record.artifacts, path),
+    )
   )
     throw new Error("Malformed GRAIT installation record; reconcile it before continuing");
   validateTarget(record);
@@ -77,7 +85,12 @@ export async function readInstallation(root) {
       /^[a-z]:/i.test(path) ||
       path.includes("\\") ||
       path.includes("\0") ||
-      path.split("/").some((part) => ["", ".", "..", ".git"].includes(part.toLowerCase())) ||
+      path
+        .split("/")
+        .some(
+          (part) =>
+            ["", ".", "..", ".git"].includes(part.toLowerCase()),
+        ) ||
       !hashPattern.test(ownership?.hash || "") ||
       !hashPattern.test(ownership?.managedHash || "")
     )
@@ -86,6 +99,7 @@ export async function readInstallation(root) {
   return { record, content };
 }
 
+/** Confirms the installation owns the artifacts it plans to change. */
 export function verifyOwnership(record, artifacts) {
   for (const [path, expected] of Object.entries(record.artifacts)) {
     const content = artifacts[path];
@@ -101,13 +115,19 @@ export function verifyOwnership(record, artifacts) {
   }
 }
 
+/** Validates the installed workflow metadata and artifacts. */
 export async function validateInstallation(root) {
   const installation = await readInstallation(root);
   if (!installation) throw new Error("Install GRAIT before validating or activating it");
   const { record, content } = installation;
   const artifacts = Object.fromEntries(
     await Promise.all(
-      Object.keys(record.artifacts).map(async (path) => [path, await readArtifact(root, path)]),
+      Object.keys(record.artifacts).map(
+        async (path) => [
+          path,
+          await readArtifact(root, path),
+        ],
+      ),
     ),
   );
   verifyOwnership(record, artifacts);

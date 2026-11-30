@@ -6,6 +6,7 @@ import { validateConfig } from "./policy.mjs";
 import { nativeRoleFields, resolveRoleProfile, workflowRoles } from "./role-profiles.mjs";
 const skillRoots = [".agents/skills", ".claude/skills", ".github/skills"];
 
+/** Validates the configured agent definitions. */
 export function validateAgentDefinitions(definitions) {
   if (!Array.isArray(definitions) || definitions.length !== workflowRoles.length)
     throw new Error("Define exactly one agent for each workflow role");
@@ -36,6 +37,7 @@ export function validateAgentDefinitions(definitions) {
   return definitions;
 }
 
+/** Loads a skill definition from its canonical source. */
 export function readSkill(text, expectedName) {
   const match = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/);
   if (!match) throw new Error(`Missing skill frontmatter for ${expectedName}`);
@@ -49,6 +51,7 @@ export function readSkill(text, expectedName) {
   return { metadata, body: match[2].trimStart() };
 }
 
+/** Renders the Codex configuration for the selected project. */
 export function renderCodexConfig(template, config) {
   const setting = /^max_concurrent_threads_per_session = \d+$/m;
   if (!setting.test(template)) throw new Error("Codex template must define its worker limit");
@@ -61,12 +64,17 @@ export function renderCodexConfig(template, config) {
     for (const [key, value] of Object.entries(nativeRoleFields("codex", profile))) {
       const keySetting = new RegExp(`^([ \t]*${key}[ \t]*=[ \t]*).*$`, "m");
       if (!keySetting.test(rendered)) throw new Error(`Codex template must define ${key}`);
-      rendered = rendered.replace(keySetting, (_line, prefix) => prefix + JSON.stringify(value));
+      rendered = rendered.replace(
+        keySetting,
+        (_line, prefix) =>
+          prefix + JSON.stringify(value),
+      );
     }
   }
   return rendered;
 }
 
+/** Generates the native harness adapter files. */
 export async function generateHarnessFiles(root) {
   const definitions = validateAgentDefinitions(
     JSON.parse(await readFile(join(root, "automation/agents.json"), "utf8")),
@@ -88,8 +96,9 @@ export async function generateHarnessFiles(root) {
     const text = await readFile(join(root, source), "utf8");
     readSkill(text, agent.skill);
     for (const directory of skillRoots) files.set(`${directory}/${agent.skill}/SKILL.md`, text);
-    const roleFields = (engine) =>
-      nativeRoleFields(engine, resolveRoleProfile(config, engine, agent.role));
+    const roleFields = /** Extracts the supported fields from an agent role definition. */ (
+      engine,
+    ) => nativeRoleFields(engine, resolveRoleProfile(config, engine, agent.role));
     const instructions = `Read AGENTS.md and apply the ${agent.skill} skill at ${source}. All AI roles run in this user-owned harness, using its native login and subscription. Follow docs/worktrees.md: separate unrelated tasks from the orchestrator; the tester and implementer for one issue take sequential exclusive ownership of the SAME branch and worktree at the committed handoff SHA. Never start their stages concurrently or silently branch a handoff from the default branch. Inherit harness permissions; a role grants no additional authority. Use npm run orchestrator for queue policy and npm run github for GitHub publishing.\n`;
     files.set(
       `.codex/agents/${agent.name}.toml`,

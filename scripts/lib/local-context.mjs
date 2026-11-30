@@ -11,6 +11,7 @@ import {
 } from "./local-auth.mjs";
 import { SetupState } from "./setup-state.mjs";
 
+/** Loads the local repository and workflow context. */
 export async function localContext({ reviewer = false, setupReview = false } = {}) {
   const repositoryConfig = validateConfig(
     JSON.parse(await readFile("workflow.config.json", "utf8")),
@@ -30,7 +31,10 @@ export async function localContext({ reviewer = false, setupReview = false } = {
       if (
         !reviewer ||
         actor.type !== "User" ||
-        !config.humanOperators.some((login) => login.toLowerCase() === actor.login.toLowerCase())
+        !config.humanOperators.some(
+          (login) =>
+            login.toLowerCase() === actor.login.toLowerCase(),
+        )
       )
         throw new Error(
           "Staged setup review requires a configured human operator and the reviewer publishing operation",

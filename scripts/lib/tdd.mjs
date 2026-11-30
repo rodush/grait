@@ -3,6 +3,7 @@ import { digest } from "./policy.mjs";
 
 export const TDD_ROLES = ["tester", "implementer"];
 
+/** Resolves the root directory for the current repository operation. */
 function root(pattern) {
   if (
     typeof pattern !== "string" ||
@@ -13,22 +14,30 @@ function root(pattern) {
   return pattern.replace(/\/\*\*$/, "");
 }
 
+/** Checks whether a file path matches the configured path pattern. */
 export function matchesPath(path, pattern) {
   if (
     typeof path !== "string" ||
     !path ||
     path.startsWith("/") ||
-    path.split("/").some((part) => !part || part === "." || part === "..")
+    path
+      .split("/")
+      .some(
+        (part) =>
+          !part || part === "." || part === "..",
+      )
   )
     return false;
   const prefix = root(pattern);
   return path === prefix || (pattern.endsWith("/**") && path.startsWith(prefix + "/"));
 }
 
+/** Builds the configured patterns used to identify test files. */
 function testPathPatterns(tdd) {
   return tdd.testPatterns ?? tdd.testPaths ?? [];
 }
 
+/** Resolves the paths the tester may change for the issue. */
 export function testerWritePatterns(config) {
   const patterns = testPathPatterns(config.tdd);
   const result = [];
@@ -53,15 +62,25 @@ export function testerWritePatterns(config) {
   return [...new Set(result)];
 }
 
+/** Checks whether a changed path belongs to the test scope. */
 export function isTestPath(path, config) {
   return (
     !!path &&
     !path.startsWith("/") &&
-    !path.split("/").some((part) => !part || part === "." || part === "..") &&
-    testPathPatterns(config.tdd).some((pattern) => matchesGlob(path, pattern))
+    !path
+      .split("/")
+      .some(
+        (part) =>
+          !part || part === "." || part === "..",
+      ) &&
+    testPathPatterns(config.tdd).some(
+      (pattern) =>
+        matchesGlob(path, pattern),
+    )
   );
 }
 
+/** Validates the tester-first development configuration. */
 export function validateTddConfig(config) {
   const tdd = config.tdd;
   if (!tdd || !Array.isArray(testPathPatterns(tdd)) || !Array.isArray(tdd.implementationPaths))
@@ -109,7 +128,13 @@ export function validateTddConfig(config) {
         throw new Error("Tester and implementer write scopes must be disjoint");
   for (const role of TDD_ROLES) {
     const profile = tdd.profiles?.[role];
-    if (!profile || Object.keys(profile).some((key) => !["model", "reasoning"].includes(key)))
+    if (
+      !profile ||
+      Object.keys(profile).some(
+        (key) =>
+          !["model", "reasoning"].includes(key),
+      )
+    )
       throw new Error("TDD role profiles accept only model and reasoning overrides");
     for (const value of Object.values(profile))
       if (value !== null && (typeof value !== "string" || !/^[\w./:-]+$/.test(value)))
@@ -118,6 +143,7 @@ export function validateTddConfig(config) {
   return tdd;
 }
 
+/** Enforces the tester and implementer write boundaries. */
 export function assertTddWriteScopes(config) {
   const tdd = validateTddConfig(config);
   if (!testPathPatterns(tdd).length || !tdd.implementationPaths.length)
@@ -126,6 +152,7 @@ export function assertTddWriteScopes(config) {
     );
 }
 
+/** Rejects changed files outside the current role write scope. */
 export function assertRoleChanges(files, role, config) {
   const tdd = validateTddConfig(config);
   const scopes =
@@ -149,9 +176,13 @@ export function assertRoleChanges(files, role, config) {
     // another role's file is a write to that file too.
     for (const path of [file.filename, file.previous_filename].filter(Boolean))
       if (
-        !scopes.some((scope) => matchesPath(path, scope)) ||
-        config.protectedPaths.some((scope) =>
-          matchesPath(path, scope.endsWith("/") ? scope + "**" : scope),
+        !scopes.some(
+          (scope) =>
+            matchesPath(path, scope),
+        ) ||
+        config.protectedPaths.some(
+          (scope) =>
+            matchesPath(path, scope.endsWith("/") ? scope + "**" : scope),
         ) ||
         (role === "tester" ? !isTestPath(path, config) : isTestPath(path, config))
       )
@@ -159,6 +190,7 @@ export function assertRoleChanges(files, role, config) {
   }
 }
 
+/** Records the next role and accepted commit for a TDD handoff. */
 export function createHandoff({ issue, branch, head, baseline, acceptanceDigest, cycle = 1 }) {
   if (
     !Number.isSafeInteger(issue) ||
@@ -186,6 +218,7 @@ export function createHandoff({ issue, branch, head, baseline, acceptanceDigest,
   };
 }
 
+/** Validates recorded Red or Green verification evidence. */
 export function validateEvidence(
   report,
   { issue, acceptanceDigest, head, baseline, expectedFailures, phase },
@@ -206,9 +239,17 @@ export function validateEvidence(
     (!report.passed.length && !report.failed.length)
   )
     throw new Error("TDD runner must report executed test identities");
-  const identities = [...report.passed, ...report.failed.map((test) => test?.id)];
+  const identities = [
+    ...report.passed,
+    ...report.failed.map(
+      (test) => test?.id,
+    ),
+  ];
   if (
-    identities.some((id) => typeof id !== "string" || !id.trim()) ||
+    identities.some(
+      (id) =>
+        typeof id !== "string" || !id.trim(),
+    ) ||
     new Set(identities).size !== identities.length
   )
     throw new Error(
@@ -221,19 +262,30 @@ export function validateEvidence(
       new Set(expectedFailures).size !== expectedFailures.length
     )
       throw new Error("Tester must name the expected failing acceptance tests");
-    const failures = report.failed.map((test) => test.id).sort();
+    const failures = report.failed
+      .map((test) => test.id)
+      .sort();
     if (
-      report.failed.some((test) => test.kind !== "assertion") ||
+      report.failed.some(
+        (test) =>
+          test.kind !== "assertion",
+      ) ||
       JSON.stringify(failures) !== JSON.stringify([...expectedFailures].sort())
     )
       throw new Error("Red requires exactly the expected assertion failures");
   } else if (phase !== "green" || report.failed.length)
     throw new Error("Green requires all executed tests to pass");
-  if (phase === "green" && expectedFailures?.some((id) => !report.passed.includes(id)))
+  if (
+    phase === "green" &&
+    expectedFailures?.some(
+      (id) => !report.passed.includes(id),
+    )
+  )
     throw new Error("Green must execute and pass every accepted test");
   return digest(JSON.stringify(report));
 }
 
+/** Transfers issue worktree ownership from tester to implementer. */
 export function handoffToImplementer(state, report, expectedFailures) {
   if (state.owner !== "tester" || state.phase !== "tests")
     throw new Error("Tester does not own this handoff");
@@ -255,6 +307,7 @@ export function handoffToImplementer(state, report, expectedFailures) {
   };
 }
 
+/** Returns issue worktree ownership to the tester for a test correction. */
 export function returnToTester(state, reason) {
   if (state.owner !== "implementer" || !reason?.trim())
     throw new Error("A test revision needs an implementer handback reason");
@@ -271,6 +324,7 @@ export function returnToTester(state, reason) {
   return next;
 }
 
+/** Records a completed implementation and its accepted head. */
 export function completeImplementation(state, report) {
   if (state.owner !== "implementer" || state.phase !== "implementation")
     throw new Error("Implementer does not own this handoff");
@@ -285,6 +339,7 @@ export function completeImplementation(state, report) {
   return { ...state, owner: null, phase: "review", evidence: [...state.evidence, evidence] };
 }
 
+/** Validates the documented reason for skipping Red and Green. */
 export function validateTddExemption(value) {
   if (!value || typeof value.required !== "boolean" || (!value.required && !value.reason?.trim()))
     throw new Error("A TDD exemption requires an explicit reason");

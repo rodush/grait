@@ -25,6 +25,7 @@ const version =
     ? GRAIT_VERSION
     : JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 
+/** Runs the command-line entry point and reports failures. */
 async function main(args = process.argv.slice(2)) {
   if (args[0] === "--grait-internal-node-adapter") return runNodeSuite(args.slice(1));
   if (args[0] === "--grait-internal-runtime") {

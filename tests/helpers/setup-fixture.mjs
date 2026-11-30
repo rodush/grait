@@ -10,7 +10,10 @@ const sourceRoot =
 const realGit = realpathSync(
   process.env.PATH.split(":")
     .map((entry) => join(entry, "git"))
-    .find((entry) => existsSync(entry)),
+    .find(
+      (entry) =>
+        existsSync(entry),
+    ),
 );
 const defaultStatuses = {
   backlog: "Backlog",
@@ -20,6 +23,7 @@ const defaultStatuses = {
   done: "Done",
 };
 
+/** Creates the temporary project fixture used by setup helpers. */
 export async function setupFixture(overrides = {}) {
   const directory = await mkdtemp(join(tmpdir(), "grait-setup-acceptance-"));
   await mkdir(join(directory, "bin"));
@@ -138,9 +142,11 @@ export async function setupFixture(overrides = {}) {
   return {
     directory,
     config,
+    /** Builds the initial state for the setup fixture. */
     async state() {
       return JSON.parse(await readFile(statePath, "utf8"));
     },
+    /** Runs the requested command with the configured environment. */
     async run(entry, args = [], { input = "", env = {} } = {}) {
       const result = spawnSync(process.execPath, [join(directory, "scripts", entry), ...args], {
         cwd: directory,
@@ -153,6 +159,7 @@ export async function setupFixture(overrides = {}) {
       if (result.error) throw result.error;
       return { status: result.status, output: `${result.stdout}${result.stderr}` };
     },
+    /** Starts the requested child process and captures its result. */
     spawn(entry, args, env) {
       return spawn(process.execPath, [join(directory, "scripts", entry), ...args], {
         cwd: directory,
@@ -160,21 +167,26 @@ export async function setupFixture(overrides = {}) {
         stdio: ["pipe", "pipe", "pipe"],
       });
     },
+    /** Reads the requested file or persisted state. */
     async read(path) {
       return readFile(join(directory, path), "utf8");
     },
+    /** Applies the supplied update to the persisted state. */
     async update(changes) {
       const current = JSON.parse(await readFile(statePath, "utf8"));
       await writeFile(statePath, JSON.stringify({ ...current, ...changes }));
     },
+    /** Loads the workflow state from the target repository. */
     async localState() {
       return JSON.parse(await readFile(join(directory, ".git/grait-setup/session.json"), "utf8"));
     },
+    /** Runs a Git command in the selected repository. */
     git(args) {
       const result = spawnSync(realGit, args, { cwd: directory, encoding: "utf8" });
       if (result.status !== 0) throw new Error("Local fixture Git command failed");
       return result.stdout.trim();
     },
+    /** Removes the temporary setup fixture and its files. */
     async close() {
       await rm(directory, { recursive: true, force: true });
     },

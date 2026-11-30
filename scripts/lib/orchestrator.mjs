@@ -19,10 +19,10 @@ import {
   validateTriage,
 } from "./policy.mjs";
 
-const labels = (item) =>
+const labels = /** Loads the configured workflow labels. */ (item) =>
   (item.labels || []).map((label) => (typeof label === "string" ? label : label.name));
 
-const closingIssues = (pr) => [
+const closingIssues = /** Finds issues that will be closed by the pull request. */ (pr) => [
   ...new Set(
     [
       ...(pr.body || "").matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#([1-9]\d*)\b/gi),
@@ -30,13 +30,34 @@ const closingIssues = (pr) => [
   ),
 ];
 
+/**
+ * Checks whether a value is a full lowercase Git commit SHA.
+ * @param {unknown} head - The value to check.
+ * @returns {boolean} Whether the value is a full commit SHA.
+ */
 const exactHead = (head) => typeof head === "string" && /^[a-f0-9]{40}$/.test(head);
+/**
+ * Builds the branch name for a claimed issue.
+ * @param {number} issue - The issue number.
+ * @returns {string} The issue branch name.
+ */
 const issueBranch = (issue) => `agent/issue-${issue}`;
+/**
+ * Normalizes dependency references for set comparison.
+ * @param {string[]} refs - The repository issue references.
+ * @returns {string} The serialized set of lowercase references.
+ */
 const blockerKey = (refs) =>
   JSON.stringify([...new Set(refs.map((ref) => ref.toLowerCase()))].sort());
+/**
+ * Checks whether a value has the expected owner/repository form.
+ * @param {unknown} name - The value to check.
+ * @returns {boolean} Whether the value has the expected form.
+ */
 const isRepositoryName = (name) =>
   typeof name === "string" && /^[a-z0-9-]+\/(?!\.{1,2}$)[\w.-]+$/i.test(name);
 
+/** Checks whether the current pull request head has an effective approval. */
 function hasEffectiveApproval(reviews, head) {
   const decisions = new Map();
   // GitHub lists reviews chronologically, so the last decisive review per reviewer wins.
@@ -57,6 +78,7 @@ function hasEffectiveApproval(reviews, head) {
   return verdicts.includes("APPROVED") && !verdicts.includes("CHANGES_REQUESTED");
 }
 
+/** Checks whether a resolved path stays inside the designated root. */
 function within(path, directory) {
   const fromDirectory = relative(directory, path);
   return (
@@ -65,6 +87,7 @@ function within(path, directory) {
 }
 
 // An absent leaf is safe only if its existing ancestors have their expected identity.
+/** Checks whether the path exists as a directory without hiding filesystem errors. */
 async function directoryExists(path) {
   const stat = await lstat(path).catch((error) => {
     if (error.code !== "ENOENT") throw error;
@@ -79,6 +102,7 @@ async function directoryExists(path) {
   return true;
 }
 
+/** Parses Git worktree metadata into structured entries. */
 function parseWorktrees(output) {
   return output
     .split("\0\0")
@@ -95,6 +119,12 @@ function parseWorktrees(output) {
 }
 
 // A recovered claim can only accept evidence from its current TDD handoff.
+/**
+ * Checks whether recorded Green evidence covers the current handoff.
+ * @param {object} state - The issue ledger state.
+ * @param {string} head - The candidate commit SHA.
+ * @returns {boolean} Whether the recorded Green evidence applies.
+ */
 export function hasCurrentGreen(state, head) {
   const { tdd } = state;
   return (
@@ -104,6 +134,11 @@ export function hasCurrentGreen(state, head) {
   );
 }
 
+/**
+ * Reads a Git operation metadata file after verifying its identity.
+ * @param {string} path - The metadata file path.
+ * @returns {Promise<string|null>} The file contents without a trailing newline, or null if absent.
+ */
 async function readOperationFile(path) {
   const info = await lstat(path).catch((error) => {
     if (error.code !== "ENOENT") throw error;
@@ -123,12 +158,13 @@ async function readOperationFile(path) {
   }
 }
 
+/** Prevents an issue branch from being used by another work item. */
 async function checkBranchUse(git, worktrees, common, branch, removableWorktree) {
   const ref = `refs/heads/${branch}`;
   for (const entry of worktrees) {
     if ("bare" in entry) continue;
     const path = entry.worktree;
-    const usage = (operation) =>
+    const usage = /** Prints the command usage information. */ (operation) =>
       new Error(`Local branch ${branch} is in use by ${operation} in worktree at ${path}`);
     if (entry.branch === ref && path !== removableWorktree) throw usage("a checkout");
     const [root, gitCommon, bisect, apply, merge, ...extra] = (
@@ -192,6 +228,7 @@ async function checkBranchUse(git, worktrees, common, branch, removableWorktree)
   }
 }
 
+/** Validates the task-owned scratch directory before cleanup. */
 async function checkScratch(scratch, identity, worktrees, currentDirectories) {
   if (!(await directoryExists(scratch))) return false;
   const { dev, ino } = await lstat(scratch);
@@ -222,6 +259,7 @@ async function checkScratch(scratch, identity, worktrees, currentDirectories) {
 
 // The caller must establish that the claim completed at this merged head and
 // that workers have relinquished ownership before invoking local cleanup.
+/** Removes task-owned working artifacts after the issue is complete. */
 export async function cleanupTaskArtifacts({
   issue,
   branch,
@@ -246,7 +284,10 @@ export async function cleanupTaskArtifacts({
     const env = withoutCredentials();
     const localVars = await command("git", ["rev-parse", "--local-env-vars"], { cwd, env });
     for (const name of localVars.stdout.trim().split("\n")) delete env[name];
-    const git = async (args, directory = cwd) => {
+    const git = /** Runs a Git command in the selected repository. */ async (
+      args,
+      directory = cwd,
+    ) => {
       const { stdout, stderr, code } = await command("git", args, {
         cwd: directory,
         env,
@@ -272,7 +313,7 @@ export async function cleanupTaskArtifacts({
     const target = join(dirname(common), "..", `${repo.split("/")[1]}-worktrees`, `issue-${issue}`);
     const scratch = join(common, "grait-setup", "issue-scratch", `issue-${issue}`);
     const ref = `refs/heads/${branch}`;
-    const listWorktrees = async () =>
+    const listWorktrees = /** Lists the Git worktrees associated with the repository. */ async () =>
       parseWorktrees(await git(["worktree", "list", "--porcelain", "-z"]));
     const worktrees = await listWorktrees();
     const [primary] = worktrees;
@@ -376,6 +417,7 @@ export async function cleanupTaskArtifacts({
 // The CLI serializes mutations on the designated host. This class never invokes a model
 // or dispatches Actions; the signed-in native harness owns agent execution.
 export class LocalOrchestrator {
+  /** Initializes the instance with its required state. */
   constructor({ api, humanApi, reviewerApi, project, repo, writerId, reviewerId, config, store }) {
     if (!sameLogin(config.controllerRepository, repo) || !sameLogin(project.controller, repo))
       throw new Error("Repository and Project must be bound to this orchestrator");
@@ -401,6 +443,7 @@ export class LocalOrchestrator {
     this.ledger = new Ledger(api, repo, writerId);
   }
 
+  /** Loads the requested GitHub issue and its Project state. */
   async issue(number, options) {
     if (!Number.isSafeInteger(number) || number < 1)
       throw new Error("A positive issue number is required");
@@ -411,6 +454,7 @@ export class LocalOrchestrator {
     return issue;
   }
 
+  /** Stops workflow operations when a controlling issue label is present. */
   checkControlLabels(item, { reportingHumanAttention = false } = {}) {
     const names = labels(item);
     if (
@@ -420,6 +464,7 @@ export class LocalOrchestrator {
       throw new Error("Work is paused or needs human resolution");
   }
 
+  /** Checks whether the contributor is admitted to agent-managed work. */
   async admit(item, options) {
     this.checkControlLabels(item, options);
     const names = labels(item);
@@ -439,10 +484,12 @@ export class LocalOrchestrator {
     throw new Error("An outside submission requires maintainer admission");
   }
 
+  /** Lists the native issues blocking the requested issue. */
   async blockers(repo, number) {
     return this.api.list(`repos/${repo}/issues/${number}/dependencies/blocked_by`);
   }
 
+  /** Validates the recorded orchestrator state before continuing. */
   checkState(state) {
     if (state.pending)
       throw new Error(
@@ -451,6 +498,7 @@ export class LocalOrchestrator {
     if (state.paused) throw new Error("Work is paused; reconcile its recorded reason first");
   }
 
+  /** Parses a repository issue reference into its canonical form. */
   reference(issue) {
     const repo =
       issue.repository?.full_name ||
@@ -461,6 +509,7 @@ export class LocalOrchestrator {
     return `${repo}#${issue.number}`;
   }
 
+  /** Publishes the human-attention status for the current work item. */
   async publishHumanAttention(issue, attention) {
     const label = this.config.labels.needsHuman;
     if (!labels(issue).includes(label))
@@ -473,6 +522,12 @@ export class LocalOrchestrator {
     await this.ledger.save(issue.number);
   }
 
+  /**
+   * Validates triage against native blockers and checks the dependency graph for cycles.
+   * @param {object} issue - The current GitHub issue.
+   * @param {object} assessment - The submitted triage assessment.
+   * @returns {Promise<{humanAttention: object|undefined, triage: object}>} The attention request and validated triage.
+   */
   async validateAssessment(issue, assessment) {
     const number = issue.number;
     const { humanAttention, ...triage } = validateTriage(assessment, issue);
@@ -489,7 +544,10 @@ export class LocalOrchestrator {
         );
     }
     const graph = new Map();
-    const visit = async (repo, id) => {
+    const visit = /** Visits each item in the dependency graph and detects cycles. */ async (
+      repo,
+      id,
+    ) => {
       const key = `${repo.toLowerCase()}#${id}`;
       if (graph.has(key)) return;
       const dependencies =
@@ -506,6 +564,12 @@ export class LocalOrchestrator {
     return { humanAttention, triage };
   }
 
+  /**
+   * Records the triage assessment and moves eligible work to Ready or Backlog.
+   * @param {number} number - The issue number.
+   * @param {object} assessment - The submitted triage assessment.
+   * @returns {Promise<{ready: boolean, digest: string}>} The readiness decision and recorded issue digest.
+   */
   async ready(number, assessment) {
     const issue = await this.issue(number, { reportingHumanAttention: true });
     const { humanAttention, triage } = await this.validateAssessment(issue, assessment);
@@ -561,6 +625,12 @@ export class LocalOrchestrator {
     return { ready: assessment.ready, digest: state.triagedDigest };
   }
 
+  /**
+   * Updates an existing In Progress claim to the newly accepted scope.
+   * @param {number} number - The claimed issue number.
+   * @param {object} assessment - The fresh triage assessment.
+   * @returns {Promise<object>} The updated claim.
+   */
   async rescope(number, assessment) {
     const issue = await this.issue(number);
     const { state } = await this.ledger.load(number);
@@ -617,6 +687,12 @@ export class LocalOrchestrator {
     return state.claim;
   }
 
+  /**
+   * Checks whether a pull request on the issue branch permits scope recovery.
+   * @param {number} number - The claimed issue number.
+   * @param {string} branch - The issue branch name.
+   * @returns {Promise<object|undefined>} The eligible draft PR if one exists.
+   */
   async rescopeDraft(number, branch) {
     const repo = `repos/${this.repo}`;
     const head = encodeURIComponent(`${this.repo.split("/")[0]}:${branch}`);
@@ -652,6 +728,12 @@ export class LocalOrchestrator {
     return pr;
   }
 
+  /**
+   * Checks the issue worktree and required commit ancestry before scope recovery.
+   * @param {object} claim - The recorded issue claim.
+   * @param {(string|undefined)[]} knownCommits - The recorded commits that must remain in history.
+   * @returns {Promise<void>} Resolves when the worktree and ancestry checks pass.
+   */
   async checkRescopeWorktree(claim, knownCommits) {
     const listed = await command("git", ["worktree", "list", "--porcelain", "-z"]);
     const ref = `refs/heads/${claim.branch}`;
@@ -682,6 +764,11 @@ export class LocalOrchestrator {
     }
   }
 
+  /**
+   * Determines whether current review evidence releases a Project story slot.
+   * @param {object} item - The Project item in Review.
+   * @returns {Promise<boolean>} Whether the review evidence frees the slot.
+   */
   async reviewFreesStorySlot(item) {
     const issue = item.content;
     const repository = issue?.repository?.nameWithOwner;
@@ -745,6 +832,7 @@ export class LocalOrchestrator {
     }
   }
 
+  /** Counts the Project story slots currently available for new claims. */
   async availableStorySlots(replacing) {
     const reviewStories = new Map();
     for (const item of this.project.items) {
@@ -764,6 +852,13 @@ export class LocalOrchestrator {
     return availableSlots(this.project.items, this.config, reservations.filter(Boolean), replacing);
   }
 
+  /**
+   * Checks that accepted triage and blockers still permit the issue to be claimed.
+   * @param {object} issue - The current GitHub issue.
+   * @param {object} state - The issue ledger state.
+   * @param {object|undefined} item - The issue’s Project item, if present.
+   * @returns {Promise<void>} Resolves when triage and blockers are current and complete.
+   */
   async checkClaimTriage(issue, state, item) {
     const number = issue.number;
     let guidance = "";
@@ -783,6 +878,11 @@ export class LocalOrchestrator {
       throw new Error("Blocking dependencies must be completed successfully");
   }
 
+  /**
+   * Reserves the issue as In Progress after checking readiness and capacity.
+   * @param {number} number - The issue number.
+   * @returns {Promise<object>} The recorded claim.
+   */
   async claim(number) {
     const issue = await this.issue(number);
     const { state } = await this.ledger.load(number);
@@ -819,6 +919,7 @@ export class LocalOrchestrator {
     return state.claim;
   }
 
+  /** Loads GitHub Actions check results for the pull request. */
   async checks(number) {
     if (!Number.isSafeInteger(number) || number < 1)
       throw new Error("A positive PR number is required");
@@ -831,6 +932,7 @@ export class LocalOrchestrator {
     return result;
   }
 
+  /** Loads required checks for the exact pull request head. */
   async checksForHead(head) {
     if (!exactHead(head)) throw new Error("Check lookup requires an exact PR head SHA");
     const configured = requiredChecks(this.config);
@@ -844,7 +946,11 @@ export class LocalOrchestrator {
       const key = JSON.stringify([run.name, run.app?.id]);
       if (!latest.has(key) || run.id > latest.get(key).id) latest.set(key, run);
     }
-    const summarize = (name, appId, run) => ({
+    const summarize = /** Summarizes the current workflow or verification state. */ (
+      name,
+      appId,
+      run,
+    ) => ({
       name,
       appId,
       status: run?.status ?? "missing",
@@ -864,8 +970,11 @@ export class LocalOrchestrator {
     };
   }
 
+  /** Confirms a failed required check permits a tester-first correction. */
   async authorizeCiFix(pr, { prNumber, issue, branch, head }) {
-    const assertClaimedHead = (candidate) => {
+    const assertClaimedHead = /** Confirms the issue branch matches its recorded claimed head. */ (
+      candidate,
+    ) => {
       const issues = closingIssues(candidate);
       this.checkControlLabels(candidate);
       if (
@@ -914,6 +1023,7 @@ export class LocalOrchestrator {
     assertClaimedHead(await this.api.request(`repos/${this.repo}/pulls/${prNumber}`));
   }
 
+  /** Publishes the formal review decision and inline findings. */
   async review(number, data) {
     if (!Number.isSafeInteger(number) || number < 1 || !/^[a-f0-9]{40}$/.test(data.head))
       throw new Error("Review requires a positive PR number and exact head SHA");
@@ -1066,6 +1176,7 @@ export class LocalOrchestrator {
     return decision;
   }
 
+  /** Synchronizes the issue Project status with the linked pull request. */
   async sync(number) {
     if (!Number.isSafeInteger(number) || number < 1)
       throw new Error("A positive PR number is required");
@@ -1159,10 +1270,13 @@ export class LocalOrchestrator {
     return { issue: issueNumber, status: item.status };
   }
 
+  /** Cleans task artifacts after the linked issue is complete. */
   async cleanupCompletedIssue(issue, item, pr, state) {
     const { claim, tdd } = state;
     const head = pr.head.sha;
-    const blocked = (reason) => ({ removed: [], failures: [reason] });
+    const blocked = /** Determines why the issue cannot proceed to the next workflow stage. */ (
+      reason,
+    ) => ({ removed: [], failures: [reason] });
     if (item.status !== this.config.statuses.done)
       return blocked(`Project issue #${issue} must be Done before task cleanup`);
     if (tdd?.owner || state.pending || state.pendingClaim || state.pendingReview || state.fixPR)

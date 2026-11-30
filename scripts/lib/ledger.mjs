@@ -2,13 +2,17 @@ import { parseBlock } from "./policy.mjs";
 
 export const STATE_MARKER = "<!-- workflow-state:v1 -->";
 
+/** Formats the note that explains required human attention. */
 function humanAttentionNote(attention) {
   // Present operator-provided text as prose, without Markdown or mention side effects.
-  const escape = (value) => value.replace(/[\\`*_~<>\[\]@]/g, "\\$&");
+  const escape =
+    /** Escapes Markdown-sensitive characters before adding text to a workflow note. */ (value) =>
+      value.replace(/[\\`*_~<>\[\]@]/g, "\\$&");
   return `\n\n**Latest operator blocker** ${escape(attention.blocker)}\n\n**Action required** ${escape(attention.action)}`;
 }
 
 export class Ledger {
+  /** Initializes the instance with its required state. */
   constructor(api, repo, login, botUserId = login) {
     this.api = api;
     this.repo = repo;
@@ -18,6 +22,7 @@ export class Ledger {
     this.entries = new Map();
   }
 
+  /** Loads the issue ledger entry from its existing GitHub comments. */
   async load(number) {
     if (this.entries.has(number)) return this.entries.get(number);
     const comments = await this.api.list(`repos/${this.repo}/issues/${number}/comments`);
@@ -35,6 +40,7 @@ export class Ledger {
     return entry;
   }
 
+  /** Saves the requested operation. */
   async save(number) {
     const entry = await this.load(number);
     const serialized = JSON.stringify(entry.state);

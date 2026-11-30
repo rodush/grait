@@ -1,6 +1,7 @@
 import { createInterface } from "node:readline";
 import { sameLogin } from "./policy.mjs";
 
+/** Checks whether work is still pending in the workflow ledger. */
 function pending() {
   const error = new Error(
     "Ruleset configuration is pending. Rerun the same command after completing the configuration, or add --acknowledge-unenforced-rules to explicitly continue without verified GitHub enforcement. The overall setup --yes flag does not acknowledge this choice.",
@@ -9,36 +10,55 @@ function pending() {
   return error;
 }
 
+/** Prompts the operator for the ruleset setup decision. */
 async function ask() {
   if (!process.stdin.isTTY) return null;
   const terminal = createInterface({ input: process.stdin, output: process.stdout });
   try {
-    return await new Promise((resolve) => {
-      terminal.once("close", () => resolve(null));
-      terminal.once("SIGINT", () => terminal.close());
-      terminal.question(
-        "Complete the configuration, then type completed to verify it; type continue to acknowledge unenforced rules, or pause to resume later: ",
-        resolve,
-      );
-    });
+    return await new Promise(
+      (resolve) => {
+        terminal.once(
+          "close",
+          () => resolve(null),
+        );
+        terminal.once(
+          "SIGINT",
+          () => terminal.close(),
+        );
+        terminal.question(
+          "Complete the configuration, then type completed to verify it; type continue to acknowledge unenforced rules, or pause to resume later: ",
+          resolve,
+        );
+      },
+    );
   } finally {
     terminal.close();
   }
 }
 
 // GitHub adds response metadata and may return rule arrays in a different order.
+/** Checks whether the supplied value matches the expected pattern. */
 function matches(actual, expected) {
   if (Array.isArray(expected))
     return (
       Array.isArray(actual) &&
       actual.length === expected.length &&
-      expected.every((value) => actual.some((item) => matches(item, value)))
+      expected.every(
+        (value) =>
+          actual.some(
+            (item) =>
+              matches(item, value),
+          ),
+      )
     );
   if (expected && typeof expected === "object")
     return (
       actual &&
       typeof actual === "object" &&
-      Object.entries(expected).every(([key, value]) => matches(actual[key], value))
+      Object.entries(expected).every(
+        ([key, value]) =>
+          matches(actual[key], value),
+      )
     );
   return actual === expected;
 }
@@ -54,25 +74,29 @@ export async function configureRepositoryRules({
   log = console.log,
 }) {
   if (!["stage", "activate"].includes(phase)) throw new Error("Invalid ruleset setup phase");
-  let expected = rules.map((rule) => ({
-    ...rule,
-    enforcement: phase === "stage" && rule.target === "branch" ? "disabled" : "active",
-  }));
+  let expected = rules.map(
+    (rule) => ({
+      ...rule,
+      enforcement: phase === "stage" && rule.target === "branch" ? "disabled" : "active",
+    }),
+  );
   let failure;
   try {
     const existingRules = await api.list(`repos/${repo}/rulesets`);
-    expected = expected.map((rule) => {
-      const existing = existingRules.find(
-        (item) => item.name === rule.name && sameLogin(item.source, repo),
-      );
-      return {
-        ...rule,
-        enforcement:
-          phase === "stage" && rule.target === "branch"
-            ? existing?.enforcement || "disabled"
-            : "active",
-      };
-    });
+    expected = expected.map(
+      (rule) => {
+        const existing = existingRules.find(
+          (item) => item.name === rule.name && sameLogin(item.source, repo),
+        );
+        return {
+          ...rule,
+          enforcement:
+            phase === "stage" && rule.target === "branch"
+              ? existing?.enforcement || "disabled"
+              : "active",
+        };
+      },
+    );
     for (const rule of expected) {
       const existing = existingRules.find(
         (item) => item.name === rule.name && sameLogin(item.source, repo),
@@ -88,7 +112,7 @@ export async function configureRepositoryRules({
     failure = error;
   }
 
-  const explain = (error) => {
+  const explain = /** Explains the reason the workflow operation cannot continue. */ (error) => {
     const status = Number.isInteger(error?.status) && error.status >= 100 && error.status <= 599;
     log(
       status

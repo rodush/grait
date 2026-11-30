@@ -16,6 +16,7 @@ import { sameLogin } from "../scripts/lib/policy.mjs";
 import { assertIntegrationBranch, githubLogin, verifyInitHarness } from "./init-context.mjs";
 import { bundledRuntime, packageResource, runtimeFile } from "../scripts/lib/runtime-resources.mjs";
 
+/** Creates the private staging directory used during installation. */
 export async function privateStagingDirectory(root, prefix) {
   const base = await realpath(tmpdir());
   const pathFromRoot = relative(root, base);
@@ -24,11 +25,13 @@ export async function privateStagingDirectory(root, prefix) {
   return mkdtemp(join(base, prefix));
 }
 
+/** Resolves the installer state directory for the target project. */
 export async function installerStore({ root, repo }) {
   const { directory, state } = await SetupState.read(repo, root);
   return new SetupState(directory, state);
 }
 
+/** Loads setup inputs needed to provision the target repository. */
 async function readProvisioningContext(repo) {
   let token;
   try {
@@ -50,13 +53,23 @@ async function readProvisioningContext(repo) {
   return { api, token, operator, repository };
 }
 
+/** Validates writer and reviewer bindings before setup changes. */
 function checkSetupBindings(repo, variables, state) {
   try {
     assertSetupPublishingBindings(variables, state);
   } catch (error) {
-    const names = Object.values(publishingRoles).flatMap(({ app, bot }) => [app, bot]);
-    const present = names.filter((name) => variables.has(name));
-    const missing = names.filter((name) => !variables.has(name));
+    const names = Object.values(publishingRoles).flatMap(
+      ({ app, bot }) => [
+        app,
+        bot,
+      ],
+    );
+    const present = names.filter(
+      (name) => variables.has(name),
+    );
+    const missing = names.filter(
+      (name) => !variables.has(name),
+    );
     throw new Error(
       "Incomplete repository publishing identities for " +
         repo +
@@ -71,13 +84,19 @@ function checkSetupBindings(repo, variables, state) {
   }
 }
 
+/** Checks installation prerequisites before changing the target. */
 export async function preflightInstallation(options) {
   const { root, repo, state } = options;
   const { api, operator, repository } = await readProvisioningContext(repo);
   const defaultBranch = repository.default_branch || options.defaultBranch;
   await assertIntegrationBranch(root, defaultBranch);
   const maintainers = options.maintainers.length ? options.maintainers : [operator.login];
-  if (!maintainers.some((login) => sameLogin(login, operator.login)))
+  if (
+    !maintainers.some(
+      (login) =>
+        sameLogin(login, operator.login),
+    )
+  )
     throw new Error("Include the applying administrator among --maintainers");
   if (options.prior) return { ...options, defaultBranch, maintainers };
 
@@ -129,11 +148,17 @@ export async function preflightInstallation(options) {
   };
 }
 
+/** Creates the required installation state and managed artifacts. */
 export async function provision(options) {
   const { root, repo, store } = options;
   const { api, token, operator, repository } = await readProvisioningContext(repo);
   const maintainers = options.maintainers.length ? options.maintainers : [operator.login];
-  if (!maintainers.some((login) => sameLogin(login, operator.login)))
+  if (
+    !maintainers.some(
+      (login) =>
+        sameLogin(login, operator.login),
+    )
+  )
     throw new Error("Include the applying administrator among --maintainers");
   await requireSubscription(options.harness, { login: true });
   const variables = publishingVariableMap(
@@ -151,7 +176,9 @@ export async function provision(options) {
     keys: { writer: options.writerKey, reviewer: options.reviewerKey },
     openBrowser: options.noBrowser
       ? null
-      : async (url) => {
+      : /** Opens the GitHub App installation URL in a browser and prints it if launching fails. */ async (
+          url,
+        ) => {
           const opened = await command("gh", ["browse", url], {
             cwd: root,
             allowFailure: true,

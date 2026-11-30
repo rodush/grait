@@ -15,6 +15,7 @@ import { randomBytes } from "node:crypto";
 
 const idPattern = /^[a-f0-9]{32}$/;
 
+/** Loads the information required by the enclosing workflow. */
 async function info(path) {
   try {
     return await lstat(path);
@@ -24,11 +25,13 @@ async function info(path) {
   }
 }
 
+/** Checks whether the resolved path is inside the allowed root. */
 function inside(root, path) {
   const suffix = relative(root, path);
   return !suffix || (!suffix.startsWith(`..${sep}`) && suffix !== ".." && !isAbsolute(suffix));
 }
 
+/** Checks that each parent path is a regular directory. */
 async function regularAncestors(path, { directory = false } = {}) {
   const absolute = resolve(path);
   const parts = [];
@@ -49,6 +52,7 @@ async function regularAncestors(path, { directory = false } = {}) {
   return absolute;
 }
 
+/** Resolves the managed artifact path within the target repository. */
 function artifactPath(path) {
   if (
     typeof path !== "string" ||
@@ -57,12 +61,18 @@ function artifactPath(path) {
     /^[a-zA-Z]:/.test(path) ||
     path.includes("\\") ||
     path.includes("\0") ||
-    path.split("/").some((part) => !part || [".", "..", ".git"].includes(part))
+    path
+      .split("/")
+      .some(
+        (part) =>
+          !part || [".", "..", ".git"].includes(part),
+      )
   )
     throw new Error("Artifact paths must be safe relative paths outside Git metadata");
   return path;
 }
 
+/** Lists the recognized installation artifact locations. */
 async function locations(root, stateDirectory, create = false) {
   if (typeof root !== "string" || typeof stateDirectory !== "string")
     throw new Error("Provide a project root and private state directory");
@@ -79,6 +89,7 @@ async function locations(root, stateDirectory, create = false) {
   return { root: project, stateDirectory: state };
 }
 
+/** Reads the contents of the selected installation artifact. */
 async function contents(root, path) {
   const destination = join(root, artifactPath(path));
   await regularAncestors(destination);
@@ -92,6 +103,7 @@ export async function readArtifact(root, path) {
   return (await contents(root, path)).content;
 }
 
+/** Writes a file atomically without exposing a partial result. */
 async function atomicWrite(path, content, mode = 0o600, hooks = {}) {
   await regularAncestors(path);
   const temporary = join(dirname(path), `.grait-${randomBytes(16).toString("hex")}.tmp`);
@@ -111,16 +123,20 @@ async function atomicWrite(path, content, mode = 0o600, hooks = {}) {
   } finally {
     await file.close();
     if (!hooks.prepareTemporary)
-      await unlink(temporary).catch((error) => {
-        if (error.code !== "ENOENT") throw error;
-      });
+      await unlink(temporary).catch(
+        (error) => {
+          if (error.code !== "ENOENT") throw error;
+        },
+      );
   }
 }
 
+/** Persists the artifact state as formatted JSON using an atomic write. */
 async function save(path, value) {
   await atomicWrite(path, `${JSON.stringify(value, null, 2)}\n`);
 }
 
+/** Reads and validates the persisted artifact state from disk. */
 async function load(path) {
   await regularAncestors(path);
   const value = await info(path);
@@ -129,11 +145,13 @@ async function load(path) {
   return JSON.parse(await readFile(path, "utf8"));
 }
 
+/** Records the path and metadata for a staged artifact. */
 function recordPath(directory, id, kind) {
   if (!idPattern.test(id || "")) throw new Error("Invalid artifact transaction ID");
   return join(directory, `${kind}-${id}.json`);
 }
 
+/** Validates the planned changes before applying artifacts. */
 function validatePlan(plan, root, id) {
   if (plan.version !== 1 || plan.id !== id || plan.root !== root || !Array.isArray(plan.changes))
     throw new Error("Artifact plan does not match this project and transaction");
@@ -142,7 +160,10 @@ function validatePlan(plan, root, id) {
     artifactPath(change.path);
     if (
       seen.has(change.path) ||
-      ![change.before, change.after].every((text) => text === null || typeof text === "string")
+      ![change.before, change.after].every(
+        (text) =>
+          text === null || typeof text === "string",
+      )
     )
       throw new Error("Invalid artifact plan contents");
     if (
@@ -153,11 +174,17 @@ function validatePlan(plan, root, id) {
     seen.add(change.path);
   }
   for (const path of seen)
-    if ([...seen].some((other) => other !== path && other.startsWith(`${path}/`)))
+    if (
+      [...seen].some(
+        (other) =>
+          other !== path && other.startsWith(`${path}/`),
+      )
+    )
       throw new Error("An artifact cannot also be another artifact's parent");
   return plan;
 }
 
+/** Acquires the exclusive setup lock. */
 async function acquire(directory, { recover = false } = {}) {
   const path = join(directory, "lock");
   if (recover && (await info(path))) {
@@ -183,6 +210,7 @@ async function acquire(directory, { recover = false } = {}) {
   return async () => unlink(path);
 }
 
+/** Finds target directories that must be created for the plan. */
 async function missingParents(root, changes) {
   const missing = new Set();
   for (const change of changes) {
@@ -198,11 +226,19 @@ async function missingParents(root, changes) {
   );
 }
 
+/** Creates a writer that stages artifact transaction changes. */
 function transactionWriter(root, journal, journalPath) {
-  return async (path, content, mode, beforeRename) => {
+  return async (
+    path,
+    content,
+    mode,
+    beforeRename,
+  ) => {
     let entry;
     await atomicWrite(path, content, mode, {
-      prepareTemporary: async (temporary) => {
+      prepareTemporary: /** Creates a temporary file for an atomic artifact update. */ async (
+        temporary,
+      ) => {
         entry = {
           path: relative(root, temporary),
           artifact: relative(root, path),
@@ -212,7 +248,10 @@ function transactionWriter(root, journal, journalPath) {
         journal.temporaryFiles.push(entry);
         await save(journalPath, journal);
       },
-      openedTemporary: async (_temporary, metadata) => {
+      openedTemporary: /** Records an opened temporary file for transaction cleanup. */ async (
+        _temporary,
+        metadata,
+      ) => {
         entry.identity = { dev: metadata.dev, ino: metadata.ino };
         await save(journalPath, journal);
       },
@@ -221,10 +260,14 @@ function transactionWriter(root, journal, journalPath) {
   };
 }
 
+/** Lists temporary files owned by the active artifact transaction. */
 async function temporaryFiles(root, plan, journal, remove = false) {
   for (const entry of journal.temporaryFiles) {
     artifactPath(entry.path);
-    const artifact = plan.changes.find((change) => change.path === entry.artifact);
+    const artifact = plan.changes.find(
+      (change) =>
+        change.path === entry.artifact,
+    );
     if (
       !artifact ||
       dirname(entry.path) !== dirname(entry.artifact) ||
@@ -251,6 +294,7 @@ async function temporaryFiles(root, plan, journal, remove = false) {
   }
 }
 
+/** Restores the original artifact contents after a failed transaction. */
 async function restore(root, plan, journal, journalPath) {
   // Preflight every affected file before rollback, so recovery never silently
   // replaces an edit made after the interrupted process exited.
@@ -264,9 +308,11 @@ async function restore(root, plan, journal, journalPath) {
   for (const change of plan.changes.slice(0, journal.attempted).reverse()) {
     const destination = join(root, change.path);
     if (change.before === null) {
-      await unlink(destination).catch((error) => {
-        if (error.code !== "ENOENT") throw error;
-      });
+      await unlink(destination).catch(
+        (error) => {
+          if (error.code !== "ENOENT") throw error;
+        },
+      );
     } else {
       await regularAncestors(dirname(destination), { directory: true });
       await mkdir(dirname(destination), { recursive: true });
@@ -277,9 +323,11 @@ async function restore(root, plan, journal, journalPath) {
   for (const path of [...journal.createdDirectories].reverse()) {
     const destination = join(root, artifactPath(path));
     await regularAncestors(destination, { directory: true });
-    await rmdir(destination).catch((error) => {
-      if (!["ENOENT", "ENOTEMPTY"].includes(error.code)) throw error;
-    });
+    await rmdir(destination).catch(
+      (error) => {
+        if (!["ENOENT", "ENOTEMPTY"].includes(error.code)) throw error;
+      },
+    );
   }
 }
 

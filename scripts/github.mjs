@@ -8,11 +8,13 @@ import { command, withoutCredentials } from "./lib/setup-process.mjs";
 import { conventionalTitle } from "./lib/policy.mjs";
 import { assertRoleChanges } from "./lib/tdd.mjs";
 
+/** Requires independent Green evidence for the exact current head before publishing. */
 function requireGreen(state, head, operation) {
   if (!hasCurrentGreen(state, head))
     throw new Error(`Independent Green evidence for this exact ${operation} head is required`);
 }
 
+/** Runs the GitHub operations CLI workflow. */
 export async function githubMain() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
@@ -72,7 +74,11 @@ export async function githubMain() {
         }
       }
       const sourceWorkflowPush =
-        context.development && paths.some((path) => path.startsWith(".github/workflows/"));
+        context.development &&
+        paths.some(
+          (path) =>
+            path.startsWith(".github/workflows/"),
+        );
       let token = context.api.token;
       if (sourceWorkflowPush) {
         const { state } = await orchestrator.ledger.load(claim.issue);
@@ -128,7 +134,9 @@ export async function githubMain() {
   }
 }
 if (!bundledRuntime && isEntrypoint(import.meta.url))
-  githubMain().catch((error) => {
-    console.error(error.message);
-    process.exitCode = 1;
-  });
+  githubMain().catch(
+    (error) => {
+      console.error(error.message);
+      process.exitCode = 1;
+    },
+  );

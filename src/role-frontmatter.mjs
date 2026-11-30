@@ -5,6 +5,7 @@ const roleProfileBlock =
   /^# grait:role-profile:start\r?\n[\s\S]*?^# grait:role-profile:end(?=\r?$)/m;
 const frontmatter = /^(---(\r?\n))([\s\S]*?)(\r?\n---)(?=\r?\n|$)/;
 
+/** Builds managed role metadata for the selected agent profile. */
 export function managedRoleFrontmatter(content) {
   const markers = content.match(roleProfileMarker);
   if (!markers) return undefined;
@@ -14,6 +15,7 @@ export function managedRoleFrontmatter(content) {
   return match[0];
 }
 
+/** Applies managed metadata to the agent role frontmatter. */
 export function applyRoleFrontmatter(content, fields) {
   const managed = managedRoleFrontmatter(content);
   if (!managed && !Object.keys(fields).length) return content;
@@ -29,12 +31,18 @@ export function applyRoleFrontmatter(content, fields) {
     unmanaged = before ? before.replace(/\r?\n$/, "") + after : after.replace(/^\r?\n/, "");
   }
   const settings = parse(unmanaged) ?? {};
-  const overrides = Object.entries(fields).filter(([key]) => !Object.hasOwn(settings, key));
+  const overrides = Object.entries(fields).filter(
+    ([key]) =>
+      !Object.hasOwn(settings, key),
+  );
   const lines = overrides.length
     ? [
         "",
         "# grait:role-profile:start",
-        ...overrides.map(([key, value]) => `${key}: ${JSON.stringify(value)}`),
+        ...overrides.map(
+          ([key, value]) =>
+            `${key}: ${JSON.stringify(value)}`,
+        ),
         "# grait:role-profile:end",
       ].join(newline)
     : "";

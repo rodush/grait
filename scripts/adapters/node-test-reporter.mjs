@@ -2,6 +2,7 @@ import { sanitizeObservation } from "./test-observation.mjs";
 import { isAbsolute, relative } from "node:path";
 // Emit stable repository-relative identities. A test name must be unique within
 // its file/suite; line numbers deliberately do not enter handoff identities.
+/** Converts Node.js test-runner events into the verification report. */
 export default async function* reporter(source) {
   const passed = [],
     failed = [],

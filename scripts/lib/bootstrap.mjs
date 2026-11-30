@@ -1,6 +1,7 @@
 import { createInterface } from "node:readline";
 import { sameLogin } from "./policy.mjs";
 
+/** Resolves and validates GitHub Actions app identity. */
 export async function resolveActionsAppId(api) {
   const app = await api.request("apps/github-actions");
   if (
@@ -15,6 +16,7 @@ export async function resolveActionsAppId(api) {
   return app.id;
 }
 
+/** Builds the required repository rules from the configured actors and app IDs. */
 export function repositoryRules(actors, statusAppId, releaseAppId, actionsAppId) {
   if (typeof actionsAppId !== "number" || !Number.isSafeInteger(actionsAppId) || actionsAppId <= 0)
     throw new Error(
@@ -65,11 +67,13 @@ export function repositoryRules(actors, statusAppId, releaseAppId, actionsAppId)
       conditions: { ref_name: { include: ["refs/tags/v*"], exclude: [] } },
       bypass_actors: releaseAppId
         ? [{ actor_id: Number(releaseAppId), actor_type: "Integration", bypass_mode: "always" }]
-        : actors.map((actor) => ({
-            actor_id: actor.id,
-            actor_type: "User",
-            bypass_mode: "always",
-          })),
+        : actors.map(
+            (actor) => ({
+              actor_id: actor.id,
+              actor_type: "User",
+              bypass_mode: "always",
+            }),
+          ),
       rules: [{ type: "creation" }],
     },
     {
@@ -93,27 +97,38 @@ export const repositorySettings = {
   squash_merge_commit_message: "PR_BODY",
 };
 
+/** Updates CODEOWNERS while preserving unrelated ownership entries. */
 export function preserveCodeowners(original, logins) {
-  const operators = logins.map((login) => `@${login}`);
+  const operators = logins.map(
+    (login) => `@${login}`,
+  );
   let hasDefault = false;
-  const lines = original.split(/\r?\n/).map((line) => {
-    if (!line.trim() || line.trimStart().startsWith("#")) return line;
-    const match = line.match(/^(\s*)(\S+)(.*)$/);
-    if (!match) return line;
-    if (match[2] === "*") hasDefault = true;
-    const commentAt = match[3].indexOf("#");
-    const owners = (commentAt < 0 ? match[3] : match[3].slice(0, commentAt)).trim();
-    const comment = commentAt < 0 ? "" : ` ${match[3].slice(commentAt)}`;
-    const existing = owners.split(/\s+/).filter(Boolean);
-    for (const operator of operators)
-      if (!existing.some((owner) => owner.toLowerCase() === operator.toLowerCase()))
-        existing.push(operator);
-    return `${match[1]}${match[2]} ${existing.join(" ")}${comment}`;
-  });
+  const lines = original.split(/\r?\n/).map(
+    (line) => {
+      if (!line.trim() || line.trimStart().startsWith("#")) return line;
+      const match = line.match(/^(\s*)(\S+)(.*)$/);
+      if (!match) return line;
+      if (match[2] === "*") hasDefault = true;
+      const commentAt = match[3].indexOf("#");
+      const owners = (commentAt < 0 ? match[3] : match[3].slice(0, commentAt)).trim();
+      const comment = commentAt < 0 ? "" : ` ${match[3].slice(commentAt)}`;
+      const existing = owners.split(/\s+/).filter(Boolean);
+      for (const operator of operators)
+        if (
+          !existing.some(
+            (owner) =>
+              owner.toLowerCase() === operator.toLowerCase(),
+          )
+        )
+          existing.push(operator);
+      return `${match[1]}${match[2]} ${existing.join(" ")}${comment}`;
+    },
+  );
   if (!hasDefault) lines.unshift(`* ${operators.join(" ")}`);
   return lines.join("\n").replace(/\n*$/, "\n");
 }
 
+/** Writes a styled setup diagnostic to the selected output stream. */
 function diagnostic(label, color, stream, message) {
   const styled = stream.isTTY && process.env.NO_COLOR === undefined && process.env.TERM !== "dumb";
   stream.write(
@@ -121,36 +136,49 @@ function diagnostic(label, color, stream, message) {
   );
 }
 
+/** Reports a recoverable setup warning. */
 export function setupWarning(message, stream = process.stdout) {
   diagnostic("WARNING", 33, stream, message);
 }
 
+/** Reports a setup error to standard error. */
 export function setupError(message) {
   diagnostic("ERROR", 31, process.stderr, message);
 }
 
+/** Creates the standard error used to report setup interruption. */
 export function interruptionError() {
   const error = new Error("Setup interrupted");
   error.code = "SETUP_INTERRUPTED";
   return error;
 }
 
+/** Prompts for setup input and handles cancellation or interruption. */
 export async function setupQuestion(message, signal) {
   if (!process.stdin.isTTY) return null;
   signal?.throwIfAborted();
   const terminal = createInterface({ input: process.stdin, output: process.stdout });
-  const close = () => terminal.close();
+  const close = /** Closes the setup prompt terminal after input is received. */ () =>
+    terminal.close();
   let interrupted = false;
   try {
-    const answer = await new Promise((resolve) => {
-      terminal.once("close", () => resolve(null));
-      terminal.once("SIGINT", () => {
-        interrupted = true;
-        close();
-      });
-      signal?.addEventListener("abort", close, { once: true });
-      terminal.question("\n" + message, resolve);
-    });
+    const answer = await new Promise(
+      (resolve) => {
+        terminal.once(
+          "close",
+          () => resolve(null),
+        );
+        terminal.once(
+          "SIGINT",
+          () => {
+            interrupted = true;
+            close();
+          },
+        );
+        signal?.addEventListener("abort", close, { once: true });
+        terminal.question("\n" + message, resolve);
+      },
+    );
     signal?.throwIfAborted();
     if (interrupted) throw interruptionError();
     return answer;
@@ -160,6 +188,7 @@ export async function setupQuestion(message, signal) {
   }
 }
 
+/** Prompts the operator to configure and verify the required repository rules. */
 export function askSetupRules(signal) {
   return setupQuestion(
     "Complete the configuration and type 'completed' to verify it. Type 'continue' to acknowledge unenforced rules, or 'pause' to resume later: ",
@@ -167,32 +196,44 @@ export function askSetupRules(signal) {
   );
 }
 
+/** Routes ruleset setup diagnostics to the appropriate output stream. */
 export function rulesetSetupLog(message) {
   if (/^GitHub ruleset configuration/.test(message)) setupWarning(message);
   else console.log(message);
 }
 
+/** Compares rule values, including unordered array values. */
 function matchesRuleValue(actual, expected) {
   if (Array.isArray(expected)) {
     if (!Array.isArray(actual) || actual.length !== expected.length) return false;
     const remaining = [...actual];
-    return expected.every((value) => {
-      const index = remaining.findIndex((candidate) => matchesRuleValue(candidate, value));
-      if (index < 0) return false;
-      remaining.splice(index, 1);
-      return true;
-    });
+    return expected.every(
+      (value) => {
+        const index = remaining.findIndex(
+          (
+            candidate,
+          ) => matchesRuleValue(candidate, value),
+        );
+        if (index < 0) return false;
+        remaining.splice(index, 1);
+        return true;
+      },
+    );
   }
   if (expected && typeof expected === "object")
     return (
       actual &&
       typeof actual === "object" &&
       !Array.isArray(actual) &&
-      Object.entries(expected).every(([key, value]) => matchesRuleValue(actual[key], value))
+      Object.entries(expected).every(
+        ([key, value]) =>
+          matchesRuleValue(actual[key], value),
+      )
     );
   return actual === expected;
 }
 
+/** Confirms the active repository rules match the required configuration. */
 export async function verifyActiveRepositoryRules(api, repo, rules) {
   try {
     const rulesets = await api.list("repos/" + repo + "/rulesets");

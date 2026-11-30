@@ -48,6 +48,7 @@ const roles = {
   },
 };
 
+/** Validates the requested semantic version. */
 function validateVersion(version) {
   if (
     typeof version !== "string" ||
@@ -56,6 +57,7 @@ function validateVersion(version) {
     throw new Error("Provide a safe semantic policy version");
 }
 
+/** Updates the managed workflow artifacts to the selected revision. */
 function updateManaged(original, body, version, { comment = false, prepend = false } = {}) {
   const start = comment ? "# grait:policy:start version=" : "<!-- grait:policy:start version=";
   const end = comment ? "# grait:policy:end" : "<!-- grait:policy:end -->";
@@ -78,6 +80,7 @@ function updateManaged(original, body, version, { comment = false, prepend = fal
   return before + managed + after;
 }
 
+/** Builds the body text for the selected agent role. */
 function roleBody(role, instructions) {
   return (
     "# GRAIT " +
@@ -88,6 +91,7 @@ function roleBody(role, instructions) {
   );
 }
 
+/** Parses and validates role profile frontmatter. */
 function frontmatter(name, description) {
   return `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n---\n\n`;
 }
@@ -113,7 +117,12 @@ export async function generateProjectArtifacts({
   for (const key of ["name", "context"])
     if (project[key] !== undefined && typeof project[key] !== "string")
       throw new Error("Project name and context must be text");
-  if ([project.name, project.context].some((text) => text?.includes("grait:policy:")))
+  if (
+    [project.name, project.context].some(
+      (text) =>
+        text?.includes("grait:policy:"),
+    )
+  )
     throw new Error("Project context cannot contain managed policy boundaries");
   const policy = (
     typeof GRAIT_SHARED_POLICY === "string"
@@ -121,7 +130,11 @@ export async function generateProjectArtifacts({
       : await readFile(policyUrl, "utf8")
   ).trim();
   const artifacts = {};
-  const emit = (path, body, options = {}) => {
+  const emit = /** Writes the generated result to the configured output. */ (
+    path,
+    body,
+    options = {},
+  ) => {
     const original = existing[path] ?? options.initial ?? "";
     artifacts[path] = updateManaged(original, body, version, options);
   };
@@ -170,8 +183,9 @@ export async function generateProjectArtifacts({
       const nativeSettings = Object.keys(fields).length ? parseToml(unmanaged) : undefined;
       // User-owned role metadata and instructions stay in their original fragment.
       const userRole = nativeSettings
-        ? ["name", "description", "developer_instructions"].some((key) =>
-            Object.hasOwn(nativeSettings, key),
+        ? ["name", "description", "developer_instructions"].some(
+            (key) =>
+              Object.hasOwn(nativeSettings, key),
           )
         : /^\s*(?:name|description|developer_instructions)\s*=/m.test(unmanaged);
       const roleConfig = userRole
@@ -181,8 +195,14 @@ export async function generateProjectArtifacts({
             .join("\n")
         : `name = ${JSON.stringify(name)}\ndescription = ${JSON.stringify(definition.description)}\ndeveloper_instructions = ${JSON.stringify(instructions)}`;
       const profile = Object.entries(fields)
-        .filter(([key]) => !Object.hasOwn(nativeSettings, key))
-        .map(([key, value]) => `${key} = ${JSON.stringify(value)}`);
+        .filter(
+          ([key]) =>
+            !Object.hasOwn(nativeSettings, key),
+        )
+        .map(
+          ([key, value]) =>
+            `${key} = ${JSON.stringify(value)}`,
+        );
       // Put synthesized settings before user TOML tables so they stay at the root.
       emit(rolePath, [roleConfig, ...profile].join("\n"), {
         comment: true,

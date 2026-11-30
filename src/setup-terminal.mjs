@@ -1,5 +1,6 @@
 import { setupQuestion } from "../scripts/lib/bootstrap.mjs";
 
+/** Confirms that the operator completed the required setup steps. */
 export async function confirmSetup(message, yes) {
   if (yes) return;
   if (!process.stdin.isTTY)

@@ -14,6 +14,7 @@ const pullRequestMergeQuery =
   " }" +
   "}";
 
+/** Checks whether pull request publishing is available. */
 async function pullsAvailable(api, path) {
   try {
     return await api.list(path);
@@ -23,12 +24,14 @@ async function pullsAvailable(api, path) {
   }
 }
 
+/** Checks whether the pull request includes the installation record file. */
 async function pullListsRecord(api, repo, number) {
   return (await pullsAvailable(api, "repos/" + repo + "/pulls/" + number + "/files")).some(
     (file) => file.filename === installationPath && file.status !== "removed",
   );
 }
 
+/** Finds configuration changes still awaiting publication. */
 async function pendingConfiguration(api, repo, defaultBranch, associated) {
   const pulls = [
     ...associated,
@@ -52,13 +55,19 @@ async function pendingConfiguration(api, repo, defaultBranch, associated) {
   }
 }
 
+/** Confirms the installation pull request was merged as expected. */
 export async function verifyInstallationMerge({ api, repo, defaultBranch, head }) {
   if (!shaPattern.test(head.sha))
     throw new Error("GitHub did not return a valid default-branch SHA");
   // Current CI can be newer than the installation. Only the default-branch
   // commit that actually changed the record can prove a configuration merge.
   let commit = head;
-  if (!head.files?.some((file) => file.filename === installationPath)) {
+  if (
+    !head.files?.some(
+      (file) =>
+        file.filename === installationPath,
+    )
+  ) {
     const history = await api.request(
       "repos/" +
         repo +

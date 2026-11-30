@@ -5,9 +5,13 @@ import { readArtifact } from "./artifact-stage.mjs";
 import { setupQuestion } from "../scripts/lib/bootstrap.mjs";
 
 const repoPattern = /^[\w.-]+\/[\w.-]+$/;
-const projectNumber = (number) => /^[1-9]\d*$/.test(number ?? "") && Number(number) <= 2147483647;
-export const githubLogin = (login) => typeof login === "string" && /^[\w-]+$/.test(login);
+const projectNumber = /** Resolves and validates the selected GitHub Project number. */ (number) =>
+  /^[1-9]\d*$/.test(number ?? "") && Number(number) <= 2147483647;
+export const githubLogin = /** Validates a GitHub login and returns its normalized value. */ (
+  login,
+) => typeof login === "string" && /^[\w-]+$/.test(login);
 
+/** Extracts the target repository from its Git remote URL. */
 function targetFromRemote(url) {
   const match = url.match(
     /^(?:https?:\/\/(?:[^/@]+@)?github\.com\/|ssh:\/\/(?:git@)?github\.com\/|(?:git@)?github\.com:)([\w.-]+\/[\w.-]+?)\/?$/i,
@@ -15,6 +19,7 @@ function targetFromRemote(url) {
   return match?.[1].replace(/\.git$/i, "");
 }
 
+/** Lists the configured Git remotes for the current repository. */
 async function repositoryRemotes(root) {
   const { code, stdout } = await command(
     "git",
@@ -28,15 +33,27 @@ async function repositoryRemotes(root) {
   return stdout
     .trim()
     .split("\n")
-    .flatMap((line) => {
-      const match = line.match(/^remote\.(.+)\.(url|pushurl)\s+(.+)$/);
-      const repo = match && targetFromRemote(match[3]);
-      return repo ? [{ name: match[1], repo, fetch: match[2] === "url" }] : [];
-    });
+    .flatMap(
+      (line) => {
+        const match = line.match(/^remote\.(.+)\.(url|pushurl)\s+(.+)$/);
+        const repo = match && targetFromRemote(match[3]);
+        return repo ? [{ name: match[1], repo, fetch: match[2] === "url" }] : [];
+      },
+    );
 }
 
+/** Selects the repository that will receive the GRAIT workflow. */
 async function chooseRepository(remotes) {
-  const targets = [...new Map(remotes.map(({ repo }) => [repo.toLowerCase(), repo])).values()];
+  const targets = [
+    ...new Map(
+      remotes.map(
+        ({ repo }) => [
+          repo.toLowerCase(),
+          repo,
+        ],
+      ),
+    ).values(),
+  ];
   if (targets.length === 1) return targets[0];
   if (targets.length > 1) {
     const error =
@@ -46,10 +63,18 @@ async function chooseRepository(remotes) {
     if (!process.stdin.isTTY) throw new Error(error);
     const selection = await setupQuestion(
       "Choose the GitHub repository by typing its name: " +
-        targets.map((repo) => "'" + repo + "'").join(", ") +
+        targets
+          .map(
+            (repo) =>
+              "'" + repo + "'",
+          )
+          .join(", ") +
         ": ",
     );
-    const match = targets.find((repo) => sameLogin(repo, selection?.trim()));
+    const match = targets.find(
+      (repo) =>
+        sameLogin(repo, selection?.trim()),
+    );
     if (match) return match;
     throw new Error(error);
   }
@@ -58,6 +83,7 @@ async function chooseRepository(remotes) {
   );
 }
 
+/** Resolves the default branch from the local Git metadata. */
 async function localDefaultBranch(root, repo, remotes) {
   const branches = new Set();
   for (const { name, repo: remote, fetch } of remotes) {
@@ -75,18 +101,21 @@ async function localDefaultBranch(root, repo, remotes) {
   return branches.size === 1 ? [...branches][0] : undefined;
 }
 
+/** Selects the native agent harness for the target repository. */
 async function chooseHarness() {
   if (!process.stdin.isTTY) return "codex";
   const available = (
     await Promise.all(
-      installers.map(async (harness) => {
-        const result = await command(harness, ["--version"], {
-          allowFailure: true,
-          timeoutMs: 10000,
-          env: withoutCredentials(),
-        }).catch(() => null);
-        return result?.code === 0 ? harness : null;
-      }),
+      installers.map(
+        async (harness) => {
+          const result = await command(harness, ["--version"], {
+            allowFailure: true,
+            timeoutMs: 10000,
+            env: withoutCredentials(),
+          }).catch(() => null);
+          return result?.code === 0 ? harness : null;
+        },
+      ),
     )
   ).filter(Boolean);
   if (available.length === 1) return available[0];
@@ -98,11 +127,18 @@ async function chooseHarness() {
   return selected;
 }
 
+/** Parses and validates the configured maintainer identities. */
 function parseMaintainers(input) {
   if (input === undefined) return undefined;
-  return input.split(",").map((name) => name.trim().replace(/^@/, ""));
+  return input
+    .split(",")
+    .map(
+      (name) =>
+        name.trim().replace(/^@/, ""),
+    );
 }
 
+/** Builds the initialization context from the selected project inputs. */
 export async function initContext(input) {
   const { root } = input;
   const prior = (await readInstallation(root))?.record;
@@ -161,6 +197,7 @@ export async function initContext(input) {
   };
 }
 
+/** Checks that the current branch is safe for integration setup. */
 export async function assertIntegrationBranch(root, defaultBranch) {
   const { stdout } = await command("git", ["branch", "--show-current"], { cwd: root });
   const branch = stdout.trim();
@@ -171,6 +208,7 @@ export async function assertIntegrationBranch(root, defaultBranch) {
     );
 }
 
+/** Confirms the selected harness is supported by this installation. */
 export async function verifyInitHarness(harness) {
   try {
     await requireSubscription(harness);

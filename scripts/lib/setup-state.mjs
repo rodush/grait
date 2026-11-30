@@ -19,6 +19,7 @@ import { command } from "./setup-process.mjs";
 const roles = new Set(["writer", "reviewer", "release"]);
 const reservations = new Map();
 
+/** Releases Project reservations for completed issues. */
 function releaseIssueReservations() {
   for (const { path, owner } of reservations.values()) {
     try {
@@ -40,18 +41,24 @@ function releaseIssueReservations() {
   reservations.clear();
 }
 
+/** Loads information about the current local execution environment. */
 async function localInfo(path) {
-  return lstat(path).catch((error) => {
-    if (error.code !== "ENOENT") throw error;
-    return null;
-  });
+  return lstat(path).catch(
+    (error) => {
+      if (error.code !== "ENOENT") throw error;
+      return null;
+    },
+  );
 }
 
+/** Creates or validates the private directory used to stage artifacts. */
 async function artifactDirectory(path, create, restricted = true) {
   if (create)
-    await mkdir(path, { mode: 0o700 }).catch((error) => {
-      if (error.code !== "EEXIST") throw error;
-    });
+    await mkdir(path, { mode: 0o700 }).catch(
+      (error) => {
+        if (error.code !== "EEXIST") throw error;
+      },
+    );
   const info = await localInfo(path);
   if (!info) return false;
   if (
@@ -64,6 +71,7 @@ async function artifactDirectory(path, create, restricted = true) {
   return true;
 }
 
+/** Validates the supplied input before it is used. */
 function validate(state, repo) {
   if (
     state.version !== 1 ||
@@ -139,11 +147,13 @@ function validate(state, repo) {
 }
 
 export class SetupState {
+  /** Resolves the target location for the requested artifact. */
   static async location(cwd = process.cwd()) {
     const result = await command("git", ["rev-parse", "--git-common-dir"], { cwd });
     return join(resolve(cwd, result.stdout.trim()), "grait-setup");
   }
 
+  /** Reads the requested file or persisted state. */
   static async read(repo, cwd = process.cwd()) {
     const directory = await SetupState.location(cwd);
     const path = join(directory, "session.json");
@@ -177,12 +187,14 @@ export class SetupState {
     }
   }
 
+  /** Initializes the instance with its required state. */
   constructor(directory, state) {
     this.directory = directory;
     this.state = state;
     this.lock = null;
   }
 
+  /** Recovers a setup lock left behind by a stopped process. */
   async recoverStaleLock(path, onStale) {
     const guardPath = join(this.directory, "lock-recovery");
     let guard;
@@ -250,6 +262,7 @@ export class SetupState {
     }
   }
 
+  /** Acquires the exclusive setup lock. */
   async acquire({ recoverStale = false, onStale } = {}) {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     const info = await lstat(this.directory);
@@ -262,7 +275,7 @@ export class SetupState {
       throw new Error("Setup metadata directory must be private and not a symbolic link");
     const path = join(this.directory, "lock");
     try {
-      const openLock = () =>
+      const openLock = /** Opens the setup lock file without replacing existing state. */ () =>
         open(
           path,
           constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW,
@@ -319,6 +332,7 @@ export class SetupState {
     }
   }
 
+  /** Persists the validated setup state to the session file. */
   async save() {
     validate(this.state, this.state.repo);
     const path = join(this.directory, "session.json");
@@ -342,12 +356,15 @@ export class SetupState {
       await chmod(path, 0o600);
     } finally {
       await file.close();
-      await unlink(temporary).catch((error) => {
-        if (error.code !== "ENOENT") throw error;
-      });
+      await unlink(temporary).catch(
+        (error) => {
+          if (error.code !== "ENOENT") throw error;
+        },
+      );
     }
   }
 
+  /** Releases the setup lock and closes its file handle. */
   async release() {
     if (!this.lock) return;
     const path = join(this.directory, "lock");
@@ -361,6 +378,7 @@ export class SetupState {
     }
   }
 
+  /** Resolves the artifact path associated with the issue. */
   async issueArtifactPath(issue, kind, create = false) {
     if (!Number.isSafeInteger(issue) || issue < 1)
       throw new Error("Issue artifacts require a positive issue number");
@@ -373,6 +391,7 @@ export class SetupState {
     return join(directory, `issue-${issue}`);
   }
 
+  /** Reserves the local artifact workspace for the issue. */
   async reserveIssue(issue) {
     const directory = await this.issueArtifactPath(issue, "issue-reservations", true);
     await artifactDirectory(directory, true);
@@ -398,6 +417,7 @@ export class SetupState {
     reservations.set(directory, { path, owner });
   }
 
+  /** Checks whether the issue owns the local artifact reservation. */
   async hasIssueReservation(issue) {
     const directory = await this.issueArtifactPath(issue, "issue-reservations");
     const info = directory && (await localInfo(directory));
@@ -407,6 +427,7 @@ export class SetupState {
     return (await artifactDirectory(directory)) && (await readdir(directory)).length > 0;
   }
 
+  /** Removes the issue reservation when no artifacts remain. */
   async clearEmptyIssueReservation(issue) {
     if (!this.lock)
       throw new Error("Acquire the setup/orchestrator lock before clearing an issue reservation");
@@ -421,6 +442,7 @@ export class SetupState {
     }
   }
 
+  /** Stages the artifacts assigned to the claimed issue. */
   async prepareIssueArtifacts(issue) {
     if (!this.lock)
       throw new Error("Acquire the setup/orchestrator lock before preparing artifacts");
@@ -441,6 +463,7 @@ export class SetupState {
     await writeFile(record, `${JSON.stringify({ dev, ino })}\n`, { flag: "wx", mode: 0o600 });
   }
 
+  /** Creates the stable identity for the issue scratch workspace. */
   async issueScratchIdentity(issue) {
     const path = await this.issueArtifactPath(issue, "issue-scratch-owners");
     const info = path && (await localInfo(path));
@@ -463,11 +486,14 @@ export class SetupState {
     return identity;
   }
 
+  /** Removes the scratch identity after issue cleanup. */
   async clearIssueScratchIdentity(issue) {
     const path = await this.issueArtifactPath(issue, "issue-scratch-owners");
     if (path)
-      await unlink(path).catch((error) => {
-        if (error.code !== "ENOENT") throw error;
-      });
+      await unlink(path).catch(
+        (error) => {
+          if (error.code !== "ENOENT") throw error;
+        },
+      );
   }
 }

@@ -6,7 +6,10 @@ import { conventionalTitle, validateConfig } from "./lib/policy.mjs";
 import { renderCodexConfig } from "./lib/harnesses.mjs";
 
 const failures = [];
-const assert = (condition, message) => {
+const assert = /** Records a validation failure when the supplied condition is false. */ (
+  condition,
+  message,
+) => {
   if (!condition) failures.push(message);
 };
 const config = validateConfig(JSON.parse(await readFile("workflow.config.json", "utf8")));
@@ -16,10 +19,12 @@ assert(/^engine-strict=true$/m.test(npmrc), "npm must enforce engine support for
 assert(/^ignore-scripts=true$/m.test(npmrc), "Dependency install scripts must stay disabled");
 const codexText = await readFile("config/codex.toml", "utf8");
 const codex = parseToml(codexText);
-const installedCodex = await readFile(".codex/config.toml", "utf8").catch((error) => {
-  if (error.code === "ENOENT") return null;
-  throw error;
-});
+const installedCodex = await readFile(".codex/config.toml", "utf8").catch(
+  (error) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  },
+);
 if (installedCodex !== null)
   assert(
     installedCodex === renderCodexConfig(codexText, config),
@@ -35,6 +40,7 @@ assert(
   "Local Codex must preserve the selected approval and sandbox defaults",
 );
 
+/** Collects files beneath the requested directory. */
 async function files(directory) {
   const result = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -47,6 +53,7 @@ async function files(directory) {
   return result;
 }
 
+/** Validates action references in the supplied workflow configuration. */
 function inspectActions(value, path) {
   if (!value || typeof value !== "object") return;
   if (typeof value.uses === "string")
@@ -71,8 +78,13 @@ for (const path of await files(".")) {
         if (target)
           assert(
             await stat(resolve(dirname(path), target))
-              .then(() => true)
-              .catch(() => false),
+              .then(
+                () =>
+                  true,
+              )
+              .catch(
+                () => false,
+              ),
             `Broken local link: ${path} -> ${link}`,
           );
       }
