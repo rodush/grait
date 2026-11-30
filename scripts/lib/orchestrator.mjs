@@ -595,8 +595,18 @@ export class LocalOrchestrator {
     )
       throw new Error("Claimed scope is unchanged; keep the current handoff and evidence");
 
+    // Keep a usable test baseline even when the previous tester committed Red.
+    const baseline = tdd
+      ? tdd.phase === "review"
+        ? tdd.head
+        : tdd.baseline
+      : state.scopeRecoveryBaseline;
+    if ((tdd || baseline !== undefined) && !exactHead(baseline))
+      throw new Error("Reconcile the recorded test baseline before scope recovery");
+
     const draft = await this.rescopeDraft(number, claim.branch);
-    if (this.store) await this.checkRescopeWorktree(claim, tdd, draft);
+    if (this.store) await this.checkRescopeWorktree(claim, [tdd?.head, draft?.head.sha, baseline]);
+    if (baseline !== undefined) state.scopeRecoveryBaseline = baseline;
     state.triage = triage;
     state.triagedDigest = triage.digest;
     state.claim = { ...claim, digest: triage.digest };
@@ -642,7 +652,7 @@ export class LocalOrchestrator {
     return pr;
   }
 
-  async checkRescopeWorktree(claim, tdd, draft) {
+  async checkRescopeWorktree(claim, knownCommits) {
     const listed = await command("git", ["worktree", "list", "--porcelain", "-z"]);
     const ref = `refs/heads/${claim.branch}`;
     const worktrees = parseWorktrees(listed.stdout).filter((entry) => entry.branch === ref);
@@ -656,7 +666,7 @@ export class LocalOrchestrator {
       if (status.stdout.trim())
         throw new Error("Commit or reconcile the previous worker's changes before scope recovery");
     }
-    for (const head of [tdd?.head, draft?.head.sha]) {
+    for (const head of new Set(knownCommits)) {
       if (head === undefined) continue;
       if (
         !exactHead(head) ||
@@ -667,7 +677,7 @@ export class LocalOrchestrator {
         ).code !== 0
       )
         throw new Error(
-          "Reconcile the committed issue branch with the last accepted or published head before scope recovery",
+          "Reconcile the committed issue branch with its accepted head, published head, and test baseline before scope recovery",
         );
     }
   }

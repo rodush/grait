@@ -181,7 +181,7 @@ grait orchestrator rescope --issue 123 --file /tmp/updated-triage.json
 grait orchestrator worktree --issue 123
 ```
 
-Recovery keeps the In Progress reservation, branch, and existing commits. It discards the old TDD handoff and its Red and Green evidence. The worktree command starts a new tester handoff at the committed head. The tester covers the revised scope and the orchestrator verifies fresh Red and Green. Follow the reasoned triage exemption if the updated assessment declares one. Push the accepted revision and use `grait orchestrator ready-pr --pr 456` to promote an existing draft after validation. Open a ready-for-review PR through the usual publisher if the issue has no PR.
+Recovery keeps the In Progress reservation, branch, and existing commits. It discards the old TDD handoff and its Red and Green evidence. The worktree command gives the tester ownership at the current committed head and carries forward the previous passing baseline for verification. For an unfinished cycle this is its original baseline, even if the branch already contains failing tests. After a completed cycle the latest verified Green head becomes the baseline. The tester covers the revised scope and the orchestrator verifies fresh Red and Green. Follow the reasoned triage exemption if the updated assessment declares one. Push the accepted revision and use `grait orchestrator ready-pr --pr 456` to promote an existing draft after validation. Open a ready-for-review PR through the usual publisher if the issue has no PR.
 
 Repeating recovery with unchanged scope leaves the current handoff intact. Once the issue enters Review or the PR is ready, use the [review and fix workflow](workflow.md#review-and-fixes) or obtain operator reconciliation before continuing.
 

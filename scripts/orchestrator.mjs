@@ -329,13 +329,25 @@ export async function orchestratorMain() {
       if (!state.tdd && state.triage?.tdd?.required !== false) {
         if ((await command("git", ["status", "--porcelain"], { cwd: target })).stdout.trim())
           throw new Error("Commit the previous owner's changes before starting a tester handoff");
-        state.tdd = createHandoff({
+        const handoff = createHandoff({
           issue: number,
           branch: claim.branch,
           head: result.head,
-          baseline: result.head,
+          baseline: state.scopeRecoveryBaseline ?? result.head,
           acceptanceDigest: claim.digest,
         });
+        if (
+          handoff.baseline !== result.head &&
+          (
+            await command("git", ["merge-base", "--is-ancestor", handoff.baseline, result.head], {
+              cwd: target,
+              allowFailure: true,
+            })
+          ).code !== 0
+        )
+          throw new Error("Reconcile the issue branch with the recovered test baseline");
+        state.tdd = handoff;
+        delete state.scopeRecoveryBaseline;
         await orchestrator.ledger.save(number);
       }
       if (task === "worker") {
