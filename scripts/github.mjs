@@ -3,13 +3,13 @@ import { bundledRuntime } from "./lib/runtime-resources.mjs";
 import { parseArgs } from "node:util";
 import { readFile } from "node:fs/promises";
 import { localContext } from "./lib/local-context.mjs";
-import { LocalOrchestrator } from "./lib/orchestrator.mjs";
+import { hasCurrentGreen, LocalOrchestrator } from "./lib/orchestrator.mjs";
 import { command, withoutCredentials } from "./lib/setup-process.mjs";
 import { conventionalTitle } from "./lib/policy.mjs";
 import { assertRoleChanges } from "./lib/tdd.mjs";
 
 function requireGreen(state, head, operation) {
-  if (state.tdd?.phase !== "review" || state.tdd.head !== head)
+  if (!hasCurrentGreen(state, head))
     throw new Error(`Independent Green evidence for this exact ${operation} head is required`);
 }
 

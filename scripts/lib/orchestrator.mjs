@@ -32,6 +32,8 @@ const closingIssues = (pr) => [
 
 const exactHead = (head) => typeof head === "string" && /^[a-f0-9]{40}$/.test(head);
 const issueBranch = (issue) => `agent/issue-${issue}`;
+const blockerKey = (refs) =>
+  JSON.stringify([...new Set(refs.map((ref) => ref.toLowerCase()))].sort());
 const isRepositoryName = (name) =>
   typeof name === "string" && /^[a-z0-9-]+\/(?!\.{1,2}$)[\w.-]+$/i.test(name);
 
@@ -90,6 +92,16 @@ function parseWorktrees(output) {
           .map(([, key, value = ""]) => [key, value]),
       ),
     );
+}
+
+// A recovered claim can only accept evidence from its current TDD handoff.
+export function hasCurrentGreen(state, head) {
+  const { tdd } = state;
+  return (
+    tdd?.phase === "review" &&
+    tdd.head === head &&
+    (!state.scopeRecovered || tdd.acceptanceDigest === state.triagedDigest)
+  );
 }
 
 async function readOperationFile(path) {
@@ -461,16 +473,13 @@ export class LocalOrchestrator {
     await this.ledger.save(issue.number);
   }
 
-  async ready(number, assessment) {
-    const issue = await this.issue(number, { reportingHumanAttention: true });
+  async validateAssessment(issue, assessment) {
+    const number = issue.number;
     const { humanAttention, ...triage } = validateTriage(assessment, issue);
     this.checkControlLabels(issue, { reportingHumanAttention: Boolean(humanAttention) });
     const actual = await this.blockers(this.repo, number);
-    const refs = actual.map((item) => this.reference(item)).sort();
-    if (
-      JSON.stringify(refs.map((ref) => ref.toLowerCase())) !==
-      JSON.stringify([...new Set(assessment.blockers)].sort().map((ref) => ref.toLowerCase()))
-    )
+    const refs = actual.map((item) => this.reference(item));
+    if (blockerKey(refs) !== blockerKey(triage.blockers))
       throw new Error("Triage blockers must match the native GitHub blocking dependencies");
     if (assessment.ready) {
       const incomplete = actual.filter((item) => !dependencyComplete(item));
@@ -483,7 +492,8 @@ export class LocalOrchestrator {
     const visit = async (repo, id) => {
       const key = `${repo.toLowerCase()}#${id}`;
       if (graph.has(key)) return;
-      const dependencies = await this.blockers(repo, id);
+      const dependencies =
+        key === `${this.repo.toLowerCase()}#${number}` ? actual : await this.blockers(repo, id);
       const next = dependencies.map((item) => this.reference(item).toLowerCase());
       graph.set(key, next);
       for (const ref of next) {
@@ -493,6 +503,12 @@ export class LocalOrchestrator {
     };
     await visit(this.repo, number);
     assertAcyclic(graph);
+    return { humanAttention, triage };
+  }
+
+  async ready(number, assessment) {
+    const issue = await this.issue(number, { reportingHumanAttention: true });
+    const { humanAttention, triage } = await this.validateAssessment(issue, assessment);
     const { state } = await this.ledger.load(number);
     this.checkState(state);
     const existing = this.project.find(this.repo, number);
@@ -501,7 +517,10 @@ export class LocalOrchestrator {
         "An earlier claim has an uncertain result; reconcile its Project status before retrying",
       );
     if (state.claim) {
-      if (!humanAttention) throw new Error("An active claim must be reconciled before re-triage");
+      if (!humanAttention)
+        throw new Error(
+          `An active claim must be reconciled before re-triage; use grait orchestrator rescope --issue ${number} --file JSON for a changed In Progress claim`,
+        );
       if (
         !existing ||
         ![this.config.statuses.inProgress, this.config.statuses.review].includes(existing.status)
@@ -540,6 +559,117 @@ export class LocalOrchestrator {
       assessment.ready ? this.config.statuses.ready : this.config.statuses.backlog,
     );
     return { ready: assessment.ready, digest: state.triagedDigest };
+  }
+
+  async rescope(number, assessment) {
+    const issue = await this.issue(number);
+    const { state } = await this.ledger.load(number);
+    this.checkState(state);
+    const { claim, tdd } = state;
+    if (this.project.find(this.repo, number)?.status !== this.config.statuses.inProgress || !claim)
+      throw new Error("Scope recovery requires an existing In Progress claim");
+    if (state.pendingClaim || state.pendingReview || state.fixPR || state.completedPR)
+      throw new Error("Reconcile earlier claim or PR activity before scope recovery");
+    if (
+      claim.issue !== number ||
+      claim.branch !== issueBranch(number) ||
+      claim.digest !== state.triagedDigest ||
+      !/^[a-f0-9]{64}$/.test(claim.digest) ||
+      state.triage?.ready !== true ||
+      state.triage.digest !== claim.digest ||
+      !Array.isArray(state.triage.blockers)
+    )
+      throw new Error(
+        "Recorded claim and accepted triage disagree; reconcile before scope recovery",
+      );
+    if (await this.store?.hasIssueReservation?.(number))
+      throw new Error(
+        "Wait for the previous worker to release its reservation before scope recovery",
+      );
+
+    const { triage } = await this.validateAssessment(issue, assessment);
+    if (!triage.ready) throw new Error("Scope recovery requires a ready triage assessment");
+    if (
+      triage.digest === claim.digest &&
+      blockerKey(triage.blockers) === blockerKey(state.triage.blockers)
+    )
+      throw new Error("Claimed scope is unchanged; keep the current handoff and evidence");
+
+    const draft = await this.rescopeDraft(number, claim.branch);
+    if (this.store) await this.checkRescopeWorktree(claim, tdd, draft);
+    state.triage = triage;
+    state.triagedDigest = triage.digest;
+    state.claim = { ...claim, digest: triage.digest };
+    state.scopeRecovered = true;
+    delete state.humanAttention;
+    delete state.tdd;
+    await this.ledger.save(number);
+    return state.claim;
+  }
+
+  async rescopeDraft(number, branch) {
+    const repo = `repos/${this.repo}`;
+    const head = encodeURIComponent(`${this.repo.split("/")[0]}:${branch}`);
+    const prs = await this.api.list(`${repo}/pulls?state=all&head=${head}`);
+    if (!prs.length) return undefined;
+    if (prs.length !== 1 || !Number.isSafeInteger(prs[0].number) || prs[0].number < 1)
+      throw new Error("Reconcile PRs on the issue branch before scope recovery");
+    const pr = await this.api.request(`${repo}/pulls/${prs[0].number}`);
+    this.checkControlLabels(pr);
+    const links = closingIssues(pr);
+    if (
+      pr.state !== "open" ||
+      pr.draft !== true ||
+      pr.head?.ref !== branch ||
+      !sameLogin(pr.head.repo?.full_name, this.repo) ||
+      !sameLogin(pr.base?.repo?.full_name, this.repo) ||
+      !exactHead(pr.head.sha) ||
+      links.length !== 1 ||
+      links[0] !== number
+    )
+      throw new Error(
+        "Scope recovery only accepts an open draft PR for the claim; reconcile the existing PR first",
+      );
+    const { state } = await this.ledger.load(pr.number);
+    this.checkState(state);
+    if (
+      state.pendingReview ||
+      state.reviews?.length ||
+      state.history?.length ||
+      state.humanAttention
+    )
+      throw new Error("Reconcile existing PR review activity before scope recovery");
+    return pr;
+  }
+
+  async checkRescopeWorktree(claim, tdd, draft) {
+    const listed = await command("git", ["worktree", "list", "--porcelain", "-z"]);
+    const ref = `refs/heads/${claim.branch}`;
+    const worktrees = parseWorktrees(listed.stdout).filter((entry) => entry.branch === ref);
+    if (worktrees.length > 1 || worktrees.some((entry) => "prunable" in entry))
+      throw new Error("Reconcile the registered issue worktree before scope recovery");
+    const [worktree] = worktrees;
+    if (worktree) {
+      const status = await command("git", ["status", "--porcelain"], {
+        cwd: worktree.worktree,
+      });
+      if (status.stdout.trim())
+        throw new Error("Commit or reconcile the previous worker's changes before scope recovery");
+    }
+    for (const head of [tdd?.head, draft?.head.sha]) {
+      if (head === undefined) continue;
+      if (
+        !exactHead(head) ||
+        (
+          await command("git", ["merge-base", "--is-ancestor", head, ref], {
+            allowFailure: true,
+          })
+        ).code !== 0
+      )
+        throw new Error(
+          "Reconcile the committed issue branch with the last accepted or published head before scope recovery",
+        );
+    }
   }
 
   async reviewFreesStorySlot(item) {
@@ -624,23 +754,32 @@ export class LocalOrchestrator {
     return availableSlots(this.project.items, this.config, reservations.filter(Boolean), replacing);
   }
 
+  async checkClaimTriage(issue, state, item) {
+    const number = issue.number;
+    let guidance = "";
+    if (state.claim && item?.status === this.config.statuses.inProgress)
+      guidance = `; stop the previous worker and use grait orchestrator rescope --issue ${number} --file JSON with a fresh ready assessment`;
+    if (state.claim && item?.status === this.config.statuses.review)
+      guidance = "; reconcile the changed scope through review and triage before continuing";
+    if (state.triagedDigest !== issueDigest(issue) || state.triage?.ready !== true)
+      throw new Error(`Fresh accepted triage is required before claiming${guidance}`);
+    const blockers = await this.blockers(this.repo, number);
+    if (
+      blockerKey(blockers.map((blocker) => this.reference(blocker))) !==
+      blockerKey(state.triage.blockers)
+    )
+      throw new Error(`Blocking dependencies changed; triage again${guidance}`);
+    if (!blockers.every(dependencyComplete))
+      throw new Error("Blocking dependencies must be completed successfully");
+  }
+
   async claim(number) {
     const issue = await this.issue(number);
     const { state } = await this.ledger.load(number);
     this.checkState(state);
-    if (state.triagedDigest !== issueDigest(issue) || state.triage?.ready !== true)
-      throw new Error("Fresh accepted triage is required before claiming");
     const item = this.project.find(this.repo, number);
+    await this.checkClaimTriage(issue, state, item);
     if (!item) throw new Error("Issue must be in the configured Project");
-    const blockers = await this.blockers(this.repo, number);
-    if (!blockers.every(dependencyComplete))
-      throw new Error("Blocking dependencies must be completed successfully");
-    const refs = blockers.map((item) => this.reference(item).toLowerCase()).sort();
-    if (
-      JSON.stringify(refs) !==
-      JSON.stringify(state.triage.blockers.map((ref) => ref.toLowerCase()).sort())
-    )
-      throw new Error("Blocking dependencies changed; triage again");
     if (state.claim) {
       if (![this.config.statuses.inProgress, this.config.statuses.review].includes(item.status))
         throw new Error("Recorded claim and Project status disagree; reconcile before retrying");
@@ -833,9 +972,16 @@ export class LocalOrchestrator {
       this.checkControlLabels(linkedIssue);
       const { state: issueState } = await this.ledger.load(issueNumber);
       this.checkState(issueState);
+      if (issueState.claim && issueState.triage)
+        await this.checkClaimTriage(
+          linkedIssue,
+          issueState,
+          this.project.find(this.repo, issueNumber),
+        );
       if (
-        issueState.tdd &&
-        (issueState.tdd.phase !== "review" || issueState.tdd.head !== pr.head.sha)
+        (issueState.tdd ||
+          (issueState.scopeRecovered && issueState.triage?.tdd?.required !== false)) &&
+        !hasCurrentGreen(issueState, pr.head.sha)
       )
         throw new Error("Current-head Green evidence is required before review");
     }
@@ -980,12 +1126,13 @@ export class LocalOrchestrator {
       return { action: "needs-triage", issue: issueNumber };
     } else {
       await this.admit(pr);
-      await this.issue(issueNumber);
+      const issue = await this.issue(issueNumber);
       this.checkState(state);
+      if (state.triage) await this.checkClaimTriage(issue, state, item);
       if (
         !pr.draft &&
-        state.tdd &&
-        (state.tdd.phase !== "review" || state.tdd.head !== pr.head.sha)
+        (state.tdd || (state.scopeRecovered && state.triage?.tdd?.required !== false)) &&
+        !hasCurrentGreen(state, pr.head.sha)
       )
         throw new Error("Current-head Green evidence is required before Review");
       if (
