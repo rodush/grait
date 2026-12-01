@@ -22,7 +22,7 @@ export async function humanToken() {
  * Reads the token associated with a workflow role.
  * @param {string} repo Repository name in owner/name form.
  * @param {"writer"|"reviewer"} role Publishing role.
- * @param {{cwd: string=, fetcher: function((string|URL|Request), RequestInit=):Promise.<Response>=}} [options] Setup-state directory and request implementation.
+ * @param {{cwd: string=, fetcher: (function((string|URL|Request), RequestInit=):Promise.<Response>)=}} [options] Setup-state directory and request implementation.
  * @returns {Promise<string>} Short-lived installation token for the role.
  */
 export async function roleToken(repo, role, { cwd = process.cwd(), fetcher = fetch } = {}) {
@@ -292,7 +292,7 @@ export async function preparePublishingApps({
 /**
  * Confirms the active credential belongs to the expected publishing identity.
  * @param {object} app Saved App credentials and identity.
- * @param {{repo: string, role: "writer"|"reviewer", fetcher: function((string|URL|Request), RequestInit=):Promise.<Response>=}} options Repository, publishing role, and request implementation.
+ * @param {{repo: string, role: "writer"|"reviewer", fetcher: (function((string|URL|Request), RequestInit=):Promise.<Response>)=}} options Repository, publishing role, and request implementation.
  * @returns {Promise<object>} Verified App identity with its bot login, bot user ID, and token.
  */
 export async function verifyPublishingIdentity(app, { repo, role, fetcher = fetch }) {
