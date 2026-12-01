@@ -22,12 +22,20 @@ const registryUrl = "https://npm.pkg.github.com";
 const registryVersion = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/;
 const canonicalRaw = "https://raw.githubusercontent.com/rodush/grait";
 
-/** Locate both the current scoped and the historical unscoped npm installations. */
+/**
+ * Locates both the current scoped and the historical unscoped npm installations.
+ * @param {string} modules - Path to the node_modules directory.
+ * @returns {string[]} Candidate executable paths.
+ */
 function cliCandidates(modules) {
   return [registryPackage, "grait"].map((name) => join(modules, name, "dist", "cli.mjs"));
 }
 
-/** Inspect a candidate while allowing a supported alternative layout to be absent. */
+/**
+ * Inspects an optional executable or receipt without following symlinks.
+ * @param {string} path - Candidate file path.
+ * @returns {Promise<module:node:fs.Stats|undefined>} File metadata, if present.
+ */
 async function optionalFile(path) {
   return lstat(path).catch((error) => {
     if (error.code === "ENOENT") return undefined;
@@ -35,10 +43,22 @@ async function optionalFile(path) {
   });
 }
 
+/**
+ * Computes the digest of the installed CLI revision.
+ * @param {Buffer} bytes - Installed CLI contents.
+ * @returns {string} The SHA-256 digest.
+ */
 function cliDigest(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+/**
+ * Resolves the installed package revision from its lock data.
+ * @param {string} lockPath - Package lockfile path.
+ * @param {string} lockRoot - Directory used to resolve lockfile package keys.
+ * @param {string} packageRoot - Installed package directory.
+ * @returns {Promise<string|null|undefined>} Resolved package source, null when unpinned, or undefined when absent.
+ */
 async function resolvedFromLock(lockPath, lockRoot, packageRoot) {
   let text;
   try {
@@ -52,6 +72,12 @@ async function resolvedFromLock(lockPath, lockRoot, packageRoot) {
   return packages && Object.hasOwn(packages, key) ? (packages[key]?.resolved ?? null) : undefined;
 }
 
+/**
+ * Reads the installation receipt for the selected revision.
+ * @param {string} packageRoot - Installed GRAIT package directory.
+ * @param {string} cliPath - Installed CLI file path.
+ * @returns {Promise<string|undefined>} Verified Git revision, or undefined when no receipt exists.
+ */
 async function readReceipt(packageRoot, cliPath) {
   const path = join(packageRoot, receiptName);
   const info = await optionalFile(path);
@@ -65,7 +91,11 @@ async function readReceipt(packageRoot, cliPath) {
   return match[1].toLowerCase();
 }
 
-/** Read the provenance shipped in an authoritative copy of the exact registry package. */
+/**
+ * Reads the manifest shipped in a fresh copy of the exact registry package.
+ * @param {string} version - Exact published package version.
+ * @returns {Promise<object>} Manifest from GitHub Packages.
+ */
 async function publishedRegistryManifest(version) {
   const stage = await mkdtemp(join(tmpdir(), "grait-npm-provenance-"));
   try {
@@ -98,7 +128,13 @@ async function publishedRegistryManifest(version) {
   }
 }
 
-/** Verify the installed package against its registry release and immutable upstream files. */
+/**
+ * Verifies the installed package against its registry release and immutable upstream files.
+ * @param {string} packageRoot - Installed package directory.
+ * @param {string} cliPath - Installed CLI file path.
+ * @param {function} fetcher - Fetch implementation for reading upstream files.
+ * @returns {Promise<string>} Verified source revision.
+ */
 async function registryRevision(packageRoot, cliPath, fetcher) {
   const {
     name,
@@ -141,6 +177,15 @@ async function registryRevision(packageRoot, cliPath, fetcher) {
   return sha;
 }
 
+/**
+ * Loads provenance proving where the installed CLI came from.
+ * @param {object} [options] - Provenance lookup options.
+ * @param {string} [options.cliPath] - Installed CLI path to verify.
+ * @param {boolean} [options.searchParents=true] - Whether to search parent directories for lockfiles.
+ * @param {boolean} [options.allowRegistry=true] - Whether to verify registry installations.
+ * @param {function} [options.fetcher=fetch] - Fetch implementation for reading upstream files.
+ * @returns {Promise<{revision: string, kind: string}|undefined>} Verified revision source, if available.
+ */
 export async function installedProvenance({
   cliPath = bundledRuntime ? runtimeFile : undefined,
   searchParents = true,
@@ -171,16 +216,31 @@ export async function installedProvenance({
   return undefined;
 }
 
+/**
+ * Resolves the exact installed GRAIT revision.
+ * @param {object} options - Provenance lookup options.
+ * @returns {Promise<string|undefined>} Installed Git revision, if verified.
+ */
 export async function installedRevision(options) {
   return (await installedProvenance(options))?.revision;
 }
 
+/**
+ * Formats the immutable Git revision pin for installation metadata.
+ * @param {string} requested - Full SHA or accepted SHA prefix.
+ * @returns {string} The normalized revision pin.
+ */
 export function revisionPin(requested) {
   if (typeof requested !== "string" || !pinPattern.test(requested))
     throw new Error("Provide a full Git commit SHA or its 12-character prefix with --revision");
   return requested.toLowerCase();
 }
 
+/**
+ * Creates the error used when installed provenance is missing or invalid.
+ * @param {string} [message] - Error detail to include.
+ * @returns {Error} Recovery error with the global installation command.
+ */
 export function provenanceError(
   message = "Cannot verify the running GRAIT package's Git revision.",
 ) {
@@ -189,6 +249,10 @@ export function provenanceError(
   );
 }
 
+/**
+ * Requires trusted provenance before using the installed CLI.
+ * @returns {Promise<{revision: string, kind: string}>} Verified installed revision and source kind.
+ */
 export async function requireInstalledProvenance() {
   let provenance;
   try {
@@ -202,6 +266,13 @@ export async function requireInstalledProvenance() {
   return provenance;
 }
 
+/**
+ * Resolves the revision requested for a new installation.
+ * @param {string} requested - Requested full SHA or accepted prefix.
+ * @param {object} options - Revision resolution options.
+ * @param {boolean} [options.requireInstalled] - Whether installed provenance is mandatory.
+ * @returns {Promise<string>} The resolved full Git revision.
+ */
 export async function resolveInstallRevision(requested, { requireInstalled } = {}) {
   const pin = revisionPin(requested);
   const revision = await installedRevision().catch(() => {
@@ -222,12 +293,23 @@ export async function resolveInstallRevision(requested, { requireInstalled } = {
   return revision;
 }
 
+/**
+ * Selects the requested revision for initialization.
+ * @param {string|undefined} requested - Revision SHA, tag, or omitted selector.
+ * @returns {string|undefined} Validated selector, if supplied.
+ */
 export function initSelector(requested) {
   if (requested === undefined || tagPattern.test(requested)) return requested;
   return revisionPin(requested);
 }
 
-/** Verify a fetched package by its canonical Git lock entry and real executable path. */
+/**
+ * Verifies a fetched package by its canonical Git lock entry and real executable path.
+ * @param {object} options - Verification inputs.
+ * @param {string} options.stage - Private staging directory.
+ * @param {string} options.selector - Requested tag or commit selector.
+ * @returns {Promise<{cliPath: string, revision: string}>} Verified CLI path and resolved revision.
+ */
 export async function verifyFetchedGitPackage({ stage, selector }) {
   for (const cliPath of cliCandidates(join(stage, "node_modules"))) {
     const info = await optionalFile(cliPath);
@@ -246,6 +328,13 @@ export async function verifyFetchedGitPackage({ stage, selector }) {
   throw new Error("Unverified Git installation");
 }
 
+/**
+ * Fetches the selected GRAIT revision for initialization.
+ * @param {object} options - Fetch inputs.
+ * @param {string} options.stage - Private staging directory.
+ * @param {string} options.selector - Requested tag or commit selector.
+ * @returns {Promise<{cliPath: string, revision: string}>} Verified CLI path and resolved revision.
+ */
 export async function fetchInitRevision({ stage, selector }) {
   try {
     await command(
@@ -274,6 +363,13 @@ export async function fetchInitRevision({ stage, selector }) {
   }
 }
 
+/**
+ * Installs the selected GRAIT revision in the target environment.
+ * @param {object} options - Global installation options.
+ * @param {string[]} options.args - CLI arguments for the install operation.
+ * @param {string} options.cwd - Target working directory.
+ * @returns {Promise<number>} Installation command exit code.
+ */
 export async function installGlobal({ args, cwd }) {
   const { values } = parseArgs({
     args,

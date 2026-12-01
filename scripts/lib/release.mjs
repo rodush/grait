@@ -1,5 +1,13 @@
 // Create-only semantics avoid accepting a tag planted before the operator's run.
 // Tag rules must independently prohibit updates/deletions, including by release actors.
+/**
+ * Creates the requested release from the verified source revision.
+ * @param {{list: function(string):Promise.<object[]>, request: function(string, object=):Promise.<object>}} api GitHub API client.
+ * @param {string} repo Repository name in owner/name form.
+ * @param {string} version Release tag and name.
+ * @param {string} sha Verified source commit SHA.
+ * @returns {Promise<object>} Created GitHub release.
+ */
 export async function createRelease(api, repo, version, sha) {
   const rules = await api.list(`repos/${repo}/rulesets`);
   const protection = rules.find(

@@ -23,6 +23,11 @@ import { configureRepositoryRules } from "./lib/ruleset-setup.mjs";
 import { isEntrypoint } from "./lib/entrypoint.mjs";
 import { bundledRuntime } from "./lib/runtime-resources.mjs";
 
+/**
+ * Runs the bootstrap CLI workflow.
+ * @param {string[]} [args=process.argv.slice(2)] - Bootstrap command-line arguments.
+ * @returns {Promise<void>} Resolves after planning or applying bootstrap configuration.
+ */
 export async function bootstrapMain(args = process.argv.slice(2)) {
   const { values } = parseArgs({
     args,
@@ -135,6 +140,11 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
       const repository = await api.request(`repos/${repo}`);
       const currentVariables = await api.list(`repos/${repo}/actions/variables`, "variables");
       const publishedVariables = publishingVariableMap(currentVariables);
+      /**
+       * Reads the configured repository variable by name.
+       * @param {string} name Repository variable name.
+       * @returns {string|undefined} Configured variable value, if present.
+       */
       const variable = (name) => publishedVariables.get(name);
       const roles = Object.values(publishingRoles);
       const bindingNames = roles.flatMap(({ app, bot }) => [app, bot]);
@@ -160,6 +170,12 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
           throw new Error(
             `Bootstrap publishing identity differs from the recorded value for ${name}`,
           );
+      /**
+       * Creates or updates a repository Actions variable.
+       * @param {string} name - Variable name.
+       * @param {string|number|boolean} value - Value to store.
+       * @returns {Promise<void>} Resolves after the variable is updated locally and remotely.
+       */
       async function setVariable(name, value) {
         const existing = currentVariables.find((item) => item.name === name);
         await api.request(
@@ -351,7 +367,12 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
         rules: repositoryRules(actors, statusAppId, values["release-app-id"], actionsAppId),
         phase: "stage",
         acknowledgeUnenforced: Boolean(values["acknowledge-unenforced-rules"]),
-        ...(values["setup-root"] ? { prompt: () => askSetupRules(), log: rulesetSetupLog } : {}),
+        ...(values["setup-root"]
+          ? {
+              prompt: () => askSetupRules(),
+              log: rulesetSetupLog,
+            }
+          : {}),
       });
       await setVariable("RULESET_ENFORCEMENT", enforcement);
       for (const [name, color] of [
@@ -369,7 +390,10 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
           method: "PUT",
           body: {
             prevent_self_review: false,
-            reviewers: actors.map((actor) => ({ type: "User", id: actor.id })),
+            reviewers: actors.map((actor) => ({
+              type: "User",
+              id: actor.id,
+            })),
             deployment_branch_policy: { protected_branches: true, custom_branch_policies: false },
           },
         });

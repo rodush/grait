@@ -1,5 +1,11 @@
 import { setupQuestion } from "../scripts/lib/bootstrap.mjs";
 
+/**
+ * Obtains explicit confirmation for a setup step unless the operator supplied --yes.
+ * @param {string} message Prompt explaining the setup step.
+ * @param {boolean} [yes] Whether the operator supplied --yes.
+ * @returns {Promise<void>} Resolves when the operator confirms the step.
+ */
 export async function confirmSetup(message, yes) {
   if (yes) return;
   if (!process.stdin.isTTY)

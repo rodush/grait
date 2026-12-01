@@ -18,6 +18,12 @@ import {
 } from "./lib/tdd.mjs";
 import { assertApplicationRunner, selectTestFiles, verifyCommits } from "./lib/verification.mjs";
 
+/**
+ * Resolves the canonical path for the requested skill.
+ * @param {string} engine Native harness identifier.
+ * @param {string} role Workflow role.
+ * @returns {string} Repository-relative skill file path.
+ */
 function skillPath(engine, role) {
   const directory = {
     codex: ".agents/skills",
@@ -27,6 +33,10 @@ function skillPath(engine, role) {
   return `${directory}/grait-${role}/SKILL.md`;
 }
 
+/**
+ * Runs the local orchestrator CLI workflow.
+ * @returns {Promise<void>} Resolves after the selected workflow command completes.
+ */
 export async function orchestratorMain() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -143,7 +153,9 @@ export async function orchestratorMain() {
       ).stdout
         .split("\0")
         .filter(Boolean)
-        .map((filename) => ({ filename }));
+        .map((filename) => ({
+          filename,
+        }));
       if (task === "next") {
         const prNumber = Number(values.pr);
         if (!/^[1-9]\d*$/.test(values.pr || "") || !Number.isSafeInteger(prNumber))

@@ -1,6 +1,10 @@
 import { createInterface } from "node:readline";
 import { sameLogin } from "./policy.mjs";
 
+/**
+ * Creates the error for a paused or incomplete ruleset setup.
+ * @returns {Error} Error with the RULESET_SETUP_PENDING code and resume instructions.
+ */
 function pending() {
   const error = new Error(
     "Ruleset configuration is pending. Rerun the same command after completing the configuration, or add --acknowledge-unenforced-rules to explicitly continue without verified GitHub enforcement. The overall setup --yes flag does not acknowledge this choice.",
@@ -9,6 +13,10 @@ function pending() {
   return error;
 }
 
+/**
+ * Prompts the operator for the ruleset setup decision.
+ * @returns {Promise<string|null>} Operator input, or null if no answer is available.
+ */
 async function ask() {
   if (!process.stdin.isTTY) return null;
   const terminal = createInterface({ input: process.stdin, output: process.stdout });
@@ -27,6 +35,12 @@ async function ask() {
 }
 
 // GitHub adds response metadata and may return rule arrays in a different order.
+/**
+ * Compares GitHub ruleset data against the expected values, ignoring extra object fields and array order.
+ * @param {*} actual Ruleset response or nested value.
+ * @param {*} expected Expected ruleset definition or nested value.
+ * @returns {boolean|number|0n|""|null|undefined} True when matched, or a falsy value when unmatched.
+ */
 function matches(actual, expected) {
   if (Array.isArray(expected))
     return (
@@ -43,7 +57,18 @@ function matches(actual, expected) {
   return actual === expected;
 }
 
-/** Apply rules normally, then offer a deliberate manual/unenforced fallback on ruleset errors. */
+/**
+ * Configures branch and tag rulesets, with a manual verification or acknowledgement path after an API failure.
+ * @param {object} options Ruleset configuration and setup controls.
+ * @param {GitHub} options.api GitHub client for ruleset operations.
+ * @param {string} options.repo Repository name in owner/name form.
+ * @param {Array<{name: string, target: string}>} options.rules Desired GitHub ruleset definitions.
+ * @param {"stage"|"activate"} options.phase Setup phase.
+ * @param {boolean} [options.acknowledgeUnenforced=false] Whether the operator explicitly accepts unverified enforcement.
+ * @param {function():Promise.<(string|null)>} [options.prompt=ask] Prompts for the manual fallback decision.
+ * @param {function(string):void} [options.log=console.log] Receives setup diagnostics and instructions.
+ * @returns {Promise<{enforcement: "staged"|"active"|"unenforced"}>} Resulting enforcement state.
+ */
 export async function configureRepositoryRules({
   api,
   repo,
@@ -88,6 +113,11 @@ export async function configureRepositoryRules({
     failure = error;
   }
 
+  /**
+   * Prints the ruleset failure and instructions for manual configuration.
+   * @param {{status: number=}|undefined} error Failure from GitHub or local ruleset verification.
+   * @returns {void}
+   */
   const explain = (error) => {
     const status = Number.isInteger(error?.status) && error.status >= 100 && error.status <= 599;
     log(

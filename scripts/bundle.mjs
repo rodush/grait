@@ -9,6 +9,12 @@ const args = process.argv.slice(2);
 if (args.some((arg) => arg !== "--check") || args.length > 1)
   throw new Error("Usage: node scripts/bundle.mjs [--check]");
 
+/**
+ * Collects files beneath the requested directory.
+ * @param {string} directory - Directory to traverse.
+ * @param {string} [prefix=""] - Repository-relative path prefix.
+ * @returns {Promise<Map<string, Buffer>>} Files and their contents keyed by relative path.
+ */
 async function files(directory, prefix = "") {
   const result = new Map();
   let entries;

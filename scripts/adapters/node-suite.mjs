@@ -5,6 +5,11 @@ import { fileURLToPath } from "node:url";
 import { isEntrypoint } from "../lib/entrypoint.mjs";
 import { bundledRuntime, runtimeFile } from "../lib/runtime-resources.mjs";
 
+/**
+ * Runs the selected Node.js test files and reports the results.
+ * @param {string[]} [patterns=process.argv.slice(2)] - Glob patterns or literal test file paths.
+ * @returns {Promise<void>} Writes the test report and sets the process exit code.
+ */
 export async function runNodeSuite(patterns = process.argv.slice(2)) {
   const files = [];
   if (patterns[0] === "--literal-files") {
