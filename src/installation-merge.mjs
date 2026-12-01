@@ -88,12 +88,7 @@ export async function verifyInstallationMerge({ api, repo, defaultBranch, head }
   // Current CI can be newer than the installation. Only the default-branch
   // commit that actually changed the record can prove a configuration merge.
   let commit = head;
-  if (
-    !head.files?.some(
-      (file) =>
-        file.filename === installationPath,
-    )
-  ) {
+  if (!head.files?.some((file) => file.filename === installationPath)) {
     const history = await api.request(
       "repos/" +
         repo +

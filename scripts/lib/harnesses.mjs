@@ -79,11 +79,7 @@ export function renderCodexConfig(template, config) {
     for (const [key, value] of Object.entries(nativeRoleFields("codex", profile))) {
       const keySetting = new RegExp(`^([ \t]*${key}[ \t]*=[ \t]*).*$`, "m");
       if (!keySetting.test(rendered)) throw new Error(`Codex template must define ${key}`);
-      rendered = rendered.replace(
-        keySetting,
-        (_line, prefix) =>
-          prefix + JSON.stringify(value),
-      );
+      rendered = rendered.replace(keySetting, (_line, prefix) => prefix + JSON.stringify(value));
     }
   }
   return rendered;
@@ -120,9 +116,8 @@ export async function generateHarnessFiles(root) {
      * @param {string} engine Native harness identifier.
      * @returns {object} Native role settings.
      */
-    const roleFields = (
-      engine,
-    ) => nativeRoleFields(engine, resolveRoleProfile(config, engine, agent.role));
+    const roleFields = (engine) =>
+      nativeRoleFields(engine, resolveRoleProfile(config, engine, agent.role));
     const instructions = `Read AGENTS.md and apply the ${agent.skill} skill at ${source}. All AI roles run in this user-owned harness, using its native login and subscription. Follow docs/worktrees.md: separate unrelated tasks from the orchestrator; the tester and implementer for one issue take sequential exclusive ownership of the SAME branch and worktree at the committed handoff SHA. Never start their stages concurrently or silently branch a handoff from the default branch. Inherit harness permissions; a role grants no additional authority. Use npm run orchestrator for queue policy and npm run github for GitHub publishing.\n`;
     files.set(
       `.codex/agents/${agent.name}.toml`,

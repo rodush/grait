@@ -37,18 +37,14 @@ export function renderInstallationPlan(plan) {
               ? ""
               : before
                   .split("\n")
-                  .map(
-                    (line) => `-${line}`,
-                  )
+                  .map((line) => `-${line}`)
                   .join("\n") + "\n"
           }${
             after === null
               ? ""
               : after
                   .split("\n")
-                  .map(
-                    (line) => `+${line}`,
-                  )
+                  .map((line) => `+${line}`)
                   .join("\n")
           }`,
       )
@@ -101,9 +97,7 @@ async function runSelectedInit(root, selector, args) {
  */
 function summarizeInputs(options) {
   const savedApps = Object.entries(options.state.apps)
-    .filter(
-      ([, value]) => value.installed,
-    )
+    .filter(([, value]) => value.installed)
     .map(([role]) => role);
   const project =
     options.projectSummary ??
@@ -266,17 +260,12 @@ export async function runInstallation({ command: operation, args, cwd, version }
   if (values.plan || unchanged) return 0;
   const additions = options.maintainers.filter(
     (login) =>
-      !options.knownMaintainers.some(
-        (known) =>
-          known.toLowerCase() === login.toLowerCase(),
-      ),
+      !options.knownMaintainers.some((known) => known.toLowerCase() === login.toLowerCase()),
   );
   if (additions.length) {
     await confirmSetup(
       "Confirm the proposed maintainer access for " +
-        additions
-          .map((login) => "@" + login)
-          .join(", ") +
+        additions.map((login) => "@" + login).join(", ") +
         ".",
       values.yes,
     );

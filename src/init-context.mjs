@@ -10,8 +10,7 @@ const repoPattern = /^[\w.-]+\/[\w.-]+$/;
  * @param {string|undefined} number - Candidate Project number.
  * @returns {boolean} Whether the number is a positive supported integer.
  */
-const projectNumber = (number) =>
-  /^[1-9]\d*$/.test(number ?? "") && Number(number) <= 2147483647;
+const projectNumber = (number) => /^[1-9]\d*$/.test(number ?? "") && Number(number) <= 2147483647;
 /**
  * Checks whether a value is a valid GitHub login.
  * @param {unknown} login - Candidate GitHub login.
@@ -49,13 +48,11 @@ async function repositoryRemotes(root) {
   return stdout
     .trim()
     .split("\n")
-    .flatMap(
-      (line) => {
-        const match = line.match(/^remote\.(.+)\.(url|pushurl)\s+(.+)$/);
-        const repo = match && targetFromRemote(match[3]);
-        return repo ? [{ name: match[1], repo, fetch: match[2] === "url" }] : [];
-      },
-    );
+    .flatMap((line) => {
+      const match = line.match(/^remote\.(.+)\.(url|pushurl)\s+(.+)$/);
+      const repo = match && targetFromRemote(match[3]);
+      return repo ? [{ name: match[1], repo, fetch: match[2] === "url" }] : [];
+    });
 }
 
 /**
@@ -64,16 +61,7 @@ async function repositoryRemotes(root) {
  * @returns {Promise<string>} The selected owner/repository name.
  */
 async function chooseRepository(remotes) {
-  const targets = [
-    ...new Map(
-      remotes.map(
-        ({ repo }) => [
-          repo.toLowerCase(),
-          repo,
-        ],
-      ),
-    ).values(),
-  ];
+  const targets = [...new Map(remotes.map(({ repo }) => [repo.toLowerCase(), repo])).values()];
   if (targets.length === 1) return targets[0];
   if (targets.length > 1) {
     const error =
@@ -83,18 +71,10 @@ async function chooseRepository(remotes) {
     if (!process.stdin.isTTY) throw new Error(error);
     const selection = await setupQuestion(
       "Choose the GitHub repository by typing its name: " +
-        targets
-          .map(
-            (repo) =>
-              "'" + repo + "'",
-          )
-          .join(", ") +
+        targets.map((repo) => "'" + repo + "'").join(", ") +
         ": ",
     );
-    const match = targets.find(
-      (repo) =>
-        sameLogin(repo, selection?.trim()),
-    );
+    const match = targets.find((repo) => sameLogin(repo, selection?.trim()));
     if (match) return match;
     throw new Error(error);
   }
@@ -135,16 +115,14 @@ async function chooseHarness() {
   if (!process.stdin.isTTY) return "codex";
   const available = (
     await Promise.all(
-      installers.map(
-        async (harness) => {
-          const result = await command(harness, ["--version"], {
-            allowFailure: true,
-            timeoutMs: 10000,
-            env: withoutCredentials(),
-          }).catch(() => null);
-          return result?.code === 0 ? harness : null;
-        },
-      ),
+      installers.map(async (harness) => {
+        const result = await command(harness, ["--version"], {
+          allowFailure: true,
+          timeoutMs: 10000,
+          env: withoutCredentials(),
+        }).catch(() => null);
+        return result?.code === 0 ? harness : null;
+      }),
     )
   ).filter(Boolean);
   if (available.length === 1) return available[0];
@@ -163,12 +141,7 @@ async function chooseHarness() {
  */
 function parseMaintainers(input) {
   if (input === undefined) return undefined;
-  return input
-    .split(",")
-    .map(
-      (name) =>
-        name.trim().replace(/^@/, ""),
-    );
+  return input.split(",").map((name) => name.trim().replace(/^@/, ""));
 }
 
 /**

@@ -1,7 +1,10 @@
 import { createInterface } from "node:readline";
 import { sameLogin } from "./policy.mjs";
 
-/** Checks whether work is still pending in the workflow ledger. */
+/**
+ * Creates the error for a paused or incomplete ruleset setup.
+ * @returns {Error} Error with the RULESET_SETUP_PENDING code and resume instructions.
+ */
 function pending() {
   const error = new Error(
     "Ruleset configuration is pending. Rerun the same command after completing the configuration, or add --acknowledge-unenforced-rules to explicitly continue without verified GitHub enforcement. The overall setup --yes flag does not acknowledge this choice.",
@@ -10,60 +13,62 @@ function pending() {
   return error;
 }
 
-/** Prompts the operator for the ruleset setup decision. */
+/**
+ * Prompts the operator for the ruleset setup decision.
+ * @returns {Promise<string|null>} Operator input, or null if no answer is available.
+ */
 async function ask() {
   if (!process.stdin.isTTY) return null;
   const terminal = createInterface({ input: process.stdin, output: process.stdout });
   try {
-    return await new Promise(
-      (resolve) => {
-        terminal.once(
-          "close",
-          () => resolve(null),
-        );
-        terminal.once(
-          "SIGINT",
-          () => terminal.close(),
-        );
-        terminal.question(
-          "Complete the configuration, then type completed to verify it; type continue to acknowledge unenforced rules, or pause to resume later: ",
-          resolve,
-        );
-      },
-    );
+    return await new Promise((resolve) => {
+      terminal.once("close", () => resolve(null));
+      terminal.once("SIGINT", () => terminal.close());
+      terminal.question(
+        "Complete the configuration, then type completed to verify it; type continue to acknowledge unenforced rules, or pause to resume later: ",
+        resolve,
+      );
+    });
   } finally {
     terminal.close();
   }
 }
 
 // GitHub adds response metadata and may return rule arrays in a different order.
-/** Checks whether the supplied value matches the expected pattern. */
+/**
+ * Compares GitHub ruleset data against the expected values, ignoring extra object fields and array order.
+ * @param {unknown} actual Ruleset response or nested value.
+ * @param {unknown} expected Expected ruleset definition or nested value.
+ * @returns {boolean|number|0n|""|null|undefined} True when matched, or a falsy value when unmatched.
+ */
 function matches(actual, expected) {
   if (Array.isArray(expected))
     return (
       Array.isArray(actual) &&
       actual.length === expected.length &&
-      expected.every(
-        (value) =>
-          actual.some(
-            (item) =>
-              matches(item, value),
-          ),
-      )
+      expected.every((value) => actual.some((item) => matches(item, value)))
     );
   if (expected && typeof expected === "object")
     return (
       actual &&
       typeof actual === "object" &&
-      Object.entries(expected).every(
-        ([key, value]) =>
-          matches(actual[key], value),
-      )
+      Object.entries(expected).every(([key, value]) => matches(actual[key], value))
     );
   return actual === expected;
 }
 
-/** Apply rules normally, then offer a deliberate manual/unenforced fallback on ruleset errors. */
+/**
+ * Configures branch and tag rulesets, with a manual verification or acknowledgement path after an API failure.
+ * @param {object} options Ruleset configuration and setup controls.
+ * @param {import('./github.mjs').GitHub} options.api GitHub client for ruleset operations.
+ * @param {string} options.repo Repository name in owner/name form.
+ * @param {Array<{name: string, target: string}>} options.rules Desired GitHub ruleset definitions.
+ * @param {"stage"|"activate"} options.phase Setup phase.
+ * @param {boolean} [options.acknowledgeUnenforced=false] Whether the operator explicitly accepts unverified enforcement.
+ * @param {() => Promise<string|null>} [options.prompt=ask] Prompts for the manual fallback decision.
+ * @param {(message: string) => void} [options.log=console.log] Receives setup diagnostics and instructions.
+ * @returns {Promise<{enforcement: "staged"|"active"|"unenforced"}>} Resulting enforcement state.
+ */
 export async function configureRepositoryRules({
   api,
   repo,
@@ -74,29 +79,25 @@ export async function configureRepositoryRules({
   log = console.log,
 }) {
   if (!["stage", "activate"].includes(phase)) throw new Error("Invalid ruleset setup phase");
-  let expected = rules.map(
-    (rule) => ({
-      ...rule,
-      enforcement: phase === "stage" && rule.target === "branch" ? "disabled" : "active",
-    }),
-  );
+  let expected = rules.map((rule) => ({
+    ...rule,
+    enforcement: phase === "stage" && rule.target === "branch" ? "disabled" : "active",
+  }));
   let failure;
   try {
     const existingRules = await api.list(`repos/${repo}/rulesets`);
-    expected = expected.map(
-      (rule) => {
-        const existing = existingRules.find(
-          (item) => item.name === rule.name && sameLogin(item.source, repo),
-        );
-        return {
-          ...rule,
-          enforcement:
-            phase === "stage" && rule.target === "branch"
-              ? existing?.enforcement || "disabled"
-              : "active",
-        };
-      },
-    );
+    expected = expected.map((rule) => {
+      const existing = existingRules.find(
+        (item) => item.name === rule.name && sameLogin(item.source, repo),
+      );
+      return {
+        ...rule,
+        enforcement:
+          phase === "stage" && rule.target === "branch"
+            ? existing?.enforcement || "disabled"
+            : "active",
+      };
+    });
     for (const rule of expected) {
       const existing = existingRules.find(
         (item) => item.name === rule.name && sameLogin(item.source, repo),
@@ -112,7 +113,12 @@ export async function configureRepositoryRules({
     failure = error;
   }
 
-  const explain = /** Explains the reason the workflow operation cannot continue. */ (error) => {
+  /**
+   * Prints the ruleset failure and instructions for manual configuration.
+   * @param {{status?: number}|undefined} error Failure from GitHub or local ruleset verification.
+   * @returns {void}
+   */
+  const explain = (error) => {
     const status = Number.isInteger(error?.status) && error.status >= 100 && error.status <= 599;
     log(
       status

@@ -6,12 +6,7 @@ import { build } from "esbuild";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const output = join(root, "dist");
 const args = process.argv.slice(2);
-if (
-  args.some(
-    (arg) => arg !== "--check",
-  ) ||
-  args.length > 1
-)
+if (args.some((arg) => arg !== "--check") || args.length > 1)
   throw new Error("Usage: node scripts/bundle.mjs [--check]");
 
 /**
@@ -29,10 +24,7 @@ async function files(directory, prefix = "") {
     if (error.code === "ENOENT") return result;
     throw error;
   }
-  for (const entry of entries.sort(
-    (a, b) =>
-      a.name.localeCompare(b.name, "en"),
-  )) {
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name, "en"))) {
     const path = join(directory, entry.name);
     const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
     if (entry.isSymbolicLink())
@@ -53,12 +45,10 @@ async function files(directory, prefix = "") {
 const { version } = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
 const policy = await readFile(join(root, "automation/policy/shared.md"), "utf8");
 const notices = await Promise.all(
-  ["smol-toml", "yaml"].map(
-    async (name) => {
-      const license = await readFile(join(root, "node_modules", name, "LICENSE"), "utf8");
-      return `/*! ${name}\n${license.trimEnd().replaceAll("*/", "* /")}\n*/`;
-    },
-  ),
+  ["smol-toml", "yaml"].map(async (name) => {
+    const license = await readFile(join(root, "node_modules", name, "LICENSE"), "utf8");
+    return `/*! ${name}\n${license.trimEnd().replaceAll("*/", "* /")}\n*/`;
+  }),
 );
 const result = await build({
   absWorkingDir: root,
@@ -87,10 +77,12 @@ const result = await build({
 const expected = new Map([["cli.mjs", Buffer.from(result.outputFiles[0].contents)]]);
 if (args.includes("--check")) {
   const actual = await files(output);
-  const changed = [...new Set([...expected.keys(), ...actual.keys()])].sort().filter(
-    (path) =>
-      !expected.has(path) || !actual.has(path) || !expected.get(path).equals(actual.get(path)),
-  );
+  const changed = [...new Set([...expected.keys(), ...actual.keys()])]
+    .sort()
+    .filter(
+      (path) =>
+        !expected.has(path) || !actual.has(path) || !expected.get(path).equals(actual.get(path)),
+    );
   if (changed.length)
     throw new Error(
       `Committed distribution is stale: ${changed.join(", ")}. Run npm run bundle and commit dist/.`,

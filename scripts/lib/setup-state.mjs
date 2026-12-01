@@ -19,8 +19,8 @@ import { command } from "./setup-process.mjs";
 const roles = new Set(["writer", "reviewer", "release"]);
 const reservations = new Map();
 
-/** Releases Project reservations for completed issues. */
 /**
+ * Releases the process's owned local issue reservation files at exit.
  * @returns {void}
  */
 function releaseIssueReservations() {
@@ -44,22 +44,20 @@ function releaseIssueReservations() {
   reservations.clear();
 }
 
-/** Loads information about the current local execution environment. */
 /**
+ * Reads filesystem metadata without following symlinks.
  * @param {string} path Filesystem path to inspect.
  * @returns {Promise<import("node:fs").Stats|null>} File metadata, or null when absent.
  */
 async function localInfo(path) {
-  return lstat(path).catch(
-    (error) => {
-      if (error.code !== "ENOENT") throw error;
-      return null;
-    },
-  );
+  return lstat(path).catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+    return null;
+  });
 }
 
-/** Creates or validates the private directory used to stage artifacts. */
 /**
+ * Creates or validates the private directory used to stage artifacts.
  * @param {string} path Directory path to inspect or create.
  * @param {boolean} create Whether to create the directory when absent.
  * @param {boolean} [restricted=true] Whether to prohibit group and other access.
@@ -67,11 +65,9 @@ async function localInfo(path) {
  */
 async function artifactDirectory(path, create, restricted = true) {
   if (create)
-    await mkdir(path, { mode: 0o700 }).catch(
-      (error) => {
-        if (error.code !== "EEXIST") throw error;
-      },
-    );
+    await mkdir(path, { mode: 0o700 }).catch((error) => {
+      if (error.code !== "EEXIST") throw error;
+    });
   const info = await localInfo(path);
   if (!info) return false;
   if (
@@ -84,8 +80,8 @@ async function artifactDirectory(path, create, restricted = true) {
   return true;
 }
 
-/** Validates the supplied input before it is used. */
 /**
+ * Validates the supplied input before it is used.
  * @param {object} state Persisted setup state.
  * @param {string} [repo] Expected repository name in owner/name form.
  * @returns {object} Validated setup state.
@@ -166,8 +162,8 @@ function validate(state, repo) {
 }
 
 export class SetupState {
-  /** Resolves the target location for the requested artifact. */
   /**
+   * Resolves the target location for the requested artifact.
    * @param {string} [cwd=process.cwd()] Repository working directory.
    * @returns {Promise<string>} Private setup-state directory.
    */
@@ -176,8 +172,8 @@ export class SetupState {
     return join(resolve(cwd, result.stdout.trim()), "grait-setup");
   }
 
-  /** Reads the requested file or persisted state. */
   /**
+   * Reads the requested file or persisted state.
    * @param {string} repo Expected repository name in owner/name form.
    * @param {string} [cwd=process.cwd()] Repository working directory.
    * @returns {Promise<{directory: string, state: object}>} Setup directory and validated state.
@@ -215,8 +211,8 @@ export class SetupState {
     }
   }
 
-  /** Initializes the instance with its required state. */
   /**
+   * Creates a store for local setup state and its lock.
    * @param {string} directory Private setup-state directory.
    * @param {object} state Validated persisted state.
    * @returns {SetupState} Initialized setup-state store.
@@ -227,8 +223,8 @@ export class SetupState {
     this.lock = null;
   }
 
-  /** Recovers a setup lock left behind by a stopped process. */
   /**
+   * Recovers a setup lock left behind by a stopped process.
    * @param {string} path Setup lock path.
    * @param {(pid: number) => void} [onStale] Optional callback for the stale process ID.
    * @returns {Promise<void>}
@@ -300,8 +296,8 @@ export class SetupState {
     }
   }
 
-  /** Acquires the exclusive setup lock. */
   /**
+   * Acquires the exclusive setup lock.
    * @param {{recoverStale?: boolean, onStale?: (pid: number) => void}} [options] Stale-lock recovery controls.
    * @returns {Promise<void>}
    */
@@ -317,7 +313,11 @@ export class SetupState {
       throw new Error("Setup metadata directory must be private and not a symbolic link");
     const path = join(this.directory, "lock");
     try {
-      const openLock = /** Opens the setup lock file without replacing existing state. */ () =>
+      /**
+       * Creates the setup lock file exclusively without following a symbolic link.
+       * @returns {Promise<import('node:fs/promises').FileHandle>} Open handle to the new lock file.
+       */
+      const openLock = () =>
         open(
           path,
           constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW,
@@ -374,8 +374,8 @@ export class SetupState {
     }
   }
 
-  /** Persists the validated setup state to the session file. */
   /**
+   * Persists the validated setup state to the session file.
    * @returns {Promise<void>}
    */
   async save() {
@@ -401,16 +401,14 @@ export class SetupState {
       await chmod(path, 0o600);
     } finally {
       await file.close();
-      await unlink(temporary).catch(
-        (error) => {
-          if (error.code !== "ENOENT") throw error;
-        },
-      );
+      await unlink(temporary).catch((error) => {
+        if (error.code !== "ENOENT") throw error;
+      });
     }
   }
 
-  /** Releases the setup lock and closes its file handle. */
   /**
+   * Releases the setup lock and closes its file handle.
    * @returns {Promise<void>}
    */
   async release() {
@@ -426,8 +424,8 @@ export class SetupState {
     }
   }
 
-  /** Resolves the artifact path associated with the issue. */
   /**
+   * Resolves the artifact path associated with the issue.
    * @param {number} issue Issue number.
    * @param {string} kind Artifact directory name.
    * @param {boolean} [create=false] Whether to create the artifact directory.
@@ -445,8 +443,8 @@ export class SetupState {
     return join(directory, `issue-${issue}`);
   }
 
-  /** Reserves the local artifact workspace for the issue. */
   /**
+   * Reserves the local artifact workspace for the issue.
    * @param {number} issue Issue number.
    * @returns {Promise<void>}
    */
@@ -475,8 +473,8 @@ export class SetupState {
     reservations.set(directory, { path, owner });
   }
 
-  /** Checks whether the issue owns the local artifact reservation. */
   /**
+   * Checks whether the issue owns the local artifact reservation.
    * @param {number} issue Issue number.
    * @returns {Promise<boolean>} Whether an artifact reservation exists.
    */
@@ -489,8 +487,8 @@ export class SetupState {
     return (await artifactDirectory(directory)) && (await readdir(directory)).length > 0;
   }
 
-  /** Removes the issue reservation when no artifacts remain. */
   /**
+   * Removes the issue reservation when no artifacts remain.
    * @param {number} issue Issue number.
    * @returns {Promise<string|null>} Removed reservation directory, or null when absent.
    */
@@ -508,8 +506,8 @@ export class SetupState {
     }
   }
 
-  /** Stages the artifacts assigned to the claimed issue. */
   /**
+   * Stages the artifacts assigned to the claimed issue.
    * @param {number} issue Issue number.
    * @returns {Promise<void>}
    */
@@ -533,8 +531,8 @@ export class SetupState {
     await writeFile(record, `${JSON.stringify({ dev, ino })}\n`, { flag: "wx", mode: 0o600 });
   }
 
-  /** Creates the stable identity for the issue scratch workspace. */
   /**
+   * Creates the stable identity for the issue scratch workspace.
    * @param {number} issue Issue number.
    * @returns {Promise<{dev: number, ino: number}|null>} Scratch identity, or null when absent.
    */
@@ -560,18 +558,16 @@ export class SetupState {
     return identity;
   }
 
-  /** Removes the scratch identity after issue cleanup. */
   /**
+   * Removes the scratch identity after issue cleanup.
    * @param {number} issue Issue number.
    * @returns {Promise<void>}
    */
   async clearIssueScratchIdentity(issue) {
     const path = await this.issueArtifactPath(issue, "issue-scratch-owners");
     if (path)
-      await unlink(path).catch(
-        (error) => {
-          if (error.code !== "ENOENT") throw error;
-        },
-      );
+      await unlink(path).catch((error) => {
+        if (error.code !== "ENOENT") throw error;
+      });
   }
 }

@@ -49,24 +49,33 @@ const legacyFiles = new Set([
   "dist/artifact-stage.mjs",
   "dist/cli.mjs",
   "dist/project-policy.mjs",
-  ...[...legacyScripts].map(
-    (name) => `scripts/${name}.mjs`,
-  ),
+  ...[...legacyScripts].map((name) => `scripts/${name}.mjs`),
 ]);
 
-/** Checks whether the repository contains the legacy GRAIT scaffold. */
+/**
+ * Checks whether a repository path is part of the legacy GRAIT scaffold.
+ * @param {string} path Repository-relative path to check.
+ * @returns {boolean} Whether the path matches a legacy scaffold entry.
+ */
 export function isLegacyScaffold(path) {
   return legacyFiles.has(path) || rolePath.test(path);
 }
 
-/** Validates the legacy source revision before migration. */
+/**
+ * Validates and normalizes a full legacy template commit SHA.
+ * @param {string} revision Requested legacy template revision.
+ * @returns {string} Lowercase commit SHA.
+ */
 export function validateLegacyRevision(revision) {
   if (!/^[a-f0-9]{40}$/i.test(revision ?? ""))
     throw new Error("Provide a full GRAIT template commit SHA with --legacy-revision");
   return revision.toLowerCase();
 }
 
-/** Builds the environment used for safe Git subprocesses. */
+/**
+ * Prepares a Git environment independent of inherited repository paths and credentials.
+ * @returns {NodeJS.ProcessEnv} Filtered environment for Git subprocesses.
+ */
 function gitEnvironment() {
   const env = withoutCredentials();
   for (const name of [
@@ -83,7 +92,12 @@ function gitEnvironment() {
   return { ...env, GIT_TERMINAL_PROMPT: "0", GIT_NO_REPLACE_OBJECTS: "1" };
 }
 
-/** Parses the legacy configuration entries into structured values. */
+/**
+ * Parses NUL-delimited Git tree or index entries.
+ * @param {string} output Git tree or index listing.
+ * @param {RegExp} pattern Pattern capturing file mode and blob ID from the entry metadata.
+ * @returns {Map<string, {mode: string, oid: string}>} Matching blobs keyed by repository-relative path.
+ */
 function parseEntries(output, pattern) {
   const entries = new Map();
   for (const entry of output.split("\0")) {
@@ -95,12 +109,21 @@ function parseEntries(output, pattern) {
   return entries;
 }
 
-/** Resolve the explicitly selected template pin without fetching into the target. */
+/**
+ * Fetches and inspects a pinned legacy template commit in a temporary bare repository.
+ * @param {string} root Target repository root used to locate private staging.
+ * @param {string} revision Validated lowercase template commit SHA.
+ * @returns {Promise<{files: Map<string, {mode: string, oid: string}>, manifestContents: string|null}>} Template tree and package manifest when the legacy validation workflow is present.
+ */
 export async function loadLegacyTemplate(root, revision) {
   const cwd = await privateStagingDirectory(root, "grait-template-");
   const env = gitEnvironment();
-  const git = /** Runs a Git command in the selected repository. */ (args) =>
-    command("git", args, { cwd, env });
+  /**
+   * Runs Git inside the temporary legacy template repository.
+   * @param {string[]} args Git command arguments.
+   * @returns {ReturnType<typeof command>} Pending result of the Git command.
+   */
+  const git = (args) => command("git", args, { cwd, env });
   try {
     await git(["init", "--bare", "--object-format=sha1", "--template="]);
     await git([
@@ -113,13 +136,9 @@ export async function loadLegacyTemplate(root, revision) {
       "--no-tags",
       templateRemote,
       revision,
-    ]).catch(
-      () => {
-        throw new Error(
-          "Could not fetch --legacy-revision from the canonical GRAIT Git repository",
-        );
-      },
-    );
+    ]).catch(() => {
+      throw new Error("Could not fetch --legacy-revision from the canonical GRAIT Git repository");
+    });
     const { stdout: fetched } = await git(["rev-parse", "--verify", "FETCH_HEAD^{commit}"]);
     if (fetched.trim() !== revision)
       throw new Error("The fetched GRAIT template commit does not match --legacy-revision");
@@ -136,7 +155,11 @@ export async function loadLegacyTemplate(root, revision) {
   }
 }
 
-/** Builds an index of files in the legacy repository. */
+/**
+ * Reads stage-zero file entries from the target repository's Git index.
+ * @param {string} root Target repository root.
+ * @returns {Promise<Map<string, {mode: string, oid: string}>>} File mode and blob ID by indexed path.
+ */
 export async function indexedFiles(root) {
   const { stdout } = await command("git", ["ls-files", "--stage", "-z"], {
     cwd: root,
@@ -145,7 +168,13 @@ export async function indexedFiles(root) {
   return parseEntries(stdout, /^(100(?:644|755)) ([a-f0-9]{40}) 0$/);
 }
 
-/** Finds references to legacy files in the project contents. */
+/**
+ * Searches repository files for literal references to legacy paths.
+ * @param {string} root Target repository root.
+ * @param {Iterable<string>} patterns Literal search terms.
+ * @param {string[]} pathspecs Git pathspecs limiting which files are searched.
+ * @returns {Promise<string[]>} Paths of files that contain a match.
+ */
 async function grepReferences(root, patterns, pathspecs) {
   const result = await command(
     "git",
@@ -157,24 +186,18 @@ async function grepReferences(root, patterns, pathspecs) {
   return result.stdout.split("\0").filter(Boolean);
 }
 
-/** Find retained repository files with literal references to legacy scaffolding. */
+/**
+ * Finds retained repository files with literal references to legacy scaffolding.
+ * @param {string} root Target repository root.
+ * @param {string[]} candidates Legacy paths whose references are checked.
+ * @param {string[]} superseded Paths to exclude from the search.
+ * @returns {Promise<string[]>} Sorted, deduplicated paths of retained files containing references.
+ */
 export async function retainedLegacyReferences(root, candidates, superseded) {
   if (!candidates.length) return [];
-  const exclusions = superseded.map(
-    (path) =>
-      `:(top,exclude,literal)${path}`,
-  );
-  const basenames = new Set(
-    candidates.map(
-      (path) => posix.basename(path),
-    ),
-  );
-  const paths = new Set([
-    ...candidates,
-    ...[...basenames].map(
-      (name) => `/${name}`,
-    ),
-  ]);
+  const exclusions = superseded.map((path) => `:(top,exclude,literal)${path}`);
+  const basenames = new Set(candidates.map((path) => posix.basename(path)));
+  const paths = new Set([...candidates, ...[...basenames].map((name) => `/${name}`)]);
   // Retained workflows may use a filename relative to a step or job working directory.
   const [references, workflowReferences] = await Promise.all([
     grepReferences(root, paths, [
@@ -191,7 +214,14 @@ export async function retainedLegacyReferences(root, candidates, superseded) {
   return [...new Set([...references, ...workflowReferences])].sort();
 }
 
-/** Validates a template file before it is used in migration. */
+/**
+ * Confirms that an indexed, UTF-8 working-tree file exactly matches its legacy template blob.
+ * @param {string} root Resolved target repository root.
+ * @param {string} path Repository-relative file path.
+ * @param {{mode: string, oid: string}|undefined} template Expected template blob and Git mode.
+ * @param {{mode: string, oid: string}|undefined} indexed Corresponding target index entry.
+ * @returns {Promise<{content: string, mode: number}|null>} Matching file content and permissions, or null if it cannot be verified.
+ */
 export async function verifiedTemplateFile(root, path, template, indexed) {
   if (!template || indexed?.oid !== template.oid || indexed.mode !== template.mode) return null;
   const destination = join(root, path);

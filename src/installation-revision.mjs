@@ -54,12 +54,10 @@ async function resolvedFromLock(lockPath, lockRoot, packageRoot) {
  */
 async function readReceipt(packageRoot, cliPath) {
   const path = join(packageRoot, receiptName);
-  const info = await lstat(path).catch(
-    (error) => {
-      if (error.code === "ENOENT") return null;
-      throw error;
-    },
-  );
+  const info = await lstat(path).catch((error) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
   if (!info) return undefined;
   if (!info.isFile() || info.mode & 0o022 || info.size > 1024)
     throw new Error("Unsafe GRAIT global installation provenance");
@@ -159,11 +157,9 @@ export async function requireInstalledProvenance() {
  */
 export async function resolveInstallRevision(requested, { requireInstalled } = {}) {
   const pin = revisionPin(requested);
-  const revision = await installedRevision().catch(
-    () => {
-      throw provenanceError("Could not read the installed GRAIT Git revision.");
-    },
-  );
+  const revision = await installedRevision().catch(() => {
+    throw provenanceError("Could not read the installed GRAIT Git revision.");
+  });
   if (!revision) {
     if (!requireInstalled && pin.length === 40) return pin;
     throw provenanceError();

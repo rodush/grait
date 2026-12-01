@@ -35,10 +35,7 @@ export async function localContext({ reviewer = false, setupReview = false } = {
       if (
         !reviewer ||
         actor.type !== "User" ||
-        !config.humanOperators.some(
-          (login) =>
-            login.toLowerCase() === actor.login.toLowerCase(),
-        )
+        !config.humanOperators.some((login) => login.toLowerCase() === actor.login.toLowerCase())
       )
         throw new Error(
           "Staged setup review requires a configured human operator and the reviewer publishing operation",

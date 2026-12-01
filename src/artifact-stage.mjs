@@ -16,7 +16,7 @@ import { randomBytes } from "node:crypto";
 const idPattern = /^[a-f0-9]{32}$/;
 
 /**
- * Loads the information required by the enclosing workflow.
+ * Reads filesystem metadata for an artifact without following symlinks.
  * @param {string} path - Filesystem path to inspect.
  * @returns {Promise<import("node:fs").Stats|null>} File metadata, or null when the path is absent.
  */
@@ -80,12 +80,7 @@ function artifactPath(path) {
     /^[a-zA-Z]:/.test(path) ||
     path.includes("\\") ||
     path.includes("\0") ||
-    path
-      .split("/")
-      .some(
-        (part) =>
-          !part || [".", "..", ".git"].includes(part),
-      )
+    path.split("/").some((part) => !part || [".", "..", ".git"].includes(part))
   )
     throw new Error("Artifact paths must be safe relative paths outside Git metadata");
   return path;
@@ -165,11 +160,9 @@ async function atomicWrite(path, content, mode = 0o600, hooks = {}) {
   } finally {
     await file.close();
     if (!hooks.prepareTemporary)
-      await unlink(temporary).catch(
-        (error) => {
-          if (error.code !== "ENOENT") throw error;
-        },
-      );
+      await unlink(temporary).catch((error) => {
+        if (error.code !== "ENOENT") throw error;
+      });
   }
 }
 
@@ -197,7 +190,7 @@ async function load(path) {
 }
 
 /**
- * Records the path and metadata for a staged artifact.
+ * Builds the path of a transaction record after validating its identifier.
  * @param {string} directory - Directory holding transaction records.
  * @param {string} id - Artifact transaction identifier.
  * @param {string} kind - Record kind, such as plan or journal.
@@ -223,10 +216,7 @@ function validatePlan(plan, root, id) {
     artifactPath(change.path);
     if (
       seen.has(change.path) ||
-      ![change.before, change.after].every(
-        (text) =>
-          text === null || typeof text === "string",
-      )
+      ![change.before, change.after].every((text) => text === null || typeof text === "string")
     )
       throw new Error("Invalid artifact plan contents");
     if (
@@ -237,12 +227,7 @@ function validatePlan(plan, root, id) {
     seen.add(change.path);
   }
   for (const path of seen)
-    if (
-      [...seen].some(
-        (other) =>
-          other !== path && other.startsWith(`${path}/`),
-      )
-    )
+    if ([...seen].some((other) => other !== path && other.startsWith(`${path}/`)))
       throw new Error("An artifact cannot also be another artifact's parent");
   return plan;
 }
@@ -308,12 +293,7 @@ async function missingParents(root, changes) {
  * @returns {(path: string, content: string, mode: number, beforeRename?: Function) => Promise<void>} A transaction-aware file writer.
  */
 function transactionWriter(root, journal, journalPath) {
-  return async (
-    path,
-    content,
-    mode,
-    beforeRename,
-  ) => {
+  return async (path, content, mode, beforeRename) => {
     let entry;
     await atomicWrite(path, content, mode, {
       prepareTemporary: async (temporary) => {
@@ -346,10 +326,7 @@ function transactionWriter(root, journal, journalPath) {
 async function temporaryFiles(root, plan, journal, remove = false) {
   for (const entry of journal.temporaryFiles) {
     artifactPath(entry.path);
-    const artifact = plan.changes.find(
-      (change) =>
-        change.path === entry.artifact,
-    );
+    const artifact = plan.changes.find((change) => change.path === entry.artifact);
     if (
       !artifact ||
       dirname(entry.path) !== dirname(entry.artifact) ||
@@ -397,11 +374,9 @@ async function restore(root, plan, journal, journalPath) {
   for (const change of plan.changes.slice(0, journal.attempted).reverse()) {
     const destination = join(root, change.path);
     if (change.before === null) {
-      await unlink(destination).catch(
-        (error) => {
-          if (error.code !== "ENOENT") throw error;
-        },
-      );
+      await unlink(destination).catch((error) => {
+        if (error.code !== "ENOENT") throw error;
+      });
     } else {
       await regularAncestors(dirname(destination), { directory: true });
       await mkdir(dirname(destination), { recursive: true });
@@ -412,11 +387,9 @@ async function restore(root, plan, journal, journalPath) {
   for (const path of [...journal.createdDirectories].reverse()) {
     const destination = join(root, artifactPath(path));
     await regularAncestors(destination, { directory: true });
-    await rmdir(destination).catch(
-      (error) => {
-        if (!["ENOENT", "ENOTEMPTY"].includes(error.code)) throw error;
-      },
-    );
+    await rmdir(destination).catch((error) => {
+      if (!["ENOENT", "ENOTEMPTY"].includes(error.code)) throw error;
+    });
   }
 }
 

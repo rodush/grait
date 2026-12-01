@@ -227,10 +227,7 @@ async function main() {
     if (
       actor.type !== "User" ||
       !repository.permissions?.admin ||
-      !config.humanOperators.some(
-        (login) =>
-          login.toLowerCase() === actor.login.toLowerCase(),
-      )
+      !config.humanOperators.some((login) => login.toLowerCase() === actor.login.toLowerCase())
     )
       throw new Error("Publish recovery requires the configured human administrator");
     const { directory, state } = await SetupState.read(repo);
@@ -271,10 +268,7 @@ async function main() {
   if (
     !maintainers
       .split(",")
-      .some(
-        (login) =>
-          login.replace(/^@/, "").toLowerCase() === operator.login.toLowerCase(),
-      )
+      .some((login) => login.replace(/^@/, "").toLowerCase() === operator.login.toLowerCase())
   )
     throw new Error("Include the applying administrator among --maintainers");
   await requireSubscription(harness, { login: true });
@@ -287,8 +281,12 @@ async function main() {
   await store.acquire();
   try {
     const publishedVariables = await repositoryPublishingVariables(repo, token);
-    const variable = /** Reads the configured repository variable by name. */ (name) =>
-      publishedVariables.get(name);
+    /**
+     * Looks up an existing GitHub Actions repository variable.
+     * @param {string} name Variable name.
+     * @returns {string|undefined} Published value, if present.
+     */
+    const variable = (name) => publishedVariables.get(name);
     if (variable("AUTOMATION_ENABLED") === "true")
       throw new Error(
         "Pause the existing installation first: set AUTOMATION_ENABLED=false and stop any old hosted runs before upgrading",
@@ -303,9 +301,7 @@ async function main() {
       keys: { writer: values["writer-key"], reviewer: values["reviewer-key"] },
       openBrowser: values["no-browser"]
         ? null
-        : /** Opens the GitHub App installation URL in a browser and prints it if launching fails. */ async (
-            url,
-          ) => {
+        : async (url) => {
             const opened = await command("gh", ["browse", url], { allowFailure: true });
             if (opened.code) console.log("Open the printed URL in your browser to continue.");
           },
@@ -436,9 +432,7 @@ async function main() {
   }
 }
 
-main().catch(
-  (error) => {
-    console.error(error.message);
-    process.exitCode = 1;
-  },
-);
+main().catch((error) => {
+  console.error(error.message);
+  process.exitCode = 1;
+});

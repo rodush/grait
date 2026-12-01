@@ -32,7 +32,7 @@ export function validateRevision(revision) {
 }
 
 /**
- * Validates the installation target repository and directory.
+ * Validates the target repository name, harness, and installed version.
  * @param {object} target - Installation target information.
  * @param {string} target.repository - Target owner/repository name.
  * @param {string} target.harness - Selected supported harness.
@@ -48,7 +48,7 @@ export function validateTarget({ repository, harness, version }) {
 }
 
 /**
- * Builds the managed file contents for the target project.
+ * Extracts the managed policy block when the artifact has one.
  * @param {string} content - Full artifact text.
  * @returns {string} The managed policy section, or the original text when no section exists.
  */
@@ -63,7 +63,7 @@ function managedText(content) {
 }
 
 /**
- * Determines which managed workflow owns the target artifact.
+ * Computes ownership digests for the full artifact and its managed content.
  * @param {string} path - Artifact path.
  * @param {string} content - Artifact text.
  * @returns {{hash: string, managedHash: string}} Full-content and managed-content digests.
@@ -93,10 +93,7 @@ export async function readInstallation(root) {
     !record.artifacts ||
     typeof record.artifacts !== "object" ||
     Array.isArray(record.artifacts) ||
-    !mandatoryArtifacts.every(
-      (path) =>
-        Object.hasOwn(record.artifacts, path),
-    )
+    !mandatoryArtifacts.every((path) => Object.hasOwn(record.artifacts, path))
   )
     throw new Error("Malformed GRAIT installation record; reconcile it before continuing");
   validateTarget(record);
@@ -109,12 +106,7 @@ export async function readInstallation(root) {
       /^[a-z]:/i.test(path) ||
       path.includes("\\") ||
       path.includes("\0") ||
-      path
-        .split("/")
-        .some(
-          (part) =>
-            ["", ".", "..", ".git"].includes(part.toLowerCase()),
-        ) ||
+      path.split("/").some((part) => ["", ".", "..", ".git"].includes(part.toLowerCase())) ||
       !hashPattern.test(ownership?.hash || "") ||
       !hashPattern.test(ownership?.managedHash || "")
     )
@@ -155,12 +147,7 @@ export async function validateInstallation(root) {
   const { record, content } = installation;
   const artifacts = Object.fromEntries(
     await Promise.all(
-      Object.keys(record.artifacts).map(
-        async (path) => [
-          path,
-          await readArtifact(root, path),
-        ],
-      ),
+      Object.keys(record.artifacts).map(async (path) => [path, await readArtifact(root, path)]),
     ),
   );
   verifyOwnership(record, artifacts);

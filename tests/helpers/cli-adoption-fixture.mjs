@@ -46,12 +46,10 @@ function commandName(args) {
  * @returns {Promise<{ examples: Map<string, string[]>; versionedGuideExists: boolean }>} The guide examples and existence status.
  */
 export async function adoptionGuide() {
-  const guide = await readFile(join(sourceRoot, guidePath), "utf8").catch(
-    (error) => {
-      if (error.code !== "ENOENT") throw error;
-      return null;
-    },
-  );
+  const guide = await readFile(join(sourceRoot, guidePath), "utf8").catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+    return null;
+  });
   if (guide === null) return { examples: new Map(), versionedGuideExists: false };
 
   // Only the public CLI and its arguments are executed. Treat the rest of the
@@ -64,10 +62,7 @@ export async function adoptionGuide() {
       if (!match) continue;
       const args = match[1]
         .split(/\s+/)
-        .map(
-          (argument) =>
-            argument.replace(/^(['"])(.*)\1$/, "$2"),
-        );
+        .map((argument) => argument.replace(/^(['"])(.*)\1$/, "$2"));
       const name = commandName(args);
       if (name && !examples.has(name)) examples.set(name, args);
     }
@@ -192,10 +187,7 @@ export async function assertApplicationWorks(target, stack, env) {
  */
 export async function gitPinnedDistribution(t) {
   const directory = await mkdtemp(join(tmpdir(), "grait-git-adoption-"));
-  t.after(
-    () =>
-      rm(directory, { recursive: true, force: true }),
-  );
+  t.after(() => rm(directory, { recursive: true, force: true }));
   const repository = join(directory, "source");
   const home = join(directory, "home");
   const runtime = join(directory, "runtime");
@@ -208,15 +200,16 @@ export async function gitPinnedDistribution(t) {
     GIT_ALLOW_PROTOCOL: "file",
     npm_config_update_notifier: "false",
   };
-  const git = /**
-   * Runs a Git command in the selected repository.
-   * @param {...string} args - Arguments passed to Git.
-   * @returns {string} Trimmed Git output.
-   */ (...args) => {
-    const result = execute("git", args, repository, env);
-    assert.equal(result.status, 0, result.output);
-    return result.output.trim();
-  };
+  const git =
+    /**
+     * Runs a Git command in the selected repository.
+     * @param {...string} args - Arguments passed to Git.
+     * @returns {string} Trimmed Git output.
+     */ (...args) => {
+      const result = execute("git", args, repository, env);
+      assert.equal(result.status, 0, result.output);
+      return result.output.trim();
+    };
   git("init", "--quiet", "--initial-branch=main");
   git("config", "user.name", "GRAIT Adoption Fixture");
   git("config", "user.email", "adoption@example.invalid");
@@ -240,28 +233,15 @@ export async function gitPinnedDistribution(t) {
 
   // npm tries the GitHub tarball first. Reply with a local 404 so npm
   // takes its normal Git fallback and Git's file-only transport resolves the pin.
-  const proxy = createServer(
-    (
-      _request,
-      response,
-    ) => {
-      response.writeHead(404).end();
-    },
-  );
-  proxy.on(
-    "connect",
-    (_request, socket) =>
-      socket.end("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+  const proxy = createServer((_request, response) => {
+    response.writeHead(404).end();
+  });
+  proxy.on("connect", (_request, socket) =>
+    socket.end("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
   );
   proxy.listen(0, "127.0.0.1");
   await once(proxy, "listening");
-  t.after(
-    () =>
-      new Promise(
-        (resolve) =>
-          proxy.close(resolve),
-      ),
-  );
+  t.after(() => new Promise((resolve) => proxy.close(resolve)));
   const proxyUrl = "http://127.0.0.1:" + proxy.address().port;
 
   const npmEnvironment = {
@@ -312,14 +292,23 @@ export async function gitPinnedDistribution(t) {
   return {
     env,
     npmEnvironment,
-    tag: /** Creates the immutable tag for the validated release revision. */ (name, pin) =>
-      git("tag", "--force", name, pin),
+    /**
+     * Sets a test fixture tag to the specified revision.
+     * @param {string} name Tag to create or update.
+     * @param {string} pin Commit SHA or revision to tag.
+     * @returns {string} Trimmed Git output.
+     */
+    tag: (name, pin) => git("tag", "--force", name, pin),
     initial,
     next,
     install,
-    includeLegacyTemplate: /** Determines whether legacy templates belong in the distribution. */ (
-      legacyRepo,
-      revision,
-    ) => git("fetch", "--quiet", legacyRepo, revision + ":refs/heads/legacy-template"),
+    /**
+     * Fetches a legacy template revision into the fixture's legacy-template branch.
+     * @param {string} legacyRepo Local Git repository containing the legacy template.
+     * @param {string} revision Git revision to fetch.
+     * @returns {string} Trimmed Git output.
+     */
+    includeLegacyTemplate: (legacyRepo, revision) =>
+      git("fetch", "--quiet", legacyRepo, revision + ":refs/heads/legacy-template"),
   };
 }

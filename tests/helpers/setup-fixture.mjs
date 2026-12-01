@@ -10,10 +10,7 @@ const sourceRoot =
 const realGit = realpathSync(
   process.env.PATH.split(":")
     .map((entry) => join(entry, "git"))
-    .find(
-      (entry) =>
-        existsSync(entry),
-    ),
+    .find((entry) => existsSync(entry)),
 );
 const defaultStatuses = {
   backlog: "Backlog",

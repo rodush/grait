@@ -13,11 +13,7 @@ import { bundledRuntime, runtimeFile } from "../lib/runtime-resources.mjs";
 export async function runNodeSuite(patterns = process.argv.slice(2)) {
   const files = [];
   if (patterns[0] === "--literal-files") {
-    files.push(
-      ...patterns
-        .slice(1)
-        .map((file) => `./${file}`),
-    );
+    files.push(...patterns.slice(1).map((file) => `./${file}`));
   } else {
     for (const pattern of patterns) for await (const file of glob(pattern)) files.push(file);
   }

@@ -139,10 +139,7 @@ async function installationInputs(input) {
   const maintainers = input.maintainers ?? existingConfig.humanOperators ?? [];
   if (
     !Array.isArray(maintainers) ||
-    maintainers.some(
-      (login) =>
-        typeof login !== "string" || !/^[a-zA-Z0-9-]+$/.test(login),
-    )
+    maintainers.some((login) => typeof login !== "string" || !/^[a-zA-Z0-9-]+$/.test(login))
   )
     throw new Error("Maintainers must be GitHub user logins");
   if (
@@ -211,13 +208,8 @@ async function prepareArtifacts(options) {
     "# Human ownership is required for every change.\n";
   const existing = Object.fromEntries(
     Object.keys(generated)
-      .filter(
-        (path) =>
-          before[path] !== null,
-      )
-      .map(
-        (path) => [path, before[path]],
-      ),
+      .filter((path) => before[path] !== null)
+      .map((path) => [path, before[path]]),
   );
   const policy = await generateProjectArtifacts({ ...options, existing });
   return { before, policy, owners, generatedWorkflow };
@@ -246,28 +238,18 @@ function planFor(options, prepared, config, codeowners) {
     harness: options.harness,
     project: options.project,
     artifacts: Object.fromEntries(
-      Object.entries(artifacts).map(
-        ([path, content]) => [
-          path,
-          artifactOwnership(path, content),
-        ],
-      ),
+      Object.entries(artifacts).map(([path, content]) => [path, artifactOwnership(path, content)]),
     ),
   };
   artifacts[installationPath] = serialize(record);
   const changes = Object.keys(artifacts)
     .sort()
-    .filter(
-      (path) =>
-        prepared.before[path] !== artifacts[path],
-    )
-    .map(
-      (path) => ({
-        path,
-        before: prepared.before[path],
-        after: artifacts[path],
-      }),
-    );
+    .filter((path) => prepared.before[path] !== artifacts[path])
+    .map((path) => ({
+      path,
+      before: prepared.before[path],
+      after: artifacts[path],
+    }));
   return { artifacts, changes, record };
 }
 

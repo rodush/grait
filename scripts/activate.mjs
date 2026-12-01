@@ -38,8 +38,15 @@ export async function activateMain(
 ) {
   const packaged = Boolean(readInstalled);
   const controller = new AbortController();
+  /**
+   * Cancels activation when the operator interrupts setup.
+   * @returns {void}
+   */
   const interrupt = () => controller.abort(interruptionError());
-  /** Throws the recorded interruption error when setup has been aborted. */
+  /**
+   * Throws the abort reason if activation has been interrupted.
+   * @returns {void}
+   */
   const checkInterrupted = () => controller.signal.throwIfAborted();
   let store;
   let step = "reading the installed configuration";
@@ -253,12 +260,20 @@ export async function activateMain(
     if (!resumed) {
       step = "configuring delivery rulesets";
       const guardedApi = {
-        /** Checks for interruption before making an API request. */
+        /**
+         * Checks for interruption before making a GitHub API request.
+         * @param {Parameters<typeof api.request>} arguments_ Request path and options.
+         * @returns {ReturnType<typeof api.request>} Pending GitHub API response.
+         */
         request(...arguments_) {
           checkInterrupted();
           return api.request(...arguments_);
         },
-        /** Checks for interruption before listing API results. */
+        /**
+         * Checks for interruption before listing paginated GitHub API results.
+         * @param {Parameters<typeof api.list>} arguments_ Request path and optional result key.
+         * @returns {ReturnType<typeof api.list>} Pending list of GitHub API results.
+         */
         list(...arguments_) {
           checkInterrupted();
           return api.list(...arguments_);

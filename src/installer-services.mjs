@@ -79,18 +79,9 @@ function checkSetupBindings(repo, variables, state) {
   try {
     assertSetupPublishingBindings(variables, state);
   } catch (error) {
-    const names = Object.values(publishingRoles).flatMap(
-      ({ app, bot }) => [
-        app,
-        bot,
-      ],
-    );
-    const present = names.filter(
-      (name) => variables.has(name),
-    );
-    const missing = names.filter(
-      (name) => !variables.has(name),
-    );
+    const names = Object.values(publishingRoles).flatMap(({ app, bot }) => [app, bot]);
+    const present = names.filter((name) => variables.has(name));
+    const missing = names.filter((name) => !variables.has(name));
     throw new Error(
       "Incomplete repository publishing identities for " +
         repo +
@@ -116,12 +107,7 @@ export async function preflightInstallation(options) {
   const defaultBranch = repository.default_branch || options.defaultBranch;
   await assertIntegrationBranch(root, defaultBranch);
   const maintainers = options.maintainers.length ? options.maintainers : [operator.login];
-  if (
-    !maintainers.some(
-      (login) =>
-        sameLogin(login, operator.login),
-    )
-  )
+  if (!maintainers.some((login) => sameLogin(login, operator.login)))
     throw new Error("Include the applying administrator among --maintainers");
   if (options.prior) return { ...options, defaultBranch, maintainers };
 
@@ -182,12 +168,7 @@ export async function provision(options) {
   const { root, repo, store } = options;
   const { api, token, operator, repository } = await readProvisioningContext(repo);
   const maintainers = options.maintainers.length ? options.maintainers : [operator.login];
-  if (
-    !maintainers.some(
-      (login) =>
-        sameLogin(login, operator.login),
-    )
-  )
+  if (!maintainers.some((login) => sameLogin(login, operator.login)))
     throw new Error("Include the applying administrator among --maintainers");
   await requireSubscription(options.harness, { login: true });
   const variables = publishingVariableMap(

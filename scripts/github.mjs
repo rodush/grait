@@ -83,11 +83,7 @@ export async function githubMain() {
         }
       }
       const sourceWorkflowPush =
-        context.development &&
-        paths.some(
-          (path) =>
-            path.startsWith(".github/workflows/"),
-        );
+        context.development && paths.some((path) => path.startsWith(".github/workflows/"));
       let token = context.api.token;
       if (sourceWorkflowPush) {
         const { state } = await orchestrator.ledger.load(claim.issue);
@@ -143,9 +139,7 @@ export async function githubMain() {
   }
 }
 if (!bundledRuntime && isEntrypoint(import.meta.url))
-  githubMain().catch(
-    (error) => {
-      console.error(error.message);
-      process.exitCode = 1;
-    },
-  );
+  githubMain().catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });

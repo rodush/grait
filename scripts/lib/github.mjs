@@ -1,6 +1,6 @@
 export class GitHub {
   /**
-   * Initializes the instance with its required state.
+   * Creates an authenticated client for the configured GitHub API endpoint.
    * @param {string} token GitHub API token.
    * @param {{fetcher?: typeof fetch, apiUrl?: string}} [options] Request implementation and API URL.
    * @returns {GitHub} Initialized API client.

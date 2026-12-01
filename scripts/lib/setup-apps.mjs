@@ -60,6 +60,11 @@ export function appManifest({ role, repo, name, baseUrl, state, organizationProj
  */
 export function appJwt(app, now = Date.now()) {
   const seconds = Math.floor(now / 1000);
+  /**
+   * Encodes a JWT JSON component as Base64URL.
+   * @param {object} value JWT header or claims.
+   * @returns {string} Base64URL-encoded JSON.
+   */
   const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const payload = `${encode({ alg: "RS256", typ: "JWT" })}.${encode({ iat: seconds - 60, exp: seconds + 540, iss: app.clientId || app.id })}`;
   try {
@@ -276,9 +281,20 @@ export async function registerApp({
     "Content-Security-Policy": `default-src 'none'; form-action https://github.com; base-uri 'none'; frame-ancestors 'none'; script-src 'nonce-${nonce}'`,
     "Content-Type": "text/html; charset=utf-8",
   };
+  /**
+   * Builds the GitHub App installation URL for the active registration state.
+   * @returns {string} Installation URL.
+   */
   const installationUrl = () =>
     `https://github.com/apps/${app.slug}/installations/new?state=${app.state}`;
   server.on("request", async (request, response) => {
+    /**
+     * Sends the setup browser response with the default headers and any overrides.
+     * @param {number} status HTTP status code.
+     * @param {string} body Response body.
+     * @param {import('node:http').OutgoingHttpHeaders} [extra={}] Additional response headers.
+     * @returns {void}
+     */
     function answer(status, body, extra = {}) {
       response.writeHead(status, { ...headers, ...extra });
       response.end(body);
@@ -365,6 +381,10 @@ export async function registerApp({
     }
   });
   let timer;
+  /**
+   * Rejects the pending App registration when setup is interrupted.
+   * @returns {void}
+   */
   const abort = () => rejectDone(new Error("Setup interrupted; rerun to resume the existing App"));
   try {
     await store.save();

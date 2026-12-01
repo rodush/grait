@@ -22,12 +22,10 @@ assert(/^engine-strict=true$/m.test(npmrc), "npm must enforce engine support for
 assert(/^ignore-scripts=true$/m.test(npmrc), "Dependency install scripts must stay disabled");
 const codexText = await readFile("config/codex.toml", "utf8");
 const codex = parseToml(codexText);
-const installedCodex = await readFile(".codex/config.toml", "utf8").catch(
-  (error) => {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  },
-);
+const installedCodex = await readFile(".codex/config.toml", "utf8").catch((error) => {
+  if (error.code === "ENOENT") return null;
+  throw error;
+});
 if (installedCodex !== null)
   assert(
     installedCodex === renderCodexConfig(codexText, config),
@@ -90,13 +88,8 @@ for (const path of await files(".")) {
         if (target)
           assert(
             await stat(resolve(dirname(path), target))
-              .then(
-                () =>
-                  true,
-              )
-              .catch(
-                () => false,
-              ),
+              .then(() => true)
+              .catch(() => false),
             `Broken local link: ${path} -> ${link}`,
           );
       }

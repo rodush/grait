@@ -38,12 +38,7 @@ try {
     `repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${commit.sha}&event=push`,
     "workflow_runs",
   );
-  if (
-    !runs.some(
-      (run) =>
-        run.head_sha === commit.sha && run.conclusion === "success",
-    )
-  )
+  if (!runs.some((run) => run.head_sha === commit.sha && run.conclusion === "success"))
     throw new Error("Successful default-branch CI is required before release");
   await createRelease(releaseApi, repo, version, commit.sha);
   console.log(`Published ${version} at ${commit.sha}`);

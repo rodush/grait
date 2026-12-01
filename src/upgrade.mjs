@@ -116,21 +116,12 @@ async function buildUpgrade({ root, repo, revision, version }) {
   }
   const existing = Object.fromEntries(
     Object.keys(generated)
-      .filter(
-        (path) =>
-          before[path] !== null,
-      )
-      .map(
-        (path) => [path, before[path]],
-      ),
+      .filter((path) => before[path] !== null)
+      .map((path) => [path, before[path]]),
   );
   const managed = await generateProjectArtifacts({ ...options, existing });
   const artifacts = {
-    ...Object.fromEntries(
-      Object.keys(record.artifacts).map(
-        (path) => [path, before[path]],
-      ),
-    ),
+    ...Object.fromEntries(Object.keys(record.artifacts).map((path) => [path, before[path]])),
     ...managed,
     [`.github/workflows/${installerWorkflow}`]: pinnedValidationWorkflow(revision),
   };
@@ -139,12 +130,7 @@ async function buildUpgrade({ root, repo, revision, version }) {
     revision,
     version,
     artifacts: Object.fromEntries(
-      Object.entries(artifacts).map(
-        ([path, content]) => [
-          path,
-          artifactOwnership(path, content),
-        ],
-      ),
+      Object.entries(artifacts).map(([path, content]) => [path, artifactOwnership(path, content)]),
     ),
   };
   artifacts[installationPath] = isDeepStrictEqual(upgraded, record)
@@ -152,17 +138,12 @@ async function buildUpgrade({ root, repo, revision, version }) {
     : `${JSON.stringify(upgraded, null, 2)}\n`;
   const changes = Object.keys(artifacts)
     .sort()
-    .filter(
-      (path) =>
-        artifacts[path] !== before[path],
-    )
-    .map(
-      (path) => ({
-        path,
-        before: before[path],
-        after: artifacts[path],
-      }),
-    );
+    .filter((path) => artifacts[path] !== before[path])
+    .map((path) => ({
+      path,
+      before: before[path],
+      after: artifacts[path],
+    }));
   return { artifacts, changes };
 }
 
@@ -194,9 +175,7 @@ export async function runUpgrade({ args, cwd, version }) {
   const pin = revisionPin(values.revision);
   const root = await realpath(await targetRoot(cwd));
   // An unverified local package can fetch the target, but only a verified one can upgrade.
-  const revision = await installedRevision().catch(
-    () => undefined,
-  );
+  const revision = await installedRevision().catch(() => undefined);
   if (!revision?.startsWith(pin)) return runFetchedUpgrade({ root, pin, args });
   const config = await readArtifact(root, configPath);
   const repo = config && JSON.parse(config).controllerRepository;

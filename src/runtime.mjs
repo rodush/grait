@@ -5,7 +5,11 @@ import { packageResource, bundledRuntime, runtimeFile } from "../scripts/lib/run
 
 const execute = promisify(execFile);
 
-/** Resolves the root directory for the runtime target project. */
+/**
+ * Resolves the Git repository root for a runtime command.
+ * @param {string} [cwd=process.cwd()] Directory from which to locate the repository.
+ * @returns {Promise<string>} Absolute Git worktree root.
+ */
 export async function targetRoot(cwd = process.cwd()) {
   try {
     const { stdout } = await execute("git", ["rev-parse", "--show-toplevel"], {
@@ -18,36 +22,34 @@ export async function targetRoot(cwd = process.cwd()) {
   }
 }
 
-/** Executes the requested operation in the installed GRAIT runtime. */
+/**
+ * Runs the selected GRAIT operation in a child Node.js process.
+ * @param {object} options Runtime operation and command-line inputs.
+ * @param {"orchestrator"|"github"|"activate"} options.command Operation to run.
+ * @param {string[]} [options.args=[]] Arguments forwarded to the operation.
+ * @param {string} [options.cwd=process.cwd()] Directory used to resolve the target repository.
+ * @returns {Promise<number>} Child process exit code.
+ */
 export async function runRuntime({ command, args = [], cwd = process.cwd() }) {
   if (!["orchestrator", "github", "activate"].includes(command))
     throw new Error("Unknown runtime command");
   const root = args.includes("--help") ? resolve(cwd) : await targetRoot(cwd);
-  return new Promise(
-    (resolveResult, reject) => {
-      const invocation = bundledRuntime
-        ? [runtimeFile, "--grait-internal-runtime", command, ...args]
-        : command === "activate"
-          ? [packageResource("src/cli.mjs"), "--grait-internal-runtime", command, ...args]
-          : [packageResource(`scripts/${command}.mjs`), ...args];
-      const child = spawn(process.execPath, invocation, {
-        cwd: root,
-        env: process.env,
-        stdio: "inherit",
-        shell: false,
-      });
-      child.on(
-        "error",
-        () =>
-          reject(new Error(`Unable to start grait ${command}`)),
-      );
-      child.on(
-        "close",
-        (code, signal) => {
-          if (signal) reject(new Error(`grait ${command} was interrupted`));
-          else resolveResult(code ?? 1);
-        },
-      );
-    },
-  );
+  return new Promise((resolveResult, reject) => {
+    const invocation = bundledRuntime
+      ? [runtimeFile, "--grait-internal-runtime", command, ...args]
+      : command === "activate"
+        ? [packageResource("src/cli.mjs"), "--grait-internal-runtime", command, ...args]
+        : [packageResource(`scripts/${command}.mjs`), ...args];
+    const child = spawn(process.execPath, invocation, {
+      cwd: root,
+      env: process.env,
+      stdio: "inherit",
+      shell: false,
+    });
+    child.on("error", () => reject(new Error(`Unable to start grait ${command}`)));
+    child.on("close", (code, signal) => {
+      if (signal) reject(new Error(`grait ${command} was interrupted`));
+      else resolveResult(code ?? 1);
+    });
+  });
 }
