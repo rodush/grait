@@ -15,7 +15,11 @@ import { randomBytes } from "node:crypto";
 
 const idPattern = /^[a-f0-9]{32}$/;
 
-/** Loads the information required by the enclosing workflow. */
+/**
+ * Loads the information required by the enclosing workflow.
+ * @param {string} path - Filesystem path to inspect.
+ * @returns {Promise<import("node:fs").Stats|null>} File metadata, or null when the path is absent.
+ */
 async function info(path) {
   try {
     return await lstat(path);
@@ -25,13 +29,24 @@ async function info(path) {
   }
 }
 
-/** Checks whether the resolved path is inside the allowed root. */
+/**
+ * Checks whether the resolved path is inside the allowed root.
+ * @param {string} root - Allowed root directory.
+ * @param {string} path - Resolved path to check.
+ * @returns {boolean} Whether the path is inside the root.
+ */
 function inside(root, path) {
   const suffix = relative(root, path);
   return !suffix || (!suffix.startsWith(`..${sep}`) && suffix !== ".." && !isAbsolute(suffix));
 }
 
-/** Checks that each parent path is a regular directory. */
+/**
+ * Checks that each parent path is a regular directory.
+ * @param {string} path - Path whose ancestors are checked.
+ * @param {object} [options] - Path validation options.
+ * @param {boolean} [options.directory=false] - Whether the final path must be a directory.
+ * @returns {Promise<string>} The absolute validated path.
+ */
 async function regularAncestors(path, { directory = false } = {}) {
   const absolute = resolve(path);
   const parts = [];
@@ -52,7 +67,11 @@ async function regularAncestors(path, { directory = false } = {}) {
   return absolute;
 }
 
-/** Resolves the managed artifact path within the target repository. */
+/**
+ * Resolves the managed artifact path within the target repository.
+ * @param {string} path - Relative artifact path to validate.
+ * @returns {string} The validated relative path.
+ */
 function artifactPath(path) {
   if (
     typeof path !== "string" ||
@@ -72,7 +91,13 @@ function artifactPath(path) {
   return path;
 }
 
-/** Lists the recognized installation artifact locations. */
+/**
+ * Lists the recognized installation artifact locations.
+ * @param {string} root - Target project root.
+ * @param {string} stateDirectory - Private directory for artifact state.
+ * @param {boolean} [create=false] - Whether to create the state directory.
+ * @returns {Promise<{root: string, stateDirectory: string}>} The canonical artifact locations.
+ */
 async function locations(root, stateDirectory, create = false) {
   if (typeof root !== "string" || typeof stateDirectory !== "string")
     throw new Error("Provide a project root and private state directory");
@@ -89,7 +114,12 @@ async function locations(root, stateDirectory, create = false) {
   return { root: project, stateDirectory: state };
 }
 
-/** Reads the contents of the selected installation artifact. */
+/**
+ * Reads the contents of the selected installation artifact.
+ * @param {string} root - Target project root.
+ * @param {string} path - Relative artifact path.
+ * @returns {Promise<{content: string|null, mode: number|null}>} Existing contents and mode, or null values when absent.
+ */
 async function contents(root, path) {
   const destination = join(root, artifactPath(path));
   await regularAncestors(destination);
@@ -98,12 +128,24 @@ async function contents(root, path) {
   return { content: await readFile(destination, "utf8"), mode: value.mode & 0o777 };
 }
 
-/** Read current artifact text using the same path checks as staging. */
+/**
+ * Read current artifact text using the same path checks as staging.
+ * @param {string} root - Target project root.
+ * @param {string} path - Relative artifact path.
+ * @returns {Promise<string|null>} Artifact text, or null when the file is absent.
+ */
 export async function readArtifact(root, path) {
   return (await contents(root, path)).content;
 }
 
-/** Writes a file atomically without exposing a partial result. */
+/**
+ * Writes a file atomically without exposing a partial result.
+ * @param {string} path - Destination file path.
+ * @param {string|Buffer} content - File contents to write.
+ * @param {number} [mode=0o600] - Permissions for the temporary file.
+ * @param {object} [hooks] - Optional hooks for transaction bookkeeping.
+ * @returns {Promise<void>} Resolves after the destination is atomically replaced.
+ */
 async function atomicWrite(path, content, mode = 0o600, hooks = {}) {
   await regularAncestors(path);
   const temporary = join(dirname(path), `.grait-${randomBytes(16).toString("hex")}.tmp`);
@@ -131,12 +173,21 @@ async function atomicWrite(path, content, mode = 0o600, hooks = {}) {
   }
 }
 
-/** Persists the artifact state as formatted JSON using an atomic write. */
+/**
+ * Persists the artifact state as formatted JSON using an atomic write.
+ * @param {string} path - Destination state file path.
+ * @param {unknown} value - State value to serialize.
+ * @returns {Promise<void>} Resolves after the state is persisted.
+ */
 async function save(path, value) {
   await atomicWrite(path, `${JSON.stringify(value, null, 2)}\n`);
 }
 
-/** Reads and validates the persisted artifact state from disk. */
+/**
+ * Reads and validates the persisted artifact state from disk.
+ * @param {string} path - State file path.
+ * @returns {Promise<unknown>} The parsed state value.
+ */
 async function load(path) {
   await regularAncestors(path);
   const value = await info(path);
@@ -145,13 +196,25 @@ async function load(path) {
   return JSON.parse(await readFile(path, "utf8"));
 }
 
-/** Records the path and metadata for a staged artifact. */
+/**
+ * Records the path and metadata for a staged artifact.
+ * @param {string} directory - Directory holding transaction records.
+ * @param {string} id - Artifact transaction identifier.
+ * @param {string} kind - Record kind, such as plan or journal.
+ * @returns {string} The transaction record path.
+ */
 function recordPath(directory, id, kind) {
   if (!idPattern.test(id || "")) throw new Error("Invalid artifact transaction ID");
   return join(directory, `${kind}-${id}.json`);
 }
 
-/** Validates the planned changes before applying artifacts. */
+/**
+ * Validates the planned changes before applying artifacts.
+ * @param {object} plan - Persisted artifact plan.
+ * @param {string} root - Canonical target project root.
+ * @param {string} id - Expected transaction identifier.
+ * @returns {object} The validated plan.
+ */
 function validatePlan(plan, root, id) {
   if (plan.version !== 1 || plan.id !== id || plan.root !== root || !Array.isArray(plan.changes))
     throw new Error("Artifact plan does not match this project and transaction");
@@ -184,7 +247,13 @@ function validatePlan(plan, root, id) {
   return plan;
 }
 
-/** Acquires the exclusive setup lock. */
+/**
+ * Acquires the exclusive setup lock.
+ * @param {string} directory - Private transaction state directory.
+ * @param {object} [options] - Lock recovery options.
+ * @param {boolean} [options.recover=false] - Whether to remove a confirmed stale lock.
+ * @returns {Promise<() => Promise<void>>} A function that releases the lock.
+ */
 async function acquire(directory, { recover = false } = {}) {
   const path = join(directory, "lock");
   if (recover && (await info(path))) {
@@ -210,7 +279,12 @@ async function acquire(directory, { recover = false } = {}) {
   return async () => unlink(path);
 }
 
-/** Finds target directories that must be created for the plan. */
+/**
+ * Finds target directories that must be created for the plan.
+ * @param {string} root - Target project root.
+ * @param {Array<{path: string, after: string|null}>} changes - Planned artifact changes.
+ * @returns {Promise<string[]>} Missing parent directories in creation order.
+ */
 async function missingParents(root, changes) {
   const missing = new Set();
   for (const change of changes) {
@@ -226,7 +300,13 @@ async function missingParents(root, changes) {
   );
 }
 
-/** Creates a writer that stages artifact transaction changes. */
+/**
+ * Creates a writer that stages artifact transaction changes.
+ * @param {string} root - Target project root.
+ * @param {object} journal - Mutable transaction journal.
+ * @param {string} journalPath - Path where the journal is persisted.
+ * @returns {(path: string, content: string, mode: number, beforeRename?: Function) => Promise<void>} A transaction-aware file writer.
+ */
 function transactionWriter(root, journal, journalPath) {
   return async (
     path,
@@ -236,9 +316,7 @@ function transactionWriter(root, journal, journalPath) {
   ) => {
     let entry;
     await atomicWrite(path, content, mode, {
-      prepareTemporary: /** Creates a temporary file for an atomic artifact update. */ async (
-        temporary,
-      ) => {
+      prepareTemporary: async (temporary) => {
         entry = {
           path: relative(root, temporary),
           artifact: relative(root, path),
@@ -248,10 +326,7 @@ function transactionWriter(root, journal, journalPath) {
         journal.temporaryFiles.push(entry);
         await save(journalPath, journal);
       },
-      openedTemporary: /** Records an opened temporary file for transaction cleanup. */ async (
-        _temporary,
-        metadata,
-      ) => {
+      openedTemporary: async (_temporary, metadata) => {
         entry.identity = { dev: metadata.dev, ino: metadata.ino };
         await save(journalPath, journal);
       },
@@ -260,7 +335,14 @@ function transactionWriter(root, journal, journalPath) {
   };
 }
 
-/** Lists temporary files owned by the active artifact transaction. */
+/**
+ * Lists temporary files owned by the active artifact transaction.
+ * @param {string} root - Target project root.
+ * @param {object} plan - Validated artifact plan.
+ * @param {object} journal - Transaction journal containing temporary-file records.
+ * @param {boolean} [remove=false] - Whether to remove verified temporary files.
+ * @returns {Promise<void>} Resolves after validating or removing owned temporary files.
+ */
 async function temporaryFiles(root, plan, journal, remove = false) {
   for (const entry of journal.temporaryFiles) {
     artifactPath(entry.path);
@@ -294,7 +376,14 @@ async function temporaryFiles(root, plan, journal, remove = false) {
   }
 }
 
-/** Restores the original artifact contents after a failed transaction. */
+/**
+ * Restores the original artifact contents after a failed transaction.
+ * @param {string} root - Target project root.
+ * @param {object} plan - Validated artifact plan.
+ * @param {object} journal - Transaction journal.
+ * @param {string} journalPath - Persisted journal path.
+ * @returns {Promise<void>} Resolves after the transaction is rolled back.
+ */
 async function restore(root, plan, journal, journalPath) {
   // Preflight every affected file before rollback, so recovery never silently
   // replaces an edit made after the interrupted process exited.
@@ -331,7 +420,14 @@ async function restore(root, plan, journal, journalPath) {
   }
 }
 
-/** Prepare a durable preview outside the target; no target writes occur here. */
+/**
+ * Prepares a durable preview outside the target without writing to it.
+ * @param {object} options - Artifact staging inputs.
+ * @param {string} options.root - Target project root.
+ * @param {Record<string, string|null>} options.artifacts - Artifact paths mapped to text or deletion.
+ * @param {string} options.stateDirectory - Private transaction state directory.
+ * @returns {Promise<object>} The durable staged artifact plan.
+ */
 export async function stageArtifacts({ root, artifacts, stateDirectory }) {
   const location = await locations(root, stateDirectory, true);
   if (!artifacts || typeof artifacts !== "object" || Array.isArray(artifacts))
@@ -352,7 +448,16 @@ export async function stageArtifacts({ root, artifacts, stateDirectory }) {
   return plan;
 }
 
-/** Apply a reviewed preview, recording rollback intent before each target write. */
+/**
+ * Applies a reviewed preview and records rollback intent before each write.
+ * @param {object} options - Artifact application inputs.
+ * @param {string} options.root - Target project root.
+ * @param {string} options.stateDirectory - Private transaction state directory.
+ * @param {string} options.id - Staged transaction identifier.
+ * @param {Function} [options.writeFile] - Optional custom file writer.
+ * @param {Function} [options.beforeRename] - Optional hook before atomic replacement.
+ * @returns {Promise<{id: string, applied: boolean, changes: object[]}>} The applied transaction result.
+ */
 export async function applyArtifacts({ root, stateDirectory, id, writeFile, beforeRename }) {
   const location = await locations(root, stateDirectory);
   const release = await acquire(location.stateDirectory);
@@ -428,7 +533,14 @@ export async function applyArtifacts({ root, stateDirectory, id, writeFile, befo
   }
 }
 
-/** Explicitly roll back a process-interrupted transaction before applying again. */
+/**
+ * Rolls back a process-interrupted transaction before another application attempt.
+ * @param {object} options - Recovery inputs.
+ * @param {string} options.root - Target project root.
+ * @param {string} options.stateDirectory - Private transaction state directory.
+ * @param {string} options.id - Staged transaction identifier.
+ * @returns {Promise<{id: string, recovered: boolean, changes: object[]}>} Recovery status and rolled-back changes.
+ */
 export async function recoverArtifacts({ root, stateDirectory, id }) {
   const location = await locations(root, stateDirectory);
   const release = await acquire(location.stateDirectory, { recover: true });

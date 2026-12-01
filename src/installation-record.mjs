@@ -18,7 +18,11 @@ const mandatoryArtifacts = [
   `.github/workflows/${installerWorkflow}`,
 ];
 
-/** Validates the requested Git revision before fetching it. */
+/**
+ * Validates the requested Git revision before fetching it.
+ * @param {string} revision - Candidate full Git commit SHA.
+ * @returns {string} The validated revision.
+ */
 export function validateRevision(revision) {
   if (typeof revision !== "string" || !revisionPattern.test(revision))
     throw new Error(
@@ -27,7 +31,14 @@ export function validateRevision(revision) {
   return revision;
 }
 
-/** Validates the installation target repository and directory. */
+/**
+ * Validates the installation target repository and directory.
+ * @param {object} target - Installation target information.
+ * @param {string} target.repository - Target owner/repository name.
+ * @param {string} target.harness - Selected supported harness.
+ * @param {string} target.version - Installed package version.
+ * @returns {void} Throws if any target field is invalid.
+ */
 export function validateTarget({ repository, harness, version }) {
   if (typeof repository !== "string" || !repoPattern.test(repository))
     throw new Error("Provide --repo OWNER/REPOSITORY");
@@ -36,7 +47,11 @@ export function validateTarget({ repository, harness, version }) {
     throw new Error("Invalid installed GRAIT package version");
 }
 
-/** Builds the managed file contents for the target project. */
+/**
+ * Builds the managed file contents for the target project.
+ * @param {string} content - Full artifact text.
+ * @returns {string} The managed policy section, or the original text when no section exists.
+ */
 function managedText(content) {
   const markdown = content.match(
     /<!-- grait:policy:start version=[^\r\n<>]+ -->\r?\n[\s\S]*?<!-- grait:policy:end -->/,
@@ -47,7 +62,12 @@ function managedText(content) {
   return markdown?.[0] || comments?.[0] || content;
 }
 
-/** Determines which managed workflow owns the target artifact. */
+/**
+ * Determines which managed workflow owns the target artifact.
+ * @param {string} path - Artifact path.
+ * @param {string} content - Artifact text.
+ * @returns {{hash: string, managedHash: string}} Full-content and managed-content digests.
+ */
 export function artifactOwnership(path, content) {
   const profile = /^\.(?:claude|github)\/agents\/.+\.md$/.test(path)
     ? managedRoleFrontmatter(content)
@@ -59,7 +79,11 @@ export function artifactOwnership(path, content) {
   };
 }
 
-/** Reads the persisted installation record from the target project. */
+/**
+ * Reads the persisted installation record from the target project.
+ * @param {string} root - Target project root.
+ * @returns {Promise<{record: object, content: string}|null>} Validated installation record and source text, or null when absent.
+ */
 export async function readInstallation(root) {
   const content = await readArtifact(root, installationPath);
   if (content === null) return null;
@@ -99,7 +123,12 @@ export async function readInstallation(root) {
   return { record, content };
 }
 
-/** Confirms the installation owns the artifacts it plans to change. */
+/**
+ * Confirms the installation owns the artifacts it plans to change.
+ * @param {object} record - Persisted installation record.
+ * @param {Record<string, string|null>} artifacts - Current artifact contents.
+ * @returns {void} Throws when managed artifact content has drifted.
+ */
 export function verifyOwnership(record, artifacts) {
   for (const [path, expected] of Object.entries(record.artifacts)) {
     const content = artifacts[path];
@@ -115,7 +144,11 @@ export function verifyOwnership(record, artifacts) {
   }
 }
 
-/** Validates the installed workflow metadata and artifacts. */
+/**
+ * Validates the installed workflow metadata and artifacts.
+ * @param {string} root - Target project root.
+ * @returns {Promise<{record: object, config: object, artifacts: Record<string, string|null>}>} Validated installation data.
+ */
 export async function validateInstallation(root) {
   const installation = await readInstallation(root);
   if (!installation) throw new Error("Install GRAIT before validating or activating it");

@@ -4,7 +4,12 @@ import { assertApplicationRunner } from "./verification.mjs";
 const sourceRepository = "rodush/grait";
 const configPath = "workflow.config.json";
 
-/** Loads the trusted source-repository development configuration. */
+/**
+ * Loads the trusted source-repository development configuration.
+ * @param {object} config Local repository configuration.
+ * @param {{request: (path: string) => Promise<object>}} api GitHub API client.
+ * @returns {Promise<{config: object, development: boolean}>} Validated configuration and source-development mode.
+ */
 export async function repositoryDevelopmentConfig(config, api) {
   if (!sameLogin(config.controllerRepository, sourceRepository))
     return { config, development: false };

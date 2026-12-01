@@ -24,10 +24,17 @@ import { resolveInstallRevision } from "./installation-revision.mjs";
 const configPath = "workflow.config.json";
 const ownersPath = ".github/CODEOWNERS";
 const workflowPath = `.github/workflows/${installerWorkflow}`;
-const serialize = /** Serializes the value into the required persisted format. */ (value) =>
-  `${JSON.stringify(value, null, 2)}\n`;
+/**
+ * Serializes a value as indented JSON with a final newline.
+ * @param {unknown} value - Value to serialize.
+ * @returns {string} Formatted JSON text.
+ */
+const serialize = (value) => `${JSON.stringify(value, null, 2)}\n`;
 
-/** Builds the default workflow configuration for the target project. */
+/**
+ * Builds the default workflow configuration for the target project.
+ * @returns {object} Default workflow configuration.
+ */
 function defaultConfig() {
   return {
     schemaVersion: 2,
@@ -74,7 +81,11 @@ function defaultConfig() {
   };
 }
 
-/** Builds the validation workflow pinned to the selected revision. */
+/**
+ * Builds the validation workflow pinned to the selected revision.
+ * @param {string} revision - Immutable GRAIT Git revision.
+ * @returns {string} GitHub Actions workflow source.
+ */
 export function pinnedValidationWorkflow(revision) {
   return `name: GRAIT validation
 on:
@@ -98,7 +109,11 @@ jobs:
 `;
 }
 
-/** Collects the inputs required to install GRAIT. */
+/**
+ * Collects the inputs required to install GRAIT.
+ * @param {object} input - User and repository setup inputs.
+ * @returns {Promise<object>} Normalized and validated installation inputs.
+ */
 async function installationInputs(input) {
   const root = await realpath(input.root);
   const installation = await readInstallation(root);
@@ -167,7 +182,11 @@ async function installationInputs(input) {
   };
 }
 
-/** Prepares and validates artifacts before the installation plan is applied. */
+/**
+ * Prepares and validates artifacts before the installation plan is applied.
+ * @param {object} options - Validated installation inputs.
+ * @returns {Promise<object>} Current artifacts, generated policy, and workflow content.
+ */
 async function prepareArtifacts(options) {
   const generated = await generateProjectArtifacts(options);
   const before = { ...options.initial };
@@ -204,7 +223,14 @@ async function prepareArtifacts(options) {
   return { before, policy, owners, generatedWorkflow };
 }
 
-/** Builds the installation plan for the selected repository and harness. */
+/**
+ * Builds the installation plan for the selected repository and harness.
+ * @param {object} options - Validated installation inputs.
+ * @param {object} prepared - Current artifacts and generated policy.
+ * @param {object} config - Final workflow configuration.
+ * @param {string} codeowners - Final CODEOWNERS content.
+ * @returns {object} Planned artifact contents, changes, and installation record.
+ */
 function planFor(options, prepared, config, codeowners) {
   const artifacts = {
     ...prepared.policy,
@@ -245,14 +271,23 @@ function planFor(options, prepared, config, codeowners) {
   return { artifacts, changes, record };
 }
 
-/** Determines which managed owners apply to the planned artifacts. */
+/**
+ * Determines which managed owners apply to the planned artifacts.
+ * @param {object} options - Validated installation inputs.
+ * @param {object} prepared - Prepared artifact contents.
+ * @returns {string} Preserved or generated CODEOWNERS content.
+ */
 function plannedOwners(options, prepared) {
   return !options.prior && options.maintainers.length
     ? preserveCodeowners(prepared.owners, options.maintainers)
     : prepared.owners;
 }
 
-/** Preview durable artifacts without provisioning or creating private state. */
+/**
+ * Preview durable artifacts without provisioning or creating private state.
+ * @param {object} input - Repository and package installation inputs.
+ * @returns {Promise<object>} The installation preview and its planned changes.
+ */
 export async function planInstallation(input) {
   const root = await realpath(input.root);
   const { repo } = input;
@@ -272,7 +307,11 @@ export async function planInstallation(input) {
   };
 }
 
-/** Provision privately, then apply one complete set of durable artifacts. */
+/**
+ * Provision privately, then apply one complete set of durable artifacts.
+ * @param {object} input - Accepted installation plan and provisioning inputs.
+ * @returns {Promise<object>} Resulting artifact transaction plan.
+ */
 export async function installWorkflow(input) {
   const root = await realpath(input.root);
   const repo = input.repo;

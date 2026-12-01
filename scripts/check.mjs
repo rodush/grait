@@ -6,10 +6,13 @@ import { conventionalTitle, validateConfig } from "./lib/policy.mjs";
 import { renderCodexConfig } from "./lib/harnesses.mjs";
 
 const failures = [];
-const assert = /** Records a validation failure when the supplied condition is false. */ (
-  condition,
-  message,
-) => {
+/**
+ * Records a validation failure when the supplied condition is false.
+ * @param {boolean} condition - Condition that must be true.
+ * @param {string} message - Failure description.
+ * @returns {void} Appends the failure when the condition is false.
+ */
+const assert = (condition, message) => {
   if (!condition) failures.push(message);
 };
 const config = validateConfig(JSON.parse(await readFile("workflow.config.json", "utf8")));
@@ -40,7 +43,11 @@ assert(
   "Local Codex must preserve the selected approval and sandbox defaults",
 );
 
-/** Collects files beneath the requested directory. */
+/**
+ * Collects files beneath the requested directory.
+ * @param {string} directory - Directory to traverse.
+ * @returns {Promise<string[]>} Paths of files beneath the directory.
+ */
 async function files(directory) {
   const result = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -53,7 +60,12 @@ async function files(directory) {
   return result;
 }
 
-/** Validates action references in the supplied workflow configuration. */
+/**
+ * Validates action references in the supplied workflow configuration.
+ * @param {unknown} value - Parsed workflow data.
+ * @param {string} path - Workflow path used in diagnostics.
+ * @returns {void} Records a failure for each unpinned action reference.
+ */
 function inspectActions(value, path) {
   if (!value || typeof value !== "object") return;
   if (typeof value.uses === "string")

@@ -1,7 +1,11 @@
 import { createInterface } from "node:readline";
 import { sameLogin } from "./policy.mjs";
 
-/** Resolves and validates GitHub Actions app identity. */
+/**
+ * Resolves and validates GitHub Actions app identity.
+ * @param {{request: (path: string) => Promise<object>}} api GitHub API client.
+ * @returns {Promise<number>} Verified GitHub Actions App ID.
+ */
 export async function resolveActionsAppId(api) {
   const app = await api.request("apps/github-actions");
   if (
@@ -16,7 +20,14 @@ export async function resolveActionsAppId(api) {
   return app.id;
 }
 
-/** Builds the required repository rules from the configured actors and app IDs. */
+/**
+ * Builds the required repository rules from the configured actors and app IDs.
+ * @param {Array<{id: number}>} actors Repository operators.
+ * @param {number|string|null} statusAppId Status publisher App ID.
+ * @param {number|string|null} releaseAppId Release publisher App ID.
+ * @param {number} actionsAppId GitHub Actions App ID.
+ * @returns {Array<object>} Required branch and release-tag rules.
+ */
 export function repositoryRules(actors, statusAppId, releaseAppId, actionsAppId) {
   if (typeof actionsAppId !== "number" || !Number.isSafeInteger(actionsAppId) || actionsAppId <= 0)
     throw new Error(
@@ -97,7 +108,12 @@ export const repositorySettings = {
   squash_merge_commit_message: "PR_BODY",
 };
 
-/** Updates CODEOWNERS while preserving unrelated ownership entries. */
+/**
+ * Updates CODEOWNERS while preserving unrelated ownership entries.
+ * @param {string} original Existing CODEOWNERS content.
+ * @param {string[]} logins Operator logins to add.
+ * @returns {string} Updated CODEOWNERS content.
+ */
 export function preserveCodeowners(original, logins) {
   const operators = logins.map(
     (login) => `@${login}`,
@@ -128,7 +144,14 @@ export function preserveCodeowners(original, logins) {
   return lines.join("\n").replace(/\n*$/, "\n");
 }
 
-/** Writes a styled setup diagnostic to the selected output stream. */
+/**
+ * Writes a styled setup diagnostic to the selected output stream.
+ * @param {string} label Diagnostic label.
+ * @param {string|number} color ANSI color code.
+ * @param {NodeJS.WriteStream} stream Output stream.
+ * @param {string} message Diagnostic message.
+ * @returns {void}
+ */
 function diagnostic(label, color, stream, message) {
   const styled = stream.isTTY && process.env.NO_COLOR === undefined && process.env.TERM !== "dumb";
   stream.write(
@@ -136,24 +159,41 @@ function diagnostic(label, color, stream, message) {
   );
 }
 
-/** Reports a recoverable setup warning. */
+/**
+ * Reports a recoverable setup warning.
+ * @param {string} message Warning message.
+ * @param {NodeJS.WriteStream} [stream=process.stdout] Output stream.
+ * @returns {void}
+ */
 export function setupWarning(message, stream = process.stdout) {
   diagnostic("WARNING", 33, stream, message);
 }
 
-/** Reports a setup error to standard error. */
+/**
+ * Reports a setup error to standard error.
+ * @param {string} message Error message.
+ * @returns {void}
+ */
 export function setupError(message) {
   diagnostic("ERROR", 31, process.stderr, message);
 }
 
-/** Creates the standard error used to report setup interruption. */
+/**
+ * Creates the standard error used to report setup interruption.
+ * @returns {Error} Setup interruption error with its error code.
+ */
 export function interruptionError() {
   const error = new Error("Setup interrupted");
   error.code = "SETUP_INTERRUPTED";
   return error;
 }
 
-/** Prompts for setup input and handles cancellation or interruption. */
+/**
+ * Prompts for setup input and handles cancellation or interruption.
+ * @param {string} message Prompt text.
+ * @param {AbortSignal} [signal] Optional cancellation signal.
+ * @returns {Promise<string|null>} User input, or null when the prompt closes.
+ */
 export async function setupQuestion(message, signal) {
   if (!process.stdin.isTTY) return null;
   signal?.throwIfAborted();
@@ -188,7 +228,11 @@ export async function setupQuestion(message, signal) {
   }
 }
 
-/** Prompts the operator to configure and verify the required repository rules. */
+/**
+ * Prompts the operator to configure and verify the required repository rules.
+ * @param {AbortSignal} [signal] Optional cancellation signal.
+ * @returns {Promise<string|null>} Operator response, or null when the prompt closes.
+ */
 export function askSetupRules(signal) {
   return setupQuestion(
     "Complete the configuration and type 'completed' to verify it. Type 'continue' to acknowledge unenforced rules, or 'pause' to resume later: ",
@@ -196,13 +240,22 @@ export function askSetupRules(signal) {
   );
 }
 
-/** Routes ruleset setup diagnostics to the appropriate output stream. */
+/**
+ * Routes ruleset setup diagnostics to the appropriate output stream.
+ * @param {string} message Ruleset diagnostic.
+ * @returns {void}
+ */
 export function rulesetSetupLog(message) {
   if (/^GitHub ruleset configuration/.test(message)) setupWarning(message);
   else console.log(message);
 }
 
-/** Compares rule values, including unordered array values. */
+/**
+ * Compares rule values, including unordered array values.
+ * @param {*} actual Observed rule value.
+ * @param {*} expected Required rule value.
+ * @returns {boolean} Whether both values match recursively.
+ */
 function matchesRuleValue(actual, expected) {
   if (Array.isArray(expected)) {
     if (!Array.isArray(actual) || actual.length !== expected.length) return false;
@@ -233,7 +286,13 @@ function matchesRuleValue(actual, expected) {
   return actual === expected;
 }
 
-/** Confirms the active repository rules match the required configuration. */
+/**
+ * Confirms the active repository rules match the required configuration.
+ * @param {{list: (path: string) => Promise<object[]>, request: (path: string) => Promise<object>}} api GitHub API client.
+ * @param {string} repo Repository name in owner/name form.
+ * @param {Array<object>} rules Required rules to verify.
+ * @returns {Promise<boolean>} Whether every required active ruleset matches.
+ */
 export async function verifyActiveRepositoryRules(api, repo, rules) {
   try {
     const rulesets = await api.list("repos/" + repo + "/rulesets");

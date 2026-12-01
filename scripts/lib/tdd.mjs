@@ -4,6 +4,11 @@ import { digest } from "./policy.mjs";
 export const TDD_ROLES = ["tester", "implementer"];
 
 /** Resolves the root directory for the current repository operation. */
+/**
+ * @param {string} pattern Exact path or directory-wide path pattern.
+ * @returns {string} Path without a trailing recursive glob.
+ * @throws {Error} If the pattern is invalid or escapes the repository.
+ */
 function root(pattern) {
   if (
     typeof pattern !== "string" ||
@@ -15,6 +20,11 @@ function root(pattern) {
 }
 
 /** Checks whether a file path matches the configured path pattern. */
+/**
+ * @param {string} path Repository-relative file path.
+ * @param {string} pattern Exact path or directory-wide path pattern.
+ * @returns {boolean} Whether the path matches the pattern.
+ */
 export function matchesPath(path, pattern) {
   if (
     typeof path !== "string" ||
@@ -33,11 +43,19 @@ export function matchesPath(path, pattern) {
 }
 
 /** Builds the configured patterns used to identify test files. */
+/**
+ * @param {object} tdd Tester-first development configuration.
+ * @returns {string[]} Test path patterns.
+ */
 function testPathPatterns(tdd) {
   return tdd.testPatterns ?? tdd.testPaths ?? [];
 }
 
 /** Resolves the paths the tester may change for the issue. */
+/**
+ * @param {object} config Validated workflow configuration.
+ * @returns {string[]} Effective tester write patterns.
+ */
 export function testerWritePatterns(config) {
   const patterns = testPathPatterns(config.tdd);
   const result = [];
@@ -63,6 +81,11 @@ export function testerWritePatterns(config) {
 }
 
 /** Checks whether a changed path belongs to the test scope. */
+/**
+ * @param {string} path Repository-relative file path.
+ * @param {object} config Validated workflow configuration.
+ * @returns {boolean} Whether the path is covered by a configured test pattern.
+ */
 export function isTestPath(path, config) {
   return (
     !!path &&
@@ -81,6 +104,11 @@ export function isTestPath(path, config) {
 }
 
 /** Validates the tester-first development configuration. */
+/**
+ * @param {object} config Workflow configuration.
+ * @returns {object} Validated TDD configuration.
+ * @throws {Error} If test and implementation scopes or role settings are invalid.
+ */
 export function validateTddConfig(config) {
   const tdd = config.tdd;
   if (!tdd || !Array.isArray(testPathPatterns(tdd)) || !Array.isArray(tdd.implementationPaths))
@@ -144,6 +172,11 @@ export function validateTddConfig(config) {
 }
 
 /** Enforces the tester and implementer write boundaries. */
+/**
+ * @param {object} config Workflow configuration.
+ * @returns {void}
+ * @throws {Error} If required test or implementation scopes are missing.
+ */
 export function assertTddWriteScopes(config) {
   const tdd = validateTddConfig(config);
   if (!testPathPatterns(tdd).length || !tdd.implementationPaths.length)
@@ -153,6 +186,13 @@ export function assertTddWriteScopes(config) {
 }
 
 /** Rejects changed files outside the current role write scope. */
+/**
+ * @param {Array<{filename: string, previous_filename?: string}>} files Changed GitHub file records.
+ * @param {"tester"|"implementer"} role Active TDD role.
+ * @param {object} config Workflow configuration.
+ * @returns {void}
+ * @throws {Error} If a changed path is outside the role's allowed scope.
+ */
 export function assertRoleChanges(files, role, config) {
   const tdd = validateTddConfig(config);
   const scopes =
@@ -191,6 +231,16 @@ export function assertRoleChanges(files, role, config) {
 }
 
 /** Records the next role and accepted commit for a TDD handoff. */
+/**
+ * @param {object} options Handoff identity and acceptance data.
+ * @param {number} options.issue Issue number.
+ * @param {string} options.branch Shared issue branch.
+ * @param {string} options.head Accepted commit SHA.
+ * @param {string} options.baseline Baseline commit SHA.
+ * @param {string} options.acceptanceDigest Digest of accepted criteria.
+ * @param {number} [options.cycle=1] TDD handoff cycle.
+ * @returns {object} Initial tester-owned handoff record.
+ */
 export function createHandoff({ issue, branch, head, baseline, acceptanceDigest, cycle = 1 }) {
   if (
     !Number.isSafeInteger(issue) ||
@@ -219,6 +269,12 @@ export function createHandoff({ issue, branch, head, baseline, acceptanceDigest,
 }
 
 /** Validates recorded Red or Green verification evidence. */
+/**
+ * @param {object} report Test runner evidence.
+ * @param {object} options Expected issue, digest, commits, phase, and accepted failures.
+ * @returns {string} Digest of the validated report.
+ * @throws {Error} If evidence is stale, incomplete, or does not meet the phase criteria.
+ */
 export function validateEvidence(
   report,
   { issue, acceptanceDigest, head, baseline, expectedFailures, phase },
@@ -286,6 +342,12 @@ export function validateEvidence(
 }
 
 /** Transfers issue worktree ownership from tester to implementer. */
+/**
+ * @param {object} state Current handoff record.
+ * @param {object} report Verified Red evidence.
+ * @param {string[]} expectedFailures Accepted failing test identities.
+ * @returns {object} Implementer-owned handoff record.
+ */
 export function handoffToImplementer(state, report, expectedFailures) {
   if (state.owner !== "tester" || state.phase !== "tests")
     throw new Error("Tester does not own this handoff");
@@ -308,6 +370,11 @@ export function handoffToImplementer(state, report, expectedFailures) {
 }
 
 /** Returns issue worktree ownership to the tester for a test correction. */
+/**
+ * @param {object} state Current handoff record.
+ * @param {string} reason Explanation of the requested test correction.
+ * @returns {object} Tester-owned next-cycle handoff record.
+ */
 export function returnToTester(state, reason) {
   if (state.owner !== "implementer" || !reason?.trim())
     throw new Error("A test revision needs an implementer handback reason");
@@ -325,6 +392,11 @@ export function returnToTester(state, reason) {
 }
 
 /** Records a completed implementation and its accepted head. */
+/**
+ * @param {object} state Current implementer-owned handoff record.
+ * @param {object} report Verified Green evidence.
+ * @returns {object} Review-ready handoff record.
+ */
 export function completeImplementation(state, report) {
   if (state.owner !== "implementer" || state.phase !== "implementation")
     throw new Error("Implementer does not own this handoff");
@@ -340,6 +412,11 @@ export function completeImplementation(state, report) {
 }
 
 /** Validates the documented reason for skipping Red and Green. */
+/**
+ * @param {object} value TDD applicability and exemption reason.
+ * @returns {object} Validated TDD assessment.
+ * @throws {Error} If a required reason is absent.
+ */
 export function validateTddExemption(value) {
   if (!value || typeof value.required !== "boolean" || (!value.required && !value.reason?.trim()))
     throw new Error("A TDD exemption requires an explicit reason");

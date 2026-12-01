@@ -20,6 +20,9 @@ const roles = new Set(["writer", "reviewer", "release"]);
 const reservations = new Map();
 
 /** Releases Project reservations for completed issues. */
+/**
+ * @returns {void}
+ */
 function releaseIssueReservations() {
   for (const { path, owner } of reservations.values()) {
     try {
@@ -42,6 +45,10 @@ function releaseIssueReservations() {
 }
 
 /** Loads information about the current local execution environment. */
+/**
+ * @param {string} path Filesystem path to inspect.
+ * @returns {Promise<import("node:fs").Stats|null>} File metadata, or null when absent.
+ */
 async function localInfo(path) {
   return lstat(path).catch(
     (error) => {
@@ -52,6 +59,12 @@ async function localInfo(path) {
 }
 
 /** Creates or validates the private directory used to stage artifacts. */
+/**
+ * @param {string} path Directory path to inspect or create.
+ * @param {boolean} create Whether to create the directory when absent.
+ * @param {boolean} [restricted=true] Whether to prohibit group and other access.
+ * @returns {Promise<boolean>} Whether the directory exists and passed validation.
+ */
 async function artifactDirectory(path, create, restricted = true) {
   if (create)
     await mkdir(path, { mode: 0o700 }).catch(
@@ -72,6 +85,12 @@ async function artifactDirectory(path, create, restricted = true) {
 }
 
 /** Validates the supplied input before it is used. */
+/**
+ * @param {object} state Persisted setup state.
+ * @param {string} [repo] Expected repository name in owner/name form.
+ * @returns {object} Validated setup state.
+ * @throws {Error} If the state is malformed, unsafe, or belongs to another repository.
+ */
 function validate(state, repo) {
   if (
     state.version !== 1 ||
@@ -148,12 +167,21 @@ function validate(state, repo) {
 
 export class SetupState {
   /** Resolves the target location for the requested artifact. */
+  /**
+   * @param {string} [cwd=process.cwd()] Repository working directory.
+   * @returns {Promise<string>} Private setup-state directory.
+   */
   static async location(cwd = process.cwd()) {
     const result = await command("git", ["rev-parse", "--git-common-dir"], { cwd });
     return join(resolve(cwd, result.stdout.trim()), "grait-setup");
   }
 
   /** Reads the requested file or persisted state. */
+  /**
+   * @param {string} repo Expected repository name in owner/name form.
+   * @param {string} [cwd=process.cwd()] Repository working directory.
+   * @returns {Promise<{directory: string, state: object}>} Setup directory and validated state.
+   */
   static async read(repo, cwd = process.cwd()) {
     const directory = await SetupState.location(cwd);
     const path = join(directory, "session.json");
@@ -188,6 +216,11 @@ export class SetupState {
   }
 
   /** Initializes the instance with its required state. */
+  /**
+   * @param {string} directory Private setup-state directory.
+   * @param {object} state Validated persisted state.
+   * @returns {SetupState} Initialized setup-state store.
+   */
   constructor(directory, state) {
     this.directory = directory;
     this.state = state;
@@ -195,6 +228,11 @@ export class SetupState {
   }
 
   /** Recovers a setup lock left behind by a stopped process. */
+  /**
+   * @param {string} path Setup lock path.
+   * @param {(pid: number) => void} [onStale] Optional callback for the stale process ID.
+   * @returns {Promise<void>}
+   */
   async recoverStaleLock(path, onStale) {
     const guardPath = join(this.directory, "lock-recovery");
     let guard;
@@ -263,6 +301,10 @@ export class SetupState {
   }
 
   /** Acquires the exclusive setup lock. */
+  /**
+   * @param {{recoverStale?: boolean, onStale?: (pid: number) => void}} [options] Stale-lock recovery controls.
+   * @returns {Promise<void>}
+   */
   async acquire({ recoverStale = false, onStale } = {}) {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     const info = await lstat(this.directory);
@@ -333,6 +375,9 @@ export class SetupState {
   }
 
   /** Persists the validated setup state to the session file. */
+  /**
+   * @returns {Promise<void>}
+   */
   async save() {
     validate(this.state, this.state.repo);
     const path = join(this.directory, "session.json");
@@ -365,6 +410,9 @@ export class SetupState {
   }
 
   /** Releases the setup lock and closes its file handle. */
+  /**
+   * @returns {Promise<void>}
+   */
   async release() {
     if (!this.lock) return;
     const path = join(this.directory, "lock");
@@ -379,6 +427,12 @@ export class SetupState {
   }
 
   /** Resolves the artifact path associated with the issue. */
+  /**
+   * @param {number} issue Issue number.
+   * @param {string} kind Artifact directory name.
+   * @param {boolean} [create=false] Whether to create the artifact directory.
+   * @returns {Promise<string|null>} Issue artifact path, or null when the directory is absent.
+   */
   async issueArtifactPath(issue, kind, create = false) {
     if (!Number.isSafeInteger(issue) || issue < 1)
       throw new Error("Issue artifacts require a positive issue number");
@@ -392,6 +446,10 @@ export class SetupState {
   }
 
   /** Reserves the local artifact workspace for the issue. */
+  /**
+   * @param {number} issue Issue number.
+   * @returns {Promise<void>}
+   */
   async reserveIssue(issue) {
     const directory = await this.issueArtifactPath(issue, "issue-reservations", true);
     await artifactDirectory(directory, true);
@@ -418,6 +476,10 @@ export class SetupState {
   }
 
   /** Checks whether the issue owns the local artifact reservation. */
+  /**
+   * @param {number} issue Issue number.
+   * @returns {Promise<boolean>} Whether an artifact reservation exists.
+   */
   async hasIssueReservation(issue) {
     const directory = await this.issueArtifactPath(issue, "issue-reservations");
     const info = directory && (await localInfo(directory));
@@ -428,6 +490,10 @@ export class SetupState {
   }
 
   /** Removes the issue reservation when no artifacts remain. */
+  /**
+   * @param {number} issue Issue number.
+   * @returns {Promise<string|null>} Removed reservation directory, or null when absent.
+   */
   async clearEmptyIssueReservation(issue) {
     if (!this.lock)
       throw new Error("Acquire the setup/orchestrator lock before clearing an issue reservation");
@@ -443,6 +509,10 @@ export class SetupState {
   }
 
   /** Stages the artifacts assigned to the claimed issue. */
+  /**
+   * @param {number} issue Issue number.
+   * @returns {Promise<void>}
+   */
   async prepareIssueArtifacts(issue) {
     if (!this.lock)
       throw new Error("Acquire the setup/orchestrator lock before preparing artifacts");
@@ -464,6 +534,10 @@ export class SetupState {
   }
 
   /** Creates the stable identity for the issue scratch workspace. */
+  /**
+   * @param {number} issue Issue number.
+   * @returns {Promise<{dev: number, ino: number}|null>} Scratch identity, or null when absent.
+   */
   async issueScratchIdentity(issue) {
     const path = await this.issueArtifactPath(issue, "issue-scratch-owners");
     const info = path && (await localInfo(path));
@@ -487,6 +561,10 @@ export class SetupState {
   }
 
   /** Removes the scratch identity after issue cleanup. */
+  /**
+   * @param {number} issue Issue number.
+   * @returns {Promise<void>}
+   */
   async clearIssueScratchIdentity(issue) {
     const path = await this.issueArtifactPath(issue, "issue-scratch-owners");
     if (path)

@@ -1,5 +1,10 @@
 export class GitHub {
-  /** Initializes the instance with its required state. */
+  /**
+   * Initializes the instance with its required state.
+   * @param {string} token GitHub API token.
+   * @param {{fetcher?: typeof fetch, apiUrl?: string}} [options] Request implementation and API URL.
+   * @returns {GitHub} Initialized API client.
+   */
   constructor(
     token,
     { fetcher = fetch, apiUrl = process.env.GITHUB_API_URL || "https://api.github.com" } = {},
@@ -10,7 +15,12 @@ export class GitHub {
     this.apiUrl = apiUrl.replace(/\/$/, "");
   }
 
-  /** Sends an authenticated GitHub API request and returns its response. */
+  /**
+   * Sends an authenticated GitHub API request and returns its response.
+   * @param {string} path API endpoint path.
+   * @param {{method?: string, body?: object, binary?: boolean}} [options] Request method, payload, and response mode.
+   * @returns {Promise<*>} Parsed JSON, binary response, or null for a no-content response.
+   */
   async request(path, { method = "GET", body, binary = false } = {}) {
     const response = await this.fetcher(`${this.apiUrl}/${path.replace(/^\//, "")}`, {
       method,
@@ -36,7 +46,12 @@ export class GitHub {
         : response.json();
   }
 
-  /** Retrieves all pages of results from a GitHub API endpoint. */
+  /**
+   * Retrieves all pages of results from a GitHub API endpoint.
+   * @param {string} path API endpoint path.
+   * @param {string} [key] Response property containing the page array.
+   * @returns {Promise<object[]>} Combined results from all pages.
+   */
   async list(path, key) {
     const values = [];
     for (let page = 1; page <= 1000; page++) {
@@ -50,7 +65,12 @@ export class GitHub {
     throw new Error(`Pagination limit reached for ${path}`);
   }
 
-  /** Sends an authenticated GitHub GraphQL request. */
+  /**
+   * Sends an authenticated GitHub GraphQL request.
+   * @param {string} query GraphQL query document.
+   * @param {object} [variables={}] GraphQL variables.
+   * @returns {Promise<object>} GraphQL data object.
+   */
   async graphql(query, variables = {}) {
     const response = await this.request("graphql", { method: "POST", body: { query, variables } });
     if (response.errors?.length || !response.data)

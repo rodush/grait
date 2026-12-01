@@ -23,7 +23,11 @@ import { configureRepositoryRules } from "./lib/ruleset-setup.mjs";
 import { isEntrypoint } from "./lib/entrypoint.mjs";
 import { bundledRuntime } from "./lib/runtime-resources.mjs";
 
-/** Runs the bootstrap CLI workflow. */
+/**
+ * Runs the bootstrap CLI workflow.
+ * @param {string[]} [args=process.argv.slice(2)] - Bootstrap command-line arguments.
+ * @returns {Promise<void>} Resolves after planning or applying bootstrap configuration.
+ */
 export async function bootstrapMain(args = process.argv.slice(2)) {
   const { values } = parseArgs({
     args,
@@ -142,8 +146,8 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
       const repository = await api.request(`repos/${repo}`);
       const currentVariables = await api.list(`repos/${repo}/actions/variables`, "variables");
       const publishedVariables = publishingVariableMap(currentVariables);
-      const variable = /** Reads the configured repository variable by name. */ (name) =>
-        publishedVariables.get(name);
+      /** Reads the configured repository variable by name. */
+      const variable = (name) => publishedVariables.get(name);
       const roles = Object.values(publishingRoles);
       const bindingNames = roles.flatMap(
         ({ app, bot }) => [
@@ -184,7 +188,12 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
           throw new Error(
             `Bootstrap publishing identity differs from the recorded value for ${name}`,
           );
-      /** Sets the variable. */
+      /**
+       * Creates or updates a repository Actions variable.
+       * @param {string} name - Variable name.
+       * @param {string|number|boolean} value - Value to store.
+       * @returns {Promise<void>} Resolves after the variable is updated locally and remotely.
+       */
       async function setVariable(name, value) {
         const existing = currentVariables.find(
           (item) =>

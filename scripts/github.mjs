@@ -8,13 +8,22 @@ import { command, withoutCredentials } from "./lib/setup-process.mjs";
 import { conventionalTitle } from "./lib/policy.mjs";
 import { assertRoleChanges } from "./lib/tdd.mjs";
 
-/** Requires independent Green evidence for the exact current head before publishing. */
+/**
+ * Requires independent Green evidence for the exact current head before publishing.
+ * @param {object} state - Accepted issue ledger state.
+ * @param {string} head - Exact commit SHA to publish.
+ * @param {string} operation - Publication operation being authorized.
+ * @returns {void} Throws when exact-head Green evidence is missing.
+ */
 function requireGreen(state, head, operation) {
   if (!hasCurrentGreen(state, head))
     throw new Error(`Independent Green evidence for this exact ${operation} head is required`);
 }
 
-/** Runs the GitHub operations CLI workflow. */
+/**
+ * Runs the GitHub operations CLI workflow.
+ * @returns {Promise<void>} Resolves after the selected GitHub operation completes.
+ */
 export async function githubMain() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,

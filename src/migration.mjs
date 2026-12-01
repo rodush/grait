@@ -37,7 +37,11 @@ const configPath = "workflow.config.json";
 const ownersPath = ".github/CODEOWNERS";
 const workflowPath = `.github/workflows/${installerWorkflow}`;
 
-/** Checks whether project scripts invoke the legacy tooling. */
+/**
+ * Checks whether project scripts invoke the legacy tooling.
+ * @param {string} source - Package script text to inspect.
+ * @returns {string[]} Script names invoked by npm commands.
+ */
 function npmScriptsInvoked(source) {
   return Array.from(
     source.matchAll(
@@ -47,7 +51,16 @@ function npmScriptsInvoked(source) {
   );
 }
 
-/** Ensures the stock CI workflow runs only template checks. */
+/**
+ * Ensures the stock CI workflow runs only template checks.
+ * @param {object} options - CI workflow validation inputs.
+ * @param {string} options.root - Target repository root.
+ * @param {string} options.workflow - Pinned workflow contents.
+ * @param {object} options.template - Legacy template metadata.
+ * @param {Map<string, object>} options.indexed - Current Git index metadata.
+ * @param {string|null} options.manifest - Current package manifest text.
+ * @returns {Promise<void>} Resolves when the workflow only runs template checks.
+ */
 async function assertStockCiRunsOnlyTemplateChecks({
   root,
   workflow,
@@ -112,7 +125,20 @@ async function assertStockCiRunsOnlyTemplateChecks({
   }
 }
 
-/** Builds the set of project changes needed for migration. */
+/**
+ * Builds the set of project changes needed for migration.
+ * @param {object} options - Migration inputs.
+ * @param {string} options.root - Target repository root.
+ * @param {string} options.config - Current workflow configuration text.
+ * @param {string} options.repo - Bound owner/repository name.
+ * @param {string} options.harness - Selected supported harness.
+ * @param {string[]} options.maintainers - Configured GitHub maintainers.
+ * @param {object} options.runner - Configured application test runner.
+ * @param {string} options.version - Running package version.
+ * @param {string} options.revision - New pinned GRAIT revision.
+ * @param {object} options.template - Fetched legacy template.
+ * @returns {Promise<object>} Planned artifacts, changes, and retained-file findings.
+ */
 async function migrationPlan({
   root,
   config,
@@ -228,10 +254,8 @@ async function migrationPlan({
       manifest: await readArtifact(root, "package.json"),
     });
   const runnerArgs = [runner?.install, runner?.command].filter(Array.isArray).flat();
-  const findReferences = /** Finds project files that reference a selected path. */ async (
-    paths,
-    superseded,
-  ) => {
+  /** Finds project files that reference a selected legacy path. */
+  const findReferences = async (paths, superseded) => {
     // The workflow config also lists paths for policy and permissions. Only its
     // actual runner commands make a legacy file an execution dependency.
     const references = await retainedLegacyReferences(root, paths, [configPath, ...superseded]);
@@ -285,7 +309,11 @@ async function migrationPlan({
   return { artifacts, changes, retained, references };
 }
 
-/** Prints the migration plan for operator review. */
+/**
+ * Prints the migration plan for operator review.
+ * @param {object} plan - Migration preview containing changes and retained-file findings.
+ * @returns {void} Writes the plan to standard output.
+ */
 function printPlan(plan) {
   console.log(renderInstallationPlan(plan));
   if (plan.references.length)
@@ -298,7 +326,12 @@ function printPlan(plan) {
     );
 }
 
-/** Confirms the migration changes match the accepted plan. */
+/**
+ * Confirms the migration changes match the accepted plan.
+ * @param {object[]} expected - Changes accepted during preview.
+ * @param {object[]} actual - Changes produced by the current migration plan.
+ * @returns {void} Throws when the changes differ from the accepted plan.
+ */
 function assertSameChanges(expected, actual) {
   if (
     expected.length !== actual.length ||
@@ -320,7 +353,12 @@ function assertSameChanges(expected, actual) {
     throw new Error("Project artifacts changed since preview. Review the plan and retry");
 }
 
-/** Removes the completed artifact transaction record. */
+/**
+ * Removes the completed artifact transaction record.
+ * @param {object} store - Setup state store.
+ * @param {object} transaction - Migration transaction checkpoint.
+ * @returns {Promise<void>} Resolves after the checkpoint and staging directory are removed.
+ */
 async function clearTransaction(store, transaction) {
   delete store.state.artifactTransaction;
   try {
@@ -332,7 +370,16 @@ async function clearTransaction(store, transaction) {
   await rm(transaction.directory, { recursive: true, force: true });
 }
 
-/** Applies the validated migration changes to the target repository. */
+/**
+ * Applies the validated migration changes to the target repository.
+ * @param {object} options - Migration transaction inputs.
+ * @param {string} options.root - Target repository root.
+ * @param {string} options.revision - New pinned GRAIT revision.
+ * @param {string} options.legacyRevision - Pinned legacy template revision.
+ * @param {object} options.store - Setup state store.
+ * @param {object} options.plan - Validated migration plan.
+ * @returns {Promise<void>} Resolves after the artifacts have been applied.
+ */
 async function applyMigration({ root, revision, legacyRevision, store, plan }) {
   const directory = await privateStagingDirectory(root, "grait-artifacts-");
   try {
@@ -358,7 +405,14 @@ async function applyMigration({ root, revision, legacyRevision, store, plan }) {
   }
 }
 
-/** Runs the legacy repository migration workflow. */
+/**
+ * Runs the legacy repository migration workflow.
+ * @param {object} options - Migration command inputs.
+ * @param {string[]} options.args - CLI arguments.
+ * @param {string} options.cwd - Selected working directory.
+ * @param {string} options.version - Running package version.
+ * @returns {Promise<number>} The command exit code.
+ */
 export async function runMigration({ args, cwd, version }) {
   const { values } = parseArgs({
     args,

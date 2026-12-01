@@ -16,7 +16,12 @@ import { sameLogin } from "../scripts/lib/policy.mjs";
 import { assertIntegrationBranch, githubLogin, verifyInitHarness } from "./init-context.mjs";
 import { bundledRuntime, packageResource, runtimeFile } from "../scripts/lib/runtime-resources.mjs";
 
-/** Creates the private staging directory used during installation. */
+/**
+ * Creates the private staging directory used during installation.
+ * @param {string} root - Target repository root.
+ * @param {string} prefix - Temporary directory name prefix.
+ * @returns {Promise<string>} The private directory path outside the target worktree.
+ */
 export async function privateStagingDirectory(root, prefix) {
   const base = await realpath(tmpdir());
   const pathFromRoot = relative(root, base);
@@ -25,13 +30,23 @@ export async function privateStagingDirectory(root, prefix) {
   return mkdtemp(join(base, prefix));
 }
 
-/** Resolves the installer state directory for the target project. */
+/**
+ * Resolves the installer state directory for the target project.
+ * @param {object} options - Installer store inputs.
+ * @param {string} options.root - Target repository root.
+ * @param {string} options.repo - Target owner/repository name.
+ * @returns {Promise<SetupState>} The loaded setup state store.
+ */
 export async function installerStore({ root, repo }) {
   const { directory, state } = await SetupState.read(repo, root);
   return new SetupState(directory, state);
 }
 
-/** Loads setup inputs needed to provision the target repository. */
+/**
+ * Loads setup inputs needed to provision the target repository.
+ * @param {string} repo - Target owner/repository name.
+ * @returns {Promise<{api: GitHub, token: string, operator: object, repository: object}>} Authenticated setup context.
+ */
 async function readProvisioningContext(repo) {
   let token;
   try {
@@ -53,7 +68,13 @@ async function readProvisioningContext(repo) {
   return { api, token, operator, repository };
 }
 
-/** Validates writer and reviewer bindings before setup changes. */
+/**
+ * Validates writer and reviewer bindings before setup changes.
+ * @param {string} repo - Target owner/repository name.
+ * @param {Map<string, string>} variables - Repository Actions variables.
+ * @param {object} state - Persisted setup state.
+ * @returns {void} Throws when publishing App bindings are invalid.
+ */
 function checkSetupBindings(repo, variables, state) {
   try {
     assertSetupPublishingBindings(variables, state);
@@ -84,7 +105,11 @@ function checkSetupBindings(repo, variables, state) {
   }
 }
 
-/** Checks installation prerequisites before changing the target. */
+/**
+ * Checks installation prerequisites before changing the target.
+ * @param {object} options - Resolved initialization options.
+ * @returns {Promise<object>} Options completed with verified target details.
+ */
 export async function preflightInstallation(options) {
   const { root, repo, state } = options;
   const { api, operator, repository } = await readProvisioningContext(repo);
@@ -148,7 +173,11 @@ export async function preflightInstallation(options) {
   };
 }
 
-/** Creates the required installation state and managed artifacts. */
+/**
+ * Creates the required installation state and managed artifacts.
+ * @param {object} options - Provisioning inputs and persisted setup state.
+ * @returns {Promise<{config: object, codeowners: string}>} Generated workflow configuration and ownership file.
+ */
 export async function provision(options) {
   const { root, repo, store } = options;
   const { api, token, operator, repository } = await readProvisioningContext(repo);
@@ -176,9 +205,7 @@ export async function provision(options) {
     keys: { writer: options.writerKey, reviewer: options.reviewerKey },
     openBrowser: options.noBrowser
       ? null
-      : /** Opens the GitHub App installation URL in a browser and prints it if launching fails. */ async (
-          url,
-        ) => {
+      : async (url) => {
           const opened = await command("gh", ["browse", url], {
             cwd: root,
             allowFailure: true,

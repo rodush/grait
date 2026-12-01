@@ -5,13 +5,25 @@ import { readArtifact } from "./artifact-stage.mjs";
 import { setupQuestion } from "../scripts/lib/bootstrap.mjs";
 
 const repoPattern = /^[\w.-]+\/[\w.-]+$/;
-const projectNumber = /** Resolves and validates the selected GitHub Project number. */ (number) =>
+/**
+ * Checks whether a value is a valid GitHub Project number.
+ * @param {string|undefined} number - Candidate Project number.
+ * @returns {boolean} Whether the number is a positive supported integer.
+ */
+const projectNumber = (number) =>
   /^[1-9]\d*$/.test(number ?? "") && Number(number) <= 2147483647;
-export const githubLogin = /** Validates a GitHub login and returns its normalized value. */ (
-  login,
-) => typeof login === "string" && /^[\w-]+$/.test(login);
+/**
+ * Checks whether a value is a valid GitHub login.
+ * @param {unknown} login - Candidate GitHub login.
+ * @returns {boolean} Whether the value matches GitHub login syntax.
+ */
+export const githubLogin = (login) => typeof login === "string" && /^[\w-]+$/.test(login);
 
-/** Extracts the target repository from its Git remote URL. */
+/**
+ * Extracts the target repository from its Git remote URL.
+ * @param {string} url Git remote URL.
+ * @returns {string|undefined} Owner/repository name, or undefined when the remote is not GitHub.
+ */
 function targetFromRemote(url) {
   const match = url.match(
     /^(?:https?:\/\/(?:[^/@]+@)?github\.com\/|ssh:\/\/(?:git@)?github\.com\/|(?:git@)?github\.com:)([\w.-]+\/[\w.-]+?)\/?$/i,
@@ -19,7 +31,11 @@ function targetFromRemote(url) {
   return match?.[1].replace(/\.git$/i, "");
 }
 
-/** Lists the configured Git remotes for the current repository. */
+/**
+ * Lists the configured Git remotes for the current repository.
+ * @param {string} root Repository root directory.
+ * @returns {Promise<Array<{name: string, repo: string, fetch: boolean}>>} GitHub remotes and their fetch/push roles.
+ */
 async function repositoryRemotes(root) {
   const { code, stdout } = await command(
     "git",
@@ -42,7 +58,11 @@ async function repositoryRemotes(root) {
     );
 }
 
-/** Selects the repository that will receive the GRAIT workflow. */
+/**
+ * Selects the repository that will receive the GRAIT workflow.
+ * @param {Array<{repo: string}>} remotes Configured remotes with inferred GitHub repositories.
+ * @returns {Promise<string>} The selected owner/repository name.
+ */
 async function chooseRepository(remotes) {
   const targets = [
     ...new Map(
@@ -83,7 +103,13 @@ async function chooseRepository(remotes) {
   );
 }
 
-/** Resolves the default branch from the local Git metadata. */
+/**
+ * Resolves the default branch from the local Git metadata.
+ * @param {string} root Repository root directory.
+ * @param {string} repo Target owner/repository name.
+ * @param {Array<{name: string, repo: string, fetch: boolean}>} remotes Configured Git remotes.
+ * @returns {Promise<string|undefined>} The unique default branch, if known locally.
+ */
 async function localDefaultBranch(root, repo, remotes) {
   const branches = new Set();
   for (const { name, repo: remote, fetch } of remotes) {
@@ -101,7 +127,10 @@ async function localDefaultBranch(root, repo, remotes) {
   return branches.size === 1 ? [...branches][0] : undefined;
 }
 
-/** Selects the native agent harness for the target repository. */
+/**
+ * Selects the native agent harness for the target repository.
+ * @returns {Promise<string>} The selected supported harness name.
+ */
 async function chooseHarness() {
   if (!process.stdin.isTTY) return "codex";
   const available = (
@@ -127,7 +156,11 @@ async function chooseHarness() {
   return selected;
 }
 
-/** Parses and validates the configured maintainer identities. */
+/**
+ * Parses and validates the configured maintainer identities.
+ * @param {string|undefined} input - Comma-separated GitHub logins.
+ * @returns {string[]|undefined} Normalized login names, or undefined when not supplied.
+ */
 function parseMaintainers(input) {
   if (input === undefined) return undefined;
   return input
@@ -138,7 +171,11 @@ function parseMaintainers(input) {
     );
 }
 
-/** Builds the initialization context from the selected project inputs. */
+/**
+ * Builds the initialization context from the selected project inputs.
+ * @param {object} input - Repository, installation, and operator selections.
+ * @returns {Promise<object>} The validated initialization context.
+ */
 export async function initContext(input) {
   const { root } = input;
   const prior = (await readInstallation(root))?.record;
@@ -197,7 +234,12 @@ export async function initContext(input) {
   };
 }
 
-/** Checks that the current branch is safe for integration setup. */
+/**
+ * Checks that the current branch is safe for integration setup.
+ * @param {string} root - Repository root directory.
+ * @param {string|undefined} defaultBranch - Detected default branch name.
+ * @returns {Promise<void>} Resolves when the current branch is safe for setup.
+ */
 export async function assertIntegrationBranch(root, defaultBranch) {
   const { stdout } = await command("git", ["branch", "--show-current"], { cwd: root });
   const branch = stdout.trim();
@@ -208,7 +250,11 @@ export async function assertIntegrationBranch(root, defaultBranch) {
     );
 }
 
-/** Confirms the selected harness is supported by this installation. */
+/**
+ * Confirms the selected harness is supported by this installation.
+ * @param {string} harness - Selected native harness name.
+ * @returns {Promise<void>} Resolves when the harness is available.
+ */
 export async function verifyInitHarness(harness) {
   try {
     await requireSubscription(harness);

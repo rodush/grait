@@ -58,6 +58,11 @@ const isRepositoryName = (name) =>
   typeof name === "string" && /^[a-z0-9-]+\/(?!\.{1,2}$)[\w.-]+$/i.test(name);
 
 /** Checks whether the current pull request head has an effective approval. */
+/**
+ * @param {object[]} reviews GitHub pull request reviews.
+ * @param {string} head Exact pull request head SHA.
+ * @returns {boolean} Whether the current head has approval and no effective changes request.
+ */
 function hasEffectiveApproval(reviews, head) {
   const decisions = new Map();
   // GitHub lists reviews chronologically, so the last decisive review per reviewer wins.
@@ -79,6 +84,11 @@ function hasEffectiveApproval(reviews, head) {
 }
 
 /** Checks whether a resolved path stays inside the designated root. */
+/**
+ * @param {string} path Resolved path to check.
+ * @param {string} directory Designated root directory.
+ * @returns {boolean} Whether the path is inside the directory.
+ */
 function within(path, directory) {
   const fromDirectory = relative(directory, path);
   return (
@@ -88,6 +98,11 @@ function within(path, directory) {
 
 // An absent leaf is safe only if its existing ancestors have their expected identity.
 /** Checks whether the path exists as a directory without hiding filesystem errors. */
+/**
+ * @param {string} path Directory path to inspect.
+ * @returns {Promise<boolean>} Whether the path exists as a real directory.
+ * @throws {Error} If an existing path or parent is not a real directory.
+ */
 async function directoryExists(path) {
   const stat = await lstat(path).catch((error) => {
     if (error.code !== "ENOENT") throw error;
@@ -103,6 +118,10 @@ async function directoryExists(path) {
 }
 
 /** Parses Git worktree metadata into structured entries. */
+/**
+ * @param {string} output NUL-delimited Git worktree listing.
+ * @returns {Array<Record<string, string>>} Parsed worktree records.
+ */
 function parseWorktrees(output) {
   return output
     .split("\0\0")
@@ -159,6 +178,15 @@ async function readOperationFile(path) {
 }
 
 /** Prevents an issue branch from being used by another work item. */
+/**
+ * @param {(args: string[], directory?: string) => Promise<string>} git Git command runner.
+ * @param {Array<Record<string, string>>} worktrees Registered worktree records.
+ * @param {string} common Git common directory.
+ * @param {string} branch Issue branch name.
+ * @param {string} [removableWorktree] Worktree path being removed by this operation.
+ * @returns {Promise<void>}
+ * @throws {Error} If the branch is in use by another checkout or Git operation.
+ */
 async function checkBranchUse(git, worktrees, common, branch, removableWorktree) {
   const ref = `refs/heads/${branch}`;
   for (const entry of worktrees) {
@@ -229,6 +257,14 @@ async function checkBranchUse(git, worktrees, common, branch, removableWorktree)
 }
 
 /** Validates the task-owned scratch directory before cleanup. */
+/**
+ * @param {string} scratch Scratch directory path.
+ * @param {{dev: number, ino: number}|null} identity Recorded directory identity.
+ * @param {Array<Record<string, string>>} worktrees Registered worktrees.
+ * @param {string[]} currentDirectories Directories occupied by the current process.
+ * @returns {Promise<boolean>} Whether the owned scratch directory exists and is safe to remove.
+ * @throws {Error} If the directory identity or contents are unsafe.
+ */
 async function checkScratch(scratch, identity, worktrees, currentDirectories) {
   if (!(await directoryExists(scratch))) return false;
   const { dev, ino } = await lstat(scratch);
@@ -260,6 +296,10 @@ async function checkScratch(scratch, identity, worktrees, currentDirectories) {
 // The caller must establish that the claim completed at this merged head and
 // that workers have relinquished ownership before invoking local cleanup.
 /** Removes task-owned working artifacts after the issue is complete. */
+/**
+ * @param {object} options Completed issue, accepted branch and head, repository, and scratch identity.
+ * @returns {Promise<{removed: string[], failures: string[]}>} Cleanup results.
+ */
 export async function cleanupTaskArtifacts({
   issue,
   branch,
@@ -418,6 +458,10 @@ export async function cleanupTaskArtifacts({
 // or dispatches Actions; the signed-in native harness owns agent execution.
 export class LocalOrchestrator {
   /** Initializes the instance with its required state. */
+  /**
+   * @param {object} options Verified APIs, Project, repository, identities, configuration, and local state.
+   * @returns {LocalOrchestrator} Initialized local workflow orchestrator.
+   */
   constructor({ api, humanApi, reviewerApi, project, repo, writerId, reviewerId, config, store }) {
     if (!sameLogin(config.controllerRepository, repo) || !sameLogin(project.controller, repo))
       throw new Error("Repository and Project must be bound to this orchestrator");
@@ -444,6 +488,12 @@ export class LocalOrchestrator {
   }
 
   /** Loads the requested GitHub issue and its Project state. */
+  /**
+   * @param {number} number Issue number.
+   * @param {object} [options] Admission options.
+   * @returns {Promise<object>} Open, admitted issue.
+   * @throws {Error} If the issue is invalid, closed, or not admitted.
+   */
   async issue(number, options) {
     if (!Number.isSafeInteger(number) || number < 1)
       throw new Error("A positive issue number is required");
@@ -455,6 +505,12 @@ export class LocalOrchestrator {
   }
 
   /** Stops workflow operations when a controlling issue label is present. */
+  /**
+   * @param {object} item GitHub issue or pull request.
+   * @param {{reportingHumanAttention?: boolean}} [options] Whether human-attention reporting is permitted.
+   * @returns {void}
+   * @throws {Error} If a pause or human-resolution label blocks work.
+   */
   checkControlLabels(item, { reportingHumanAttention = false } = {}) {
     const names = labels(item);
     if (
@@ -465,6 +521,12 @@ export class LocalOrchestrator {
   }
 
   /** Checks whether the contributor is admitted to agent-managed work. */
+  /**
+   * @param {object} item GitHub issue or pull request.
+   * @param {object} [options] Admission options for control labels.
+   * @returns {Promise<void>}
+   * @throws {Error} If the contributor is not admitted.
+   */
   async admit(item, options) {
     this.checkControlLabels(item, options);
     const names = labels(item);
@@ -485,11 +547,21 @@ export class LocalOrchestrator {
   }
 
   /** Lists the native issues blocking the requested issue. */
+  /**
+   * @param {string} repo Repository name in owner/name form.
+   * @param {number} number Issue number.
+   * @returns {Promise<object[]>} Blocking GitHub issues.
+   */
   async blockers(repo, number) {
     return this.api.list(`repos/${repo}/issues/${number}/dependencies/blocked_by`);
   }
 
   /** Validates the recorded orchestrator state before continuing. */
+  /**
+   * @param {object} state Issue ledger state.
+   * @returns {void}
+   * @throws {Error} If an earlier operation is pending or the issue is paused.
+   */
   checkState(state) {
     if (state.pending)
       throw new Error(
@@ -499,6 +571,11 @@ export class LocalOrchestrator {
   }
 
   /** Parses a repository issue reference into its canonical form. */
+  /**
+   * @param {object} issue GitHub issue with repository identity.
+   * @returns {string} Canonical owner/repository#number reference.
+   * @throws {Error} If the issue identity is inaccessible.
+   */
   reference(issue) {
     const repo =
       issue.repository?.full_name ||
@@ -510,6 +587,11 @@ export class LocalOrchestrator {
   }
 
   /** Publishes the human-attention status for the current work item. */
+  /**
+   * @param {object} issue GitHub issue.
+   * @param {{blocker: string, action: string}} attention Public blocker and required action.
+   * @returns {Promise<void>}
+   */
   async publishHumanAttention(issue, attention) {
     const label = this.config.labels.needsHuman;
     if (!labels(issue).includes(label))
@@ -833,6 +915,10 @@ export class LocalOrchestrator {
   }
 
   /** Counts the Project story slots currently available for new claims. */
+  /**
+   * @param {object} [replacing] Existing story whose slot is being reused.
+   * @returns {Promise<number>} Available story slots after Review reservations.
+   */
   async availableStorySlots(replacing) {
     const reviewStories = new Map();
     for (const item of this.project.items) {
@@ -920,6 +1006,10 @@ export class LocalOrchestrator {
   }
 
   /** Loads GitHub Actions check results for the pull request. */
+  /**
+   * @param {number} number Pull request number.
+   * @returns {Promise<object>} Check results bound to the current pull request head.
+   */
   async checks(number) {
     if (!Number.isSafeInteger(number) || number < 1)
       throw new Error("A positive PR number is required");
@@ -933,6 +1023,11 @@ export class LocalOrchestrator {
   }
 
   /** Loads required checks for the exact pull request head. */
+  /**
+   * @param {string} head Exact pull request head SHA.
+   * @returns {Promise<object>} Required and observed check status for the head.
+   * @throws {Error} If the head is not an exact commit SHA.
+   */
   async checksForHead(head) {
     if (!exactHead(head)) throw new Error("Check lookup requires an exact PR head SHA");
     const configured = requiredChecks(this.config);
@@ -971,6 +1066,12 @@ export class LocalOrchestrator {
   }
 
   /** Confirms a failed required check permits a tester-first correction. */
+  /**
+   * @param {object} pr Current pull request.
+   * @param {{prNumber: number, issue: number, branch: string, head: string}} context Accepted PR and issue identity.
+   * @returns {Promise<void>}
+   * @throws {Error} If the PR, claim, review state, or required check does not authorize correction.
+   */
   async authorizeCiFix(pr, { prNumber, issue, branch, head }) {
     const assertClaimedHead = /** Confirms the issue branch matches its recorded claimed head. */ (
       candidate,
@@ -1024,6 +1125,12 @@ export class LocalOrchestrator {
   }
 
   /** Publishes the formal review decision and inline findings. */
+  /**
+   * @param {number} number Pull request number.
+   * @param {object} data Exact-head review verdict, metadata, and findings.
+   * @returns {Promise<object>} Recorded review-loop decision.
+   * @throws {Error} If the pull request, review payload, or required evidence is invalid.
+   */
   async review(number, data) {
     if (!Number.isSafeInteger(number) || number < 1 || !/^[a-f0-9]{40}$/.test(data.head))
       throw new Error("Review requires a positive PR number and exact head SHA");
@@ -1177,6 +1284,10 @@ export class LocalOrchestrator {
   }
 
   /** Synchronizes the issue Project status with the linked pull request. */
+  /**
+   * @param {number} number Pull request number.
+   * @returns {Promise<object>} Updated issue status or triage action.
+   */
   async sync(number) {
     if (!Number.isSafeInteger(number) || number < 1)
       throw new Error("A positive PR number is required");
@@ -1271,6 +1382,13 @@ export class LocalOrchestrator {
   }
 
   /** Cleans task artifacts after the linked issue is complete. */
+  /**
+   * @param {number} issue Completed issue number.
+   * @param {object} item Associated Project item.
+   * @param {object} pr Merged pull request.
+   * @param {object} state Issue ledger state.
+   * @returns {Promise<{removed: string[], failures: string[]}>} Cleanup results or blocking reasons.
+   */
   async cleanupCompletedIssue(issue, item, pr, state) {
     const { claim, tdd } = state;
     const head = pr.head.sha;

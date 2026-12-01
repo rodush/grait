@@ -2,18 +2,43 @@ import { validateTddConfig, validateTddExemption } from "./tdd.mjs";
 import { createHash } from "node:crypto";
 import { validateRoleProfiles } from "./role-profiles.mjs";
 
-export const digest = /** Computes a stable digest for the supplied workflow data. */ (value) =>
+/**
+ * Computes a stable digest for the supplied workflow data.
+ * @param {string} value Serialized workflow data.
+ * @returns {string} SHA-256 digest.
+ */
+export const digest = (value) =>
   createHash("sha256").update(value).digest("hex");
-export const issueDigest = /** Computes the current issue title and body digest. */ (issue) =>
+/**
+ * Computes the current issue title and body digest.
+ * @param {{title: string, body?: string|null}} issue GitHub issue.
+ * @returns {string} SHA-256 digest of the title and body.
+ */
+export const issueDigest = (issue) =>
   digest(JSON.stringify([issue.title, issue.body || ""]));
-export const sameLogin = /** Checks whether two GitHub login names refer to the same user. */ (
-  a,
-  b,
-) => typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase();
-export const positiveInteger = /** Validates and normalizes a positive integer. */ (value) =>
+/**
+ * Checks whether two GitHub login names refer to the same user.
+ * @param {unknown} a First login.
+ * @param {unknown} b Second login.
+ * @returns {boolean} Whether both logins match without regard to case.
+ */
+export const sameLogin = (a, b) =>
+  typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase();
+/**
+ * Validates and normalizes a positive integer.
+ * @param {unknown} value Candidate integer value.
+ * @returns {boolean} Whether the value represents a positive safe integer.
+ */
+export const positiveInteger = (value) =>
   /^\d+$/.test(String(value)) && Number.isSafeInteger(Number(value)) && Number(value) > 0;
 
-/** Parses a native issue blocker reference. */
+/**
+ * Parses a native issue blocker reference.
+ * @param {string} body Issue comment body.
+ * @param {string} name Fenced metadata block language.
+ * @returns {*} Parsed metadata value.
+ * @throws {Error} If the body does not contain exactly one matching metadata block.
+ */
 export function parseBlock(body, name) {
   const matches = [
     ...(body || "").matchAll(new RegExp("```" + name + "\\s*\\n([\\s\\S]*?)\\n```", "g")),
@@ -24,7 +49,12 @@ export function parseBlock(body, name) {
 
 export const defaultMaxReady = 5;
 
-/** Loads the required CI check names and publisher IDs. */
+/**
+ * Loads the required CI check names and publisher IDs.
+ * @param {object} config Workflow configuration.
+ * @returns {Array<{name: string, appId: number}>} Required CI checks.
+ * @throws {Error} If check names or publisher App IDs are invalid or duplicated.
+ */
 export function requiredChecks(config) {
   const ci = config.ci;
   if (ci === undefined) return [];
@@ -49,7 +79,12 @@ export function requiredChecks(config) {
   return checks;
 }
 
-/** Validates the workflow configuration against its schema. */
+/**
+ * Validates the workflow configuration against its schema.
+ * @param {object} config Candidate workflow configuration.
+ * @returns {object} The validated configuration.
+ * @throws {Error} If any required setting or scope is invalid.
+ */
 export function validateConfig(config) {
   requiredChecks(config);
   if (config.schemaVersion !== 2 || config.execution !== "local")
@@ -135,7 +170,13 @@ export function validateConfig(config) {
   return config;
 }
 
-/** Validates the triage assessment for the current issue. */
+/**
+ * Validates the triage assessment for the current issue.
+ * @param {object} data Triage assessment payload.
+ * @param {object} issue Current GitHub issue.
+ * @returns {object} Validated assessment with normalized human-attention data.
+ * @throws {Error} If the assessment is stale or incomplete.
+ */
 export function validateTriage(data, issue) {
   if (data.version !== 1 || data.issue !== issue.number || data.digest !== issueDigest(issue))
     throw new Error("Stale or invalid triage attestation");
@@ -198,7 +239,17 @@ export function validateTriage(data, issue) {
   };
 }
 
-/** Validates the formal review payload and its exact-head metadata. */
+/**
+ * Validates the formal review payload and its exact-head metadata.
+ * @param {object} data Review metadata payload.
+ * @param {object} review GitHub's recorded review.
+ * @param {object} context Expected pull request number, commit SHA, and review round.
+ * @param {number} context.number Pull request number.
+ * @param {string} context.head Exact reviewed commit SHA.
+ * @param {number} context.round Expected review round.
+ * @returns {object} Validated review payload.
+ * @throws {Error} If metadata differs from GitHub's review or the verdict is invalid.
+ */
 export function validateReview(data, review, { number, head, round }) {
   if (
     data.version !== 1 ||
@@ -243,7 +294,11 @@ export function validateReview(data, review, { number, head, round }) {
   return data;
 }
 
-/** Computes the digest of the proposed repository patch. */
+/**
+ * Computes the digest of the proposed repository patch.
+ * @param {Array<object>} files Changed pull request files.
+ * @returns {string} Stable SHA-256 digest of the patch.
+ */
 export function patchDigest(files) {
   // Ignore diff line positions so moving an unchanged finding does not reset the loop.
   const changes = files.map(
@@ -271,7 +326,12 @@ export function patchDigest(files) {
   );
 }
 
-/** Determines whether the automated review loop may continue. */
+/**
+ * Determines whether the automated review loop may continue.
+ * @param {Array<object>} history Review and fix history.
+ * @param {object} config Workflow limits.
+ * @returns {{action: string, reason?: string}} Next review-loop action and optional stop reason.
+ */
 export function loopDecision(history, config) {
   const current = history.at(-1);
   if (!current) return { action: "review" };
@@ -312,7 +372,11 @@ export function loopDecision(history, config) {
   return { action: current.rethink ? "rethink" : "fix" };
 }
 
-/** Builds the stable key used to identify a Project story. */
+/**
+ * Builds the stable key used to identify a Project story.
+ * @param {object} item GitHub Project item.
+ * @returns {string|object} Stable issue key, item key, or original item fallback.
+ */
 export function projectStoryKey(item) {
   const { content } = item;
   const repository = content?.repository?.nameWithOwner;
@@ -325,7 +389,14 @@ export function projectStoryKey(item) {
   return item.id ? `item:${item.id}` : item;
 }
 
-/** Counts the story slots currently available for work. */
+/**
+ * Counts the story slots currently available for work.
+ * @param {Array<object>} items Active Project items.
+ * @param {object} config Workflow status and story-capacity settings.
+ * @param {Array<object>} [reviewReservations=[]] Stories still occupying Review capacity.
+ * @param {object} [replacing] Story whose existing slot is being reused.
+ * @returns {number} Available story slots.
+ */
 export function availableSlots(items, config, reviewReservations = [], replacing) {
   const occupied = new Set(reviewReservations.map(projectStoryKey));
   for (const item of items) {
@@ -340,7 +411,11 @@ export function availableSlots(items, config, reviewReservations = [], replacing
   return Math.max(0, config.maxInProgress - occupied.size);
 }
 
-/** Checks whether the blocking issue has been completed. */
+/**
+ * Checks whether the blocking issue has been completed.
+ * @param {object} issue GitHub issue.
+ * @returns {boolean} Whether the issue is closed as completed.
+ */
 export function dependencyComplete(issue) {
   return (
     issue.state?.toLowerCase() === "closed" &&
@@ -348,11 +423,21 @@ export function dependencyComplete(issue) {
   );
 }
 
-/** Rejects dependency graphs that contain a cycle. */
+/**
+ * Rejects dependency graphs that contain a cycle.
+ * @param {Map<string, string[]>} graph Issue keys mapped to their dependencies.
+ * @returns {void}
+ * @throws {Error} If the dependency graph contains a cycle.
+ */
 export function assertAcyclic(graph) {
   const visiting = new Set();
   const visited = new Set();
-  /** Visits each item in the dependency graph and detects cycles. */
+  /**
+   * Visits each item in the dependency graph and detects cycles.
+   * @param {string} node Issue key to inspect.
+   * @returns {void}
+   * @throws {Error} If the node participates in a dependency cycle.
+   */
   function visit(node) {
     if (visiting.has(node)) throw new Error(`Blocking dependency cycle includes ${node}`);
     if (visited.has(node)) return;
@@ -364,7 +449,11 @@ export function assertAcyclic(graph) {
   for (const node of graph.keys()) visit(node);
 }
 
-/** Validates that a pull request title follows Conventional Commits. */
+/**
+ * Validates that a pull request title follows Conventional Commits.
+ * @param {string} title Pull request title.
+ * @returns {boolean} Whether the title follows the accepted format.
+ */
 export function conventionalTitle(title) {
   return /^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-zA-Z0-9._/-]+\))?!?: .+/.test(
     title || "",
