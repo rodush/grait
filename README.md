@@ -34,7 +34,21 @@ Your local Codex CLI, Claude Code, or GitHub Copilot CLI session acts as the orc
 
 ## Quick start
 
-Use the prebuilt GRAIT CLI from a pinned Git commit in a new or existing GitHub application checkout. The host needs Git, Node.js 24 or newer, npm 11.10.0 or newer, GitHub CLI, and Codex CLI, Claude Code, or GitHub Copilot CLI. Adoption requires no GRAIT source checkout, application npm manifest, or local build.
+Use the prebuilt GRAIT CLI in a new or existing GitHub application checkout. The host needs Git, Node.js 24 or newer, npm 11.10.0 or newer, GitHub CLI, and Codex CLI, Claude Code, or GitHub Copilot CLI. Adoption requires no GRAIT source checkout, application npm manifest, or local build.
+
+### GitHub Packages
+
+Choose an exact version from GitHub Packages. Sign in with your GitHub username and enter a classic personal access token with `read:packages` at the password prompt. [GRAIT package](https://github.com/rodush/grait/pkgs/npm/grait)
+
+```sh
+npm login --scope=@rodush --auth-type=legacy --registry=https://npm.pkg.github.com
+npm install --global --ignore-scripts @rodush/grait@VERSION
+grait --version
+```
+
+Replace `VERSION` with the chosen version. In the target checkout, create an integration branch and run `grait init --plan`. The preview shows the verified Git SHA that setup will use. If npm reports a global executable conflict, check for the older unscoped package before retrying. [Registry installation and verification](docs/installation.md#install-from-github-packages) · [Global package migration](docs/installation.md#replace-an-older-global-install)
+
+### Pinned Git commit
 
 ```sh
 GRAIT_REVISION=de8f47e87eea5e68c861e2dbf4855fbda5c56249

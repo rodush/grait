@@ -1,5 +1,4 @@
-import { realpath, rm, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { realpath, rm } from "node:fs/promises";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { sameLogin } from "../scripts/lib/policy.mjs";
 import { command, confirm, withoutCredentials } from "../scripts/lib/setup-process.mjs";
@@ -18,7 +17,12 @@ import {
   validateInstallation,
   validateTarget,
 } from "./installation-record.mjs";
-import { installedRevision, revisionPin } from "./installation-revision.mjs";
+import {
+  canonicalPackage,
+  installedRevision,
+  revisionPin,
+  verifyFetchedGitPackage,
+} from "./installation-revision.mjs";
 import { installerStore, privateStagingDirectory } from "./installer-services.mjs";
 import { pinnedValidationWorkflow } from "./installer.mjs";
 import { generateProjectArtifacts } from "./project-policy.mjs";
@@ -28,8 +32,8 @@ const configPath = "workflow.config.json";
 
 async function runFetchedUpgrade({ root, pin, args }) {
   const stage = await privateStagingDirectory(root, "grait-upgrade-");
-  const cliPath = join(stage, "node_modules", "grait", "dist", "cli.mjs");
   const env = withoutCredentials();
+  let cliPath;
   try {
     try {
       await command(
@@ -44,7 +48,7 @@ async function runFetchedUpgrade({ root, pin, args }) {
           "--package-lock",
           "--no-audit",
           "--no-fund",
-          `git+https://github.com/rodush/grait.git#${pin}`,
+          `${canonicalPackage}#${pin}`,
         ],
         { cwd: stage, env },
       );
@@ -55,16 +59,7 @@ async function runFetchedUpgrade({ root, pin, args }) {
     }
 
     try {
-      const revision = await installedRevision({
-        cliPath,
-        searchParents: false,
-      });
-      if (
-        !revision?.startsWith(pin) ||
-        (await realpath(cliPath)) !== cliPath ||
-        !(await stat(cliPath)).isFile()
-      )
-        throw new Error("Invalid fetched package");
+      ({ cliPath } = await verifyFetchedGitPackage({ stage, selector: pin }));
     } catch {
       throw new Error(
         `Cannot verify the fetched GRAIT package matches the requested Git revision ${pin}. Check the pin and retry.`,

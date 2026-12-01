@@ -63,7 +63,25 @@ Run `npm run bundle` to generate ready-to-run CLI code under `dist/` and commit 
 
 Edit source and canonical templates first, then regenerate distribution output. Do not patch generated runtime files independently. The package explicitly allowlists `dist/` and `LICENSE`; npm also includes its standard package metadata and README. Source, tooling tests, development configuration, and private state are excluded. The development-only esbuild tool compiles one minified Node.js ESM executable, `dist/cli.mjs`, embedding the runtime helpers, policy text, and package version. The same executable dispatches subprocess adapters and exports the committed-snapshot verifier without running CLI commands when imported. It runs without sibling files or package metadata. Development tests, fixtures, and build dependencies are excluded. Generated minified output is excluded from formatting and verified by `bundle:check`. Make runtime dependencies explicit; do not rely on dependencies available only in the developer's checkout. Node.js and any other runtime prerequisites remain requirements and must be documented separately.
 
-Distribute GRAIT through remote Git revisions and committed `dist/` files. Do not introduce `.tgz` archives as a local, CI, or user-facing delivery workflow, and do not commit or publish them. Keep credentials, setup journals, and target-project configuration out of `dist/`. Committing runnable files does not authorize npm publication, a release, or an automatic merge.
+Distribute the committed `dist/` files through remote Git revisions and the canonical GitHub Packages workflow. Keep credentials, setup journals, and target-project configuration out of `dist/`. npm packages the staged directory during registry publication. Keep any local pack checks in dry-run mode and keep archives out of Git.
+
+### Publish the prebuilt package to GitHub Packages
+
+Raise a release PR that bumps the version in `package.json` and `package-lock.json` and refreshes `dist/` with `npm run bundle`. Review the package contents with `npm pack --dry-run --ignore-scripts` along with the usual CI checks.
+
+Once a maintainer merges the PR, the canonical `rodush/grait` `main` push runs the full validation job on the merge commit. The publishing job then checks out that SHA, uses its `GITHUB_TOKEN` with `packages: write`, and publishes `@rodush/grait` with the reviewed manifest version and full source SHA. Unchanged versions and already-published releases skip cleanly. If publishing fails, inspect the job and rerun it on the release commit.
+
+After the first successful publish, confirm Public visibility in the package settings and change it to Public if GitHub initialized the package as Private. Record the publish run URL, version, and source SHA. [GRAIT package](https://github.com/rodush/grait/pkgs/npm/grait) · [GitHub package visibility](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
+
+Use a fresh npm prefix to smoke-test the published version with lifecycle scripts disabled. Follow the [registry sign-in instructions](installation.md#install-from-github-packages) first.
+
+```sh
+GRAIT_PREFIX=$(mktemp -d)
+npm install --global --prefix "$GRAIT_PREFIX" --ignore-scripts @rodush/grait@VERSION
+"$GRAIT_PREFIX/bin/grait" --version
+```
+
+Confirm the reported version, then run `"$GRAIT_PREFIX/bin/grait" init --plan` from an integration branch in a disposable target repository. Check the preview against the release SHA. Apply setup in that repository using the [guided configuration](installation.md#guided-configuration), then confirm that `.grait/installation.json` and `.github/workflows/grait.yml` pin the same full SHA. Smoke-test [installation directly from Git](#install-directly-from-git) at the release SHA too.
 
 ### Bundle explicitly; do not build on the user's machine
 

@@ -1,6 +1,6 @@
 # Installation and configuration
 
-Install GRAIT into a new or existing GitHub application repository with the prebuilt CLI at a Git commit you reviewed. One user-owned host runs the local harness. GitHub supplies issues, a Project, PRs, reviews, and deterministic CI.
+Install GRAIT into a new or existing GitHub application repository with the prebuilt CLI from GitHub Packages or a reviewed Git commit. One user-owned host runs the local harness. GitHub supplies issues, a Project, PRs, reviews, and deterministic CI.
 
 ## Host prerequisites
 
@@ -25,9 +25,83 @@ Continue with [guided configuration](#guided-configuration) from the new checkou
 
 Clone the target repository or update a clean checkout of its default branch. Keep its application manifests, CI, and instructions in place. Continue with [guided configuration](#guided-configuration). If it was created from the GRAIT template, follow [packaged migration](#existing-template-based-repository).
 
+## Install from GitHub Packages
+
+Choose an exact version of `@rodush/grait` from the repository's Packages section. With Node.js 24 or newer and npm 11.10.0 or newer, sign in with your GitHub username and enter a classic personal access token with `read:packages` and package access at the password prompt. The login command routes the `@rodush` scope to GitHub Packages. [GRAIT package](https://github.com/rodush/grait/pkgs/npm/grait)
+
+```sh
+npm login --scope=@rodush --auth-type=legacy --registry=https://npm.pkg.github.com
+npm install --global --ignore-scripts @rodush/grait@VERSION
+grait --version
+```
+
+Replace `VERSION` with the chosen version. Check that `grait --version` prints it. The published package metadata identifies the commit that supplied the CLI. Read its full SHA with npm:
+
+```sh
+npm view @rodush/grait@VERSION graitSourceRevision
+```
+
+You can also read the SHA directly from the installed manifest. For an isolated installation, pass its `--prefix` to `npm root`.
+
+```sh
+node -p 'require(process.argv[1]).graitSourceRevision' "$(npm root --global)/@rodush/grait/package.json"
+```
+
+In the target checkout, create the integration branch and preview setup:
+
+```sh
+git switch -c chore/adopt-grait
+grait init --plan
+```
+
+Init checks the installed version and executable against the public upstream files at the package's recorded commit. It stops if provenance is missing or the version or executable differs. Compare the preview's revision and the pins in the displayed `.grait/installation.json` and `.github/workflows/grait.yml` with the published SHA. Continue with the [guided configuration](#guided-configuration) to review and apply the plan. The generated validation workflow fetches that exact Git commit.
+
+### Replace an older global install
+
+The former unscoped `grait` package and the scoped `@rodush/grait` package use the same global command. If npm reports `EEXIST` for that executable, check whether the old package is installed in the selected prefix:
+
+```sh
+npm ls --global --depth=0 grait
+```
+
+If the output lists the old unscoped package, remove it with `npm uninstall --global grait` and retry the registry install or Git bootstrap. If you specified `--prefix PATH`, pass the same prefix to both npm commands. To keep both installs, use a separate npm prefix and invoke the desired executable by its full path.
+
+### Install in another GitHub Actions repository
+
+The consuming workflow job needs `packages: read` and its own repository's `GITHUB_TOKEN`. If package settings restrict Actions access, add the consuming repository under **Manage Actions access** and grant **Read**. [GitHub package access settings](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility#ensuring-github-actions-access-to-your-package)
+
+Use the following npm configuration, with the token referenced through an environment variable. Keep actual tokens outside source control.
+
+```ini
+@rodush:registry=https://npm.pkg.github.com
+//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}
+```
+
+The `registry-url` and `scope` inputs below create this configuration on the runner. Replace `VERSION` with the exact package version.
+
+```yaml
+jobs:
+  verify-grait:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          registry-url: "https://npm.pkg.github.com"
+          scope: "@rodush"
+      - run: |
+          npm install --global --ignore-scripts @rodush/grait@VERSION
+          grait --version
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
 ## Guided configuration
 
-1. Install the CLI globally from Git, then create an integration branch in the target checkout.
+1. Install the CLI globally from [GitHub Packages](#install-from-github-packages) or Git, then create an integration branch in the target checkout.
 2. Run GRAIT init and review its plan. Complete the GitHub approvals when prompted.
 3. Commit the generated files together, push the integration branch, and open a configuration PR into the default branch.
 4. Have the configuration PR merged and wait for GRAIT validation on the current default-branch head (e.g. `main`).
@@ -36,14 +110,14 @@ Clone the target repository or update a clean checkout of its default branch. Ke
 **Always use a configuration PR!**\
 A direct push of the setup commit to the default branch blocks activation even when GitHub allows the push.
 
-Install the packaged CLI with npm. The bootstrap selects the tip of `main` at install time, verifies npm's resolved Git SHA, and records that SHA against the global executable.
+For a Git installation, use the npm bootstrap below. It selects the tip of `main` at install time, verifies npm's resolved Git SHA, and records that SHA against the global executable.
 
 ```sh
 npm exec --yes --allow-git=all --ignore-scripts \
   --package='git+https://github.com/rodush/grait.git#main' -- grait install-global
 ```
 
-For a reviewed version, replace `main` with its full commit SHA or an exact Git tag such as `v1.2.3`. The revision must include the global installer. The Git opt-in is scoped to this npm invocation. If you install into an isolated npm prefix with `grait install-global --prefix PATH`, put that prefix's npm executable directory on your `PATH`. Bare `grait init` uses the installed immutable SHA even if its branch or tag moves. Generated CI also uses an immutable SHA.
+If the scoped Git package reports a global executable conflict, follow [the global package migration steps](#replace-an-older-global-install). For a reviewed version, replace `main` with its full commit SHA or an exact Git tag such as `v1.2.3`. The revision must include the global installer. The Git opt-in is scoped to this npm invocation. If you install into an isolated npm prefix with `grait install-global --prefix PATH`, put that prefix's npm executable directory on your `PATH`. Bare `grait init` uses the installed immutable SHA even if its branch or tag moves. Generated CI also uses an immutable SHA.
 
 In a clean target checkout, create the integration branch and preview the plan:
 
