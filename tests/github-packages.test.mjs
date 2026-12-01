@@ -14,6 +14,7 @@ const registry = "https://npm.pkg.github.com";
 const npmName = "@rodush/grait";
 const release = "3.4.5";
 const revision = "f9".repeat(20);
+const equivalentRevision = "3b".repeat(20);
 const cli = "#!/usr/bin/env node\nconsole.log('prebuilt');\n";
 const repository = { type: "git", url: "https://github.com/rodush/grait.git" };
 const packageManifest = {
@@ -33,6 +34,11 @@ const path = require("node:path");
 const [command, ...args] = process.argv.slice(2);
 const status = process.env.FIXTURE_REGISTRY_STATUS;
 const record = { command, args };
+const option = (name) => {
+  const inline = args.find((value) => value.startsWith(name + "="));
+  const index = args.indexOf(name);
+  return inline ? inline.slice(name.length + 1) : index === -1 ? undefined : args[index + 1];
+};
 if (command === "publish") {
   const pos = args.find((value) => !value.startsWith("-") && fs.existsSync(path.resolve(value)));
   const dir = path.resolve(pos || ".");
@@ -40,6 +46,7 @@ if (command === "publish") {
   record.cli = fs.readFileSync(path.join(dir, "dist/cli.mjs"), "utf8");
   record.readme = fs.existsSync(path.join(dir, "README.md"));
   record.license = fs.existsSync(path.join(dir, "LICENSE"));
+  record.tag = option("--tag") ?? record.manifest.publishConfig?.tag;
 }
 fs.appendFileSync(process.env.FIXTURE_REGISTRY_CALLS, JSON.stringify(record) + "\\n");
 if (command === "view") {
@@ -52,7 +59,10 @@ if (command === "view") {
     process.exitCode = 1;
   }
 } else if (command === "publish") {
-  if (status === "failed-publish") {
+  if (
+    status === "failed-publish" ||
+    (status === "newer-exists" && (!record.tag || record.tag === "latest"))
+  ) {
     console.error("npm error code E403");
     process.exitCode = 1;
   }
@@ -206,6 +216,16 @@ test("an unpublished manifest version ships the prebuilt CLI with the full sourc
   assert.ok(operation.readme && operation.license);
 });
 
+test("an older unpublished version can publish after a newer version is already present", async (t) => {
+  const result = await runPublish(t, "newer-exists");
+  assert.equal(result.status, 0, "Publishing an exact version should work out of order");
+  assert.deepEqual(
+    result.commands.map(({ command }) => command),
+    ["view", "publish"],
+  );
+  assert.equal(result.commands[1].tag, `release-${release}`);
+});
+
 test("a registry version already published skips without a second publish", async (t) => {
   const result = await runPublish(t, "existing");
   assert.equal(result.status, 0, result.stderr);
@@ -250,14 +270,65 @@ async function installedCLI(t, manifest) {
   return { root, cliPath };
 }
 
+// Simulate an exact-version install. Nothing in the mock package is runnable.
+const npmArchiveFixture = `#!/usr/bin/env node
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const args = process.argv.slice(2);
+const archive = JSON.parse(process.env.FIXTURE_NPM_ARCHIVE);
+const option = (name) => {
+  const inline = args.find((value) => value.startsWith(name + "="));
+  const index = args.indexOf(name);
+  return inline ? inline.slice(name.length + 1) : index === -1 ? undefined : args[index + 1];
+};
+assert.ok(args.includes("install"));
+assert.ok(args.includes("--ignore-scripts") || option("--ignore-scripts") === "true");
+assert.equal(option("--registry"), "${registry}");
+assert.equal(option("--@rodush:registry"), "${registry}");
+assert.ok(args.includes(archive.name + "@" + archive.version));
+const prefix = path.resolve(option("--prefix") ?? process.cwd());
+const scratch = path.relative(os.tmpdir(), prefix);
+assert.ok(scratch && !scratch.startsWith("..") && !path.isAbsolute(scratch));
+assert.notEqual(prefix, process.env.FIXTURE_NPM_ORIGINAL_PREFIX);
+if (process.env.FIXTURE_NPM_ARCHIVE_UNAVAILABLE === "true") process.exit(1);
+const packageRoot = path.join(prefix, "node_modules", archive.name);
+fs.mkdirSync(packageRoot, { recursive: true });
+fs.writeFileSync(path.join(packageRoot, "package.json"), JSON.stringify(archive));
+`;
+
+/** Return the registry's manifest from a local npm fixture, independent of the installed one. */
+async function mockRegistry(t, { root, unavailable = false }) {
+  const fixture = await scratch(t);
+  const npm = join(fixture, "npm");
+  await writeFile(npm, npmArchiveFixture, { mode: 0o755 });
+  const variables = {
+    PATH: [fixture, process.env.PATH].join(delimiter),
+    FIXTURE_NPM_ARCHIVE: JSON.stringify({ ...packageManifest, graitSourceRevision: revision }),
+    FIXTURE_NPM_ARCHIVE_UNAVAILABLE: String(unavailable),
+    FIXTURE_NPM_ORIGINAL_PREFIX: root,
+  };
+  for (const [name, value] of Object.entries(variables)) {
+    const previous = process.env[name];
+    t.after(() => {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    });
+    process.env[name] = value;
+  }
+}
+
 /** Serve only canonical immutable source URLs for the claimed release. */
-function mockSource(t, { version = release, executable = cli } = {}) {
+function mockSource(t, { version = release, executable = cli, revisions = [revision] } = {}) {
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url) => {
     const parsed = new URL(url);
     calls.push(parsed.href);
-    const prefix = `/rodush/grait/${revision}/`;
-    if (parsed.hostname !== "raw.githubusercontent.com" || !parsed.pathname.startsWith(prefix))
+    const prefix = revisions
+      .map((sha) => `/rodush/grait/${sha}/`)
+      .find((candidate) => parsed.pathname.startsWith(candidate));
+    if (parsed.hostname !== "raw.githubusercontent.com" || !prefix)
       return new Response(null, { status: 404 });
     if (parsed.pathname === prefix + "package.json")
       return Response.json({ ...packageManifest, version });
@@ -269,10 +340,11 @@ function mockSource(t, { version = release, executable = cli } = {}) {
 }
 
 test("a registry-installed CLI verifies its version and executable at the complete published SHA", async (t) => {
-  const { cliPath } = await installedCLI(t, {
+  const { cliPath, root } = await installedCLI(t, {
     ...packageManifest,
     graitSourceRevision: revision,
   });
+  await mockRegistry(t, { root });
   const calls = mockSource(t);
   const provenance = await installedProvenance({
     cliPath,
@@ -291,7 +363,8 @@ test("registry provenance rejects missing metadata and upstream version or execu
     ["bundle mismatch", installed, { executable: cli + "/* changed */\n" }],
   ]) {
     await t.test(label, async (subtest) => {
-      const { cliPath } = await installedCLI(subtest, manifest);
+      const { cliPath, root } = await installedCLI(subtest, manifest);
+      await mockRegistry(subtest, { root });
       mockSource(subtest, upstream);
       // Either an explicit validation failure or absence prevents setup from
       // trusting the package. A returned revision would allow an invalid pin.
@@ -302,6 +375,36 @@ test("registry provenance rejects missing metadata and upstream version or execu
       assert.equal(provenance, undefined);
     });
   }
+});
+
+test("registry provenance rejects an equivalent commit that differs from the published SHA", async (t) => {
+  const { cliPath, root } = await installedCLI(t, {
+    ...packageManifest,
+    graitSourceRevision: equivalentRevision,
+  });
+  await mockRegistry(t, { root });
+  mockSource(t, { revisions: [revision, equivalentRevision] });
+  const provenance = await installedProvenance({ cliPath, searchParents: false }).catch(
+    () => undefined,
+  );
+  assert.equal(
+    provenance,
+    undefined,
+    "Identical upstream files cannot establish the published SHA",
+  );
+});
+
+test("registry provenance fails if the exact canonical npm archive cannot be retrieved", async (t) => {
+  const { cliPath, root } = await installedCLI(t, {
+    ...packageManifest,
+    graitSourceRevision: revision,
+  });
+  await mockRegistry(t, { root, unavailable: true });
+  mockSource(t);
+  const provenance = await installedProvenance({ cliPath, searchParents: false }).catch(
+    () => undefined,
+  );
+  assert.equal(provenance, undefined, "A local package alone cannot establish the published SHA");
 });
 
 test("a scoped package installed directly from Git still uses its full canonical lockfile pin", async (t) => {

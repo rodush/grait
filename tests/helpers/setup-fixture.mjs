@@ -333,8 +333,8 @@ globalThis.fetch = async (url, options = {}) => {
 `;
 
 const commandStub = `#!/usr/bin/env node
-const { readFileSync, writeFileSync } = require("node:fs");
-const { basename } = require("node:path");
+const { mkdirSync, readFileSync, writeFileSync } = require("node:fs");
+const { basename, dirname, join } = require("node:path");
 const { spawnSync } = require("node:child_process");
 const args = process.argv.slice(2);
 const statePath = process.env.GRAIT_SETUP_FIXTURE_STATE;
@@ -348,7 +348,22 @@ if (command === "git") {
   const result = spawnSync(process.env.GRAIT_FIXTURE_REAL_GIT, args, { env: process.env, encoding: "utf8" });
   process.stdout.write(result.stdout || ""); process.stderr.write(result.stderr || ""); process.exit(result.status === null ? 1 : result.status);
 }
-if (command === "npm") { if (state.failTooling === args.join(" ")) process.exit(9); process.stdout.write("Local tooling check completed\\n"); process.exit(0); }
+if (command === "npm") {
+  if (state.failTooling === args.join(" ")) process.exit(9);
+  if (state.runningCLI && args.includes("install") && args.some(arg => arg.startsWith("@rodush/grait@"))) {
+    const installedManifest = JSON.parse(readFileSync(join(dirname(state.runningCLI), "../package.json"), "utf8"));
+    if (!args.includes("@rodush/grait@" + installedManifest.version)) process.exit(1);
+    const prefixArg = args.find(arg => arg.startsWith("--prefix="));
+    const prefixIndex = args.indexOf("--prefix");
+    const prefix = prefixArg ? prefixArg.slice("--prefix=".length)
+      : prefixIndex === -1 ? process.cwd() : args[prefixIndex + 1];
+    const packageRoot = join(prefix, "node_modules", "@rodush", "grait");
+    mkdirSync(packageRoot, { recursive: true });
+    writeFileSync(join(packageRoot, "package.json"), JSON.stringify({ ...installedManifest, graitSourceRevision: state.installedRevision }));
+  }
+  process.stdout.write("Local tooling check completed\\n");
+  process.exit(0);
+}
 if (command === "copilot") {
   if (args[0] === "--version") { process.stdout.write("GitHub Copilot CLI 1.0.107\\n"); process.exit(0); }
   if (args[0] === "login") { state.nativeLoginCount = (state.nativeLoginCount || 0) + 1; writeFileSync(statePath, JSON.stringify(state)); process.exit(0); }
