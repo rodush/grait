@@ -1,13 +1,15 @@
 {
-  "name": "grait",
-  "version": "0.1.0",
-  "private": true,
+  "name": "@rodush/grait",
+  "version": "0.2.0",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+ssh://git@github.com/rodush/grait.git"
+    "url": "https://github.com/rodush/grait.git"
   },
-  "description": "Git-installable workflow CLI for AI-augmented software development",
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "description": "Prebuilt workflow CLI for AI-augmented software development",
   "type": "module",
   "engines": {
     "node": ">=24",

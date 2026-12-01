@@ -7,7 +7,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: template-ci-${{ github.event.pull_request.number || github.ref }}
+  # Each canonical main push must finish validation for its own potential release.
+  group: template-ci-${{ (github.repository == 'rodush/grait' && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.sha) || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 env:
   NPM_CONFIG_MIN_RELEASE_AGE: "3"
@@ -36,3 +37,27 @@ jobs:
       - run: npm test
       - run: npm run format:check
       - run: npm run lint:md
+  publish:
+    name: Publish to GitHub Packages
+    needs: validate
+    if: github.repository == 'rodush/grait' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          registry-url: "https://npm.pkg.github.com"
+          scope: "@rodush"
+          package-manager-cache: false
+      - run: node scripts/publish-package.mjs
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
