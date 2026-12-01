@@ -5,6 +5,11 @@ import { packageResource, bundledRuntime, runtimeFile } from "../scripts/lib/run
 
 const execute = promisify(execFile);
 
+/**
+ * Resolves the Git repository root for a runtime command.
+ * @param {string} [cwd=process.cwd()] Directory from which to locate the repository.
+ * @returns {Promise<string>} Absolute Git worktree root.
+ */
 export async function targetRoot(cwd = process.cwd()) {
   try {
     const { stdout } = await execute("git", ["rev-parse", "--show-toplevel"], {
@@ -17,6 +22,14 @@ export async function targetRoot(cwd = process.cwd()) {
   }
 }
 
+/**
+ * Runs the selected GRAIT operation in a child Node.js process.
+ * @param {object} options Runtime operation and command-line inputs.
+ * @param {"orchestrator"|"github"|"activate"} options.command Operation to run.
+ * @param {string[]} [options.args=[]] Arguments forwarded to the operation.
+ * @param {string} [options.cwd=process.cwd()] Directory used to resolve the target repository.
+ * @returns {Promise<number>} Child process exit code.
+ */
 export async function runRuntime({ command, args = [], cwd = process.cwd() }) {
   if (!["orchestrator", "github", "activate"].includes(command))
     throw new Error("Unknown runtime command");

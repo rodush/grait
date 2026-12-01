@@ -5,6 +5,12 @@ import { packageResource, bundledRuntime, runtimeFile } from "./runtime-resource
 import { command } from "./setup-process.mjs";
 import { isTestPath, validateEvidence } from "./tdd.mjs";
 
+/**
+ * Confirms the configured application test runner is usable.
+ * @param {object} runner Configured test runner.
+ * @returns {void}
+ * @throws {Error} If the command, file selection, or optional install arguments are invalid.
+ */
 export function assertApplicationRunner(runner) {
   if (
     !Array.isArray(runner?.command) ||
@@ -38,6 +44,12 @@ export function assertApplicationRunner(runner) {
     );
 }
 
+/**
+ * Selects the changed test files for focused verification.
+ * @param {object} options Verification root, baseline, Red head, and workflow config.
+ * @returns {Promise<string[]>} Changed test files selected for focused verification.
+ * @throws {Error} If no accepted test files were changed at the Red head.
+ */
 export async function selectTestFiles({ root, baseline, redHead, config }) {
   const { stdout } = await command(
     "git",
@@ -57,6 +69,13 @@ export async function selectTestFiles({ root, baseline, redHead, config }) {
   return files;
 }
 
+/**
+ * Captures the test files used by the verification baseline.
+ * @param {string} cwd Snapshot root directory.
+ * @param {string[]} testFiles Repository-relative test paths.
+ * @param {boolean} allowMissing Whether absent baseline test files may be skipped.
+ * @returns {Promise<string[]>} Test paths present as regular files.
+ */
 async function snapshotTestFiles(cwd, testFiles, allowMissing) {
   const files = [];
   for (const path of testFiles) {
@@ -73,6 +92,12 @@ async function snapshotTestFiles(cwd, testFiles, allowMissing) {
 
 // Runs committed snapshots, not the mutable agent checkout. This strips process
 // credentials but is not an OS sandbox: use an isolated host for untrusted tests.
+/**
+ * Verifies the accepted commit snapshots for the requested phase.
+ * @param {object} options Accepted commit, issue, phase, runner, and test-selection data.
+ * @returns {Promise<object>} Sanitized verification report bound to the accepted commits.
+ * @throws {Error} If snapshots, runner output, or phase evidence is invalid.
+ */
 export async function verifyCommits({
   root,
   head,
@@ -96,6 +121,12 @@ export async function verifyCommits({
   const temporary = await mkdtemp(join(tmpdir(), "grait-verification-"));
   const binding = { issue, acceptanceDigest, head, baseline, phase, ...(focused && { testFiles }) };
   try {
+    /**
+     * Runs the configured test adapter in an isolated snapshot of a commit.
+     * @param {string} sha Exact commit SHA to archive.
+     * @param {string} name Snapshot label used for the working directory and report.
+     * @returns {Promise<object>} Test adapter report for the snapshot.
+     */
     const run = async (sha, name) => {
       const cwd = join(temporary, name);
       await mkdir(cwd);

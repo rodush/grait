@@ -10,10 +10,21 @@ import {
 import { SetupState } from "./setup-state.mjs";
 import { sameLogin } from "./policy.mjs";
 
+/**
+ * Reads the configured human authentication token.
+ * @returns {Promise<string>} The configured token or the active GitHub CLI token.
+ */
 export async function humanToken() {
   return process.env.GH_TOKEN || (await command("gh", ["auth", "token"])).stdout.trim();
 }
 
+/**
+ * Reads the token associated with a workflow role.
+ * @param {string} repo Repository name in owner/name form.
+ * @param {"writer"|"reviewer"} role Publishing role.
+ * @param {{cwd: string=, fetcher: (function((string|URL|Request), RequestInit=):Promise.<Response>)=}} [options] Setup-state directory and request implementation.
+ * @returns {Promise<string>} Short-lived installation token for the role.
+ */
 export async function roleToken(repo, role, { cwd = process.cwd(), fetcher = fetch } = {}) {
   if (!["writer", "reviewer"].includes(role))
     throw new Error("Choose writer or reviewer publishing identity");
@@ -26,6 +37,12 @@ export async function roleToken(repo, role, { cwd = process.cwd(), fetcher = fet
   return mintRoleToken(app, { repo, role, fetcher });
 }
 
+/**
+ * Creates a short-lived token for the selected workflow role.
+ * @param {object} app Verified publishing App credentials.
+ * @param {{repo: string, role: "writer"|"reviewer", fetcher: function((string|URL|Request), RequestInit=):Promise.<Response>}} options Installation and request settings.
+ * @returns {Promise<string>} Short-lived installation token.
+ */
 async function mintRoleToken(app, { repo, role, fetcher }) {
   const installation = await verifyInstallation(app, { repo, role, fetcher });
   const result = await githubRequest(`app/installations/${installation.id}/access_tokens`, {
@@ -52,11 +69,21 @@ export const publishingRoles = {
   },
 };
 
+/**
+ * Validates and returns a positive numeric identity.
+ * @param {*} value Candidate numeric ID.
+ * @returns {number|undefined} Positive safe integer, or undefined when invalid.
+ */
 export function identityNumber(value) {
   if (typeof value === "string" && /^[1-9]\d*$/.test(value)) value = Number(value);
   return Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
 
+/**
+ * Resolves the configured writer and reviewer app bindings.
+ * @param {{writer: object=, reviewer: object=}} apps Saved publishing App identities.
+ * @returns {Object.<string, string>} Repository-variable names mapped to verified IDs.
+ */
 export function publishingBindings(apps) {
   const { writer, reviewer } = apps ?? {};
   if (
@@ -78,6 +105,11 @@ export function publishingBindings(apps) {
   );
 }
 
+/**
+ * Builds a map of publishing variables for the target repository.
+ * @param {Array<{name: string, value: string}>} entries Repository Actions variables.
+ * @returns {Map<string, string>} Variable names and their values.
+ */
 export function publishingVariableMap(entries) {
   const identityNames = new Set(Object.values(publishingRoles).flatMap(Object.values));
   const variables = new Map();
@@ -91,6 +123,13 @@ export function publishingVariableMap(entries) {
   return variables;
 }
 
+/**
+ * Validates the repository publishing app bindings.
+ * @param {Map<string, string>} variables Repository Actions variables.
+ * @param {{writer: object=, reviewer: object=}} apps Saved publishing App identities.
+ * @returns {void}
+ * @throws {Error} If repository variables do not match the saved App bindings.
+ */
 export function assertPublishingBindings(variables, apps) {
   for (const [name, expected] of Object.entries(publishingBindings(apps))) {
     if (!variables.has(name))
@@ -109,6 +148,13 @@ export function assertPublishingBindings(variables, apps) {
   }
 }
 
+/**
+ * Validates publishing app bindings during initial setup.
+ * @param {Map<string, string>} variables Existing repository Actions variables.
+ * @param {object} state Local setup state containing saved App identities.
+ * @returns {void}
+ * @throws {Error} If existing identities are incomplete or differ from saved bindings.
+ */
 export function assertSetupPublishingBindings(variables, state) {
   const names = Object.values(publishingRoles);
   const numeric = names.flatMap(({ app, bot }) => [app, bot]);
@@ -120,7 +166,10 @@ export function assertSetupPublishingBindings(variables, state) {
       Object.fromEntries(
         Object.entries(publishingRoles).map(([role, { app, bot }]) => [
           role,
-          { id: identityNumber(variables.get(app)), botUserId: identityNumber(variables.get(bot)) },
+          {
+            id: identityNumber(variables.get(app)),
+            botUserId: identityNumber(variables.get(bot)),
+          },
         ]),
       ),
     );
@@ -133,6 +182,12 @@ export function assertSetupPublishingBindings(variables, state) {
   throw new Error("Incomplete repository publishing identities; complete clean setup");
 }
 
+/**
+ * Resolves the credential for the requested publishing app.
+ * @param {{role: "writer"|"reviewer", variables: Map<string, string>, app: object=, keyPath: string=}} options Publishing role, repository bindings, saved App, and optional key path.
+ * @returns {Promise<{app: object, needsBinding: boolean}>} Resolved App credentials and whether repository bindings must be recorded.
+ * @throws {Error} If the saved App or imported key does not match the repository identity.
+ */
 async function resolvePublishingAppCredential({ role, variables, app, keyPath }) {
   const names = publishingRoles[role];
   const id = identityNumber(variables.get(names.app));
@@ -144,6 +199,10 @@ async function resolvePublishingAppCredential({ role, variables, app, keyPath })
   if (keyPath) {
     if (!id || !botUserId)
       throw new Error(`No recorded numeric ${role} binding for key import; complete clean setup`);
+    /**
+     * Creates the diagnostic for an unreadable imported publishing key.
+     * @returns {Error} Error identifying the role whose key could not be read.
+     */
     const unreadable = () =>
       new Error(`Cannot read the existing ${role} App key from --${role}-key PATH`);
     const info = await lstat(keyPath).catch(() => {
@@ -179,11 +238,21 @@ async function resolvePublishingAppCredential({ role, variables, app, keyPath })
   return { app, needsBinding: !id || !botUserId };
 }
 
+/**
+ * Checks required publishing credentials before making changes.
+ * @param {{variables: Map<string, string>, apps: object=, keys: object}} options Existing bindings, saved Apps, and optional key paths.
+ * @returns {Promise<void>}
+ */
 export async function preflightPublishingAppCredentials({ variables, apps = {}, keys }) {
   for (const role of Object.keys(publishingRoles))
     await resolvePublishingAppCredential({ role, variables, app: apps[role], keyPath: keys[role] });
 }
 
+/**
+ * Prepares and validates the configured publishing apps.
+ * @param {{repo: string, ownerType: string, store: object, token: string, variables: Map<string, string>, keys: object, openBrowser: Function}} options Setup inputs and persistence services.
+ * @returns {Promise<void>}
+ */
 export async function preparePublishingApps({
   repo,
   ownerType,
@@ -220,6 +289,12 @@ export async function preparePublishingApps({
   await store.save();
 }
 
+/**
+ * Confirms the active credential belongs to the expected publishing identity.
+ * @param {object} app Saved App credentials and identity.
+ * @param {{repo: string, role: "writer"|"reviewer", fetcher: (function((string|URL|Request), RequestInit=):Promise.<Response>)=}} options Repository, publishing role, and request implementation.
+ * @returns {Promise<object>} Verified App identity with its bot login, bot user ID, and token.
+ */
 export async function verifyPublishingIdentity(app, { repo, role, fetcher = fetch }) {
   if (!app?.pem || !app.id || !app.installed)
     throw new Error(

@@ -14,6 +14,12 @@ const pullRequestMergeQuery =
   " }" +
   "}";
 
+/**
+ * Checks whether pull request publishing is available.
+ * @param {object} api - GitHub API client.
+ * @param {string} path - Pull request API path.
+ * @returns {Promise<object[]>} Pull request records, or an empty list when the endpoint is unavailable.
+ */
 async function pullsAvailable(api, path) {
   try {
     return await api.list(path);
@@ -23,12 +29,27 @@ async function pullsAvailable(api, path) {
   }
 }
 
+/**
+ * Checks whether the pull request includes the installation record file.
+ * @param {object} api - GitHub API client.
+ * @param {string} repo - Target owner/repository name.
+ * @param {number} number - Pull request number.
+ * @returns {Promise<boolean>} Whether the pull request changes the installation record.
+ */
 async function pullListsRecord(api, repo, number) {
   return (await pullsAvailable(api, "repos/" + repo + "/pulls/" + number + "/files")).some(
     (file) => file.filename === installationPath && file.status !== "removed",
   );
 }
 
+/**
+ * Finds configuration changes still awaiting publication.
+ * @param {object} api - GitHub API client.
+ * @param {string} repo - Target owner/repository name.
+ * @param {string} defaultBranch - Repository default branch.
+ * @param {object[]} associated - Pull requests associated with the commit.
+ * @returns {Promise<number|undefined>} Pending configuration PR number, if found.
+ */
 async function pendingConfiguration(api, repo, defaultBranch, associated) {
   const pulls = [
     ...associated,
@@ -52,6 +73,15 @@ async function pendingConfiguration(api, repo, defaultBranch, associated) {
   }
 }
 
+/**
+ * Confirms the installation pull request was merged as expected.
+ * @param {object} options - Merge verification inputs.
+ * @param {object} options.api - GitHub API client.
+ * @param {string} options.repo - Target owner/repository name.
+ * @param {string} options.defaultBranch - Repository default branch.
+ * @param {object} options.head - Current default-branch commit.
+ * @returns {Promise<string>} The qualifying human-merged commit SHA.
+ */
 export async function verifyInstallationMerge({ api, repo, defaultBranch, head }) {
   if (!shaPattern.test(head.sha))
     throw new Error("GitHub did not return a valid default-branch SHA");

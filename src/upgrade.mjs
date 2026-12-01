@@ -26,6 +26,14 @@ import { targetRoot } from "./runtime.mjs";
 
 const configPath = "workflow.config.json";
 
+/**
+ * Runs the upgrade using the fetched target revision.
+ * @param {object} options - Fetched upgrade inputs.
+ * @param {string} options.root - Target repository root.
+ * @param {string} options.pin - Requested full or abbreviated Git revision.
+ * @param {string[]} options.args - Upgrade arguments to forward.
+ * @returns {Promise<number>} The upgrade process exit code.
+ */
 async function runFetchedUpgrade({ root, pin, args }) {
   const stage = await privateStagingDirectory(root, "grait-upgrade-");
   const cliPath = join(stage, "node_modules", "grait", "dist", "cli.mjs");
@@ -83,6 +91,15 @@ async function runFetchedUpgrade({ root, pin, args }) {
   }
 }
 
+/**
+ * Builds the managed upgrade plan for the target project.
+ * @param {object} options - Upgrade plan inputs.
+ * @param {string} options.root - Target repository root.
+ * @param {string} options.repo - Bound owner/repository name.
+ * @param {string} options.revision - Resolved full Git revision.
+ * @param {string} options.version - Running package version.
+ * @returns {Promise<{artifacts: Object.<string, (string|null)>, changes: object[]}>} Generated artifact contents and updates.
+ */
 async function buildUpgrade({ root, repo, revision, version }) {
   const { record, config, artifacts: before } = await validateInstallation(root);
   if (!sameLogin(record.repository, repo))
@@ -122,10 +139,22 @@ async function buildUpgrade({ root, repo, revision, version }) {
   const changes = Object.keys(artifacts)
     .sort()
     .filter((path) => artifacts[path] !== before[path])
-    .map((path) => ({ path, before: before[path], after: artifacts[path] }));
+    .map((path) => ({
+      path,
+      before: before[path],
+      after: artifacts[path],
+    }));
   return { artifacts, changes };
 }
 
+/**
+ * Runs the upgrade workflow for the selected revision.
+ * @param {object} options - Upgrade command inputs.
+ * @param {string[]} options.args - CLI arguments.
+ * @param {string} options.cwd - Selected working directory.
+ * @param {string} options.version - Running package version.
+ * @returns {Promise<number>} The command exit code.
+ */
 export async function runUpgrade({ args, cwd, version }) {
   const { values } = parseArgs({
     args,

@@ -5,6 +5,12 @@ const roleProfileBlock =
   /^# grait:role-profile:start\r?\n[\s\S]*?^# grait:role-profile:end(?=\r?$)/m;
 const frontmatter = /^(---(\r?\n))([\s\S]*?)(\r?\n---)(?=\r?\n|$)/;
 
+/**
+ * Extracts the managed role-profile block from Markdown frontmatter.
+ * @param {string} content Agent role Markdown content.
+ * @returns {string|undefined} Managed block, if present.
+ * @throws {Error} If role-profile markers are malformed or duplicated.
+ */
 export function managedRoleFrontmatter(content) {
   const markers = content.match(roleProfileMarker);
   if (!markers) return undefined;
@@ -14,6 +20,12 @@ export function managedRoleFrontmatter(content) {
   return match[0];
 }
 
+/**
+ * Refreshes managed defaults in the role frontmatter while preserving user settings.
+ * @param {string} content Agent role Markdown content.
+ * @param {Object.<string, *>} fields Default role settings to insert where the user has not supplied them.
+ * @returns {string} Agent role content with the managed setting block updated.
+ */
 export function applyRoleFrontmatter(content, fields) {
   const managed = managedRoleFrontmatter(content);
   if (!managed && !Object.keys(fields).length) return content;

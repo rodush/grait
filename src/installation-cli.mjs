@@ -22,6 +22,11 @@ import {
 import { setupWarning } from "../scripts/lib/bootstrap.mjs";
 import { confirmSetup } from "./setup-terminal.mjs";
 
+/**
+ * Renders the planned installation changes for operator review.
+ * @param {object} plan - Installation plan containing the changed artifact paths and contents.
+ * @returns {string} A unified-diff representation of the plan.
+ */
 export function renderInstallationPlan(plan) {
   return (
     plan.changes
@@ -47,6 +52,12 @@ export function renderInstallationPlan(plan) {
   );
 }
 
+/**
+ * Builds Git arguments for fetching the requested revision.
+ * @param {string[]} args - Original initialization arguments.
+ * @param {string} revision - Verified revision selector to use.
+ * @returns {string[]} Arguments with the verified revision selected.
+ */
 function selectedRevisionArgs(args, revision) {
   const forwarded = [];
   for (let index = 0; index < args.length; index++) {
@@ -57,6 +68,13 @@ function selectedRevisionArgs(args, revision) {
   return [...forwarded, "--revision", revision];
 }
 
+/**
+ * Runs initialization using the selected repository and harness.
+ * @param {string} root - Target repository root.
+ * @param {string} selector - Verified GRAIT revision selector.
+ * @param {string[]} args - Initialization arguments.
+ * @returns {Promise<number>} The initialization process exit code.
+ */
 async function runSelectedInit(root, selector, args) {
   const stage = await privateStagingDirectory(root, "grait-init-");
   try {
@@ -72,6 +90,11 @@ async function runSelectedInit(root, selector, args) {
   }
 }
 
+/**
+ * Summarizes the inputs inferred for installation.
+ * @param {object} options - Resolved initialization inputs.
+ * @returns {void} Writes the summarized plan to standard output.
+ */
 function summarizeInputs(options) {
   const savedApps = Object.entries(options.state.apps)
     .filter(([, value]) => value.installed)
@@ -105,6 +128,15 @@ function summarizeInputs(options) {
   );
 }
 
+/**
+ * Runs the installation workflow for the selected target repository.
+ * @param {object} options - CLI command and target installation inputs.
+ * @param {string} options.command - Requested installation command.
+ * @param {string[]} options.args - Command-line arguments.
+ * @param {string} options.cwd - Selected working directory.
+ * @param {string} options.version - Running GRAIT version.
+ * @returns {Promise<number>} The command exit code.
+ */
 export async function runInstallation({ command: operation, args, cwd, version }) {
   const initOptions = {
     plan: { type: "boolean" },

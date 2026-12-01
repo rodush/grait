@@ -1,6 +1,19 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 
+/**
+ * Runs a child process with bounded output and execution time.
+ * @param {string} program Executable to launch.
+ * @param {string[]} [args=[]] Arguments to the executable.
+ * @param {object} [options={}] Child process settings.
+ * @param {string|Buffer} [options.input] Input to write to a piped stdin.
+ * @param {boolean} [options.interactive=false] Whether the child inherits terminal input and output.
+ * @param {boolean} [options.allowFailure=false] Whether to return a nonzero exit code instead of rejecting.
+ * @param {string} [options.cwd=process.cwd()] Child process working directory.
+ * @param {NodeJS.ProcessEnv} [options.env=process.env] Environment passed to the child.
+ * @param {number} [options.timeoutMs] Timeout in milliseconds. Defaults to ten minutes, or zero for interactive processes.
+ * @returns {Promise<{stdout: string, stderr: string, code: number|null}>} Captured output and exit code, or null code on signal termination.
+ */
 export async function command(program, args = [], options = {}) {
   const {
     input,
@@ -20,6 +33,12 @@ export async function command(program, args = [], options = {}) {
     let stdout = "";
     let stderr = "";
     let exceeded = false;
+    /**
+     * Collects child output and terminates the child if it exceeds the output limit.
+     * @param {Buffer} chunk Output from the child process.
+     * @param {"out"|"err"} channel Stream that produced the chunk.
+     * @returns {void}
+     */
     const collect = (chunk, channel) => {
       if (Buffer.byteLength(stdout) + Buffer.byteLength(stderr) + chunk.length > 8 * 1024 * 1024) {
         exceeded = true;
@@ -59,6 +78,12 @@ export async function command(program, args = [], options = {}) {
   });
 }
 
+/**
+ * Obtains an affirmative setup confirmation unless already authorized by the operator.
+ * @param {string} message Prompt text.
+ * @param {boolean} [yes=false] Explicit affirmative confirmation.
+ * @returns {Promise<void>} Resolves when the step is confirmed.
+ */
 export async function confirm(message, yes = false) {
   if (yes) return;
   if (!process.stdin.isTTY)
@@ -75,6 +100,11 @@ export async function confirm(message, yes = false) {
   }
 }
 
+/**
+ * Copies the environment with configured credentials and provider overrides removed.
+ * @param {NodeJS.ProcessEnv} [environment=process.env] Environment to filter.
+ * @returns {NodeJS.ProcessEnv} Filtered copy for child processes.
+ */
 export function withoutCredentials(environment = process.env) {
   const result = { ...environment };
   for (const name of [
@@ -105,6 +135,12 @@ export function withoutCredentials(environment = process.env) {
   return result;
 }
 
+/**
+ * Checks native harness authentication where supported and can start its login flow.
+ * @param {"codex"|"claude"|"copilot"} harness Native CLI to check.
+ * @param {{login: boolean=}} [options={}] Whether to allow interactive sign-in.
+ * @returns {Promise<void>} Resolves after checking the harness or completing sign-in.
+ */
 export async function requireSubscription(harness, { login = false } = {}) {
   if (!["codex", "claude", "copilot"].includes(harness))
     throw new Error("Choose Codex, Claude Code, or GitHub Copilot CLI");

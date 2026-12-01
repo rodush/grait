@@ -1,4 +1,11 @@
 export class Project {
+  /**
+   * Creates a client for the Project and its configured Status options.
+   * @param {GitHub} api GitHub GraphQL client.
+   * @param {string} id Project V2 node ID.
+   * @param {Object.<string, string>} statuses Workflow status keys mapped to GitHub Project option names.
+   * @returns {Project} Project client with an empty item cache.
+   */
   constructor(api, id, statuses) {
     this.api = api;
     this.id = id;
@@ -6,6 +13,10 @@ export class Project {
     this.items = [];
   }
 
+  /**
+   * Loads the Project's controller, Status field, and all items.
+   * @returns {Promise<Project>} The populated Project client.
+   */
   async load() {
     const { node } = await this.api.graphql(
       `query($id: ID!) {
@@ -47,13 +58,22 @@ export class Project {
       );
       if (!project) throw new Error("Project became inaccessible while reading items");
       this.items.push(
-        ...project.items.nodes.map((item) => ({ ...item, status: item.fieldValueByName?.name })),
+        ...project.items.nodes.map((item) => ({
+          ...item,
+          status: item.fieldValueByName?.name,
+        })),
       );
       cursor = project.items.pageInfo.hasNextPage ? project.items.pageInfo.endCursor : null;
     } while (cursor);
     return this;
   }
 
+  /**
+   * Finds the active Project item for the specified issue.
+   * @param {string} repo Repository name in owner/name form.
+   * @param {number} number Issue number.
+   * @returns {object|undefined} Matching Project item, if present.
+   */
   find(repo, number) {
     return this.items.find(
       (item) =>
@@ -64,6 +84,12 @@ export class Project {
     );
   }
 
+  /**
+   * Finds or adds an issue to the Project, assigning Backlog to a new item.
+   * @param {{number: number, node_id: string}} issue GitHub issue with its number and GraphQL node ID.
+   * @param {string} repo Repository name in owner/name form.
+   * @returns {Promise<object>} Existing or newly added Project item.
+   */
   async add(issue, repo) {
     const existing = this.find(repo, issue.number);
     if (existing) return existing;
@@ -83,6 +109,12 @@ export class Project {
     return item;
   }
 
+  /**
+   * Sets the issue's Project Status and updates the cached item.
+   * @param {{id: string, status: string=}} item Project item to move.
+   * @param {string} status Configured Status option name.
+   * @returns {Promise<void>} Resolves after any needed status update.
+   */
   async move(item, status) {
     if (item.status === status) return;
     const option = this.field.options.find((entry) => entry.name === status);

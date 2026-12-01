@@ -48,6 +48,11 @@ const roles = {
   },
 };
 
+/**
+ * Requires a semantic version that can be embedded in policy markers.
+ * @param {string} version Proposed policy version.
+ * @returns {void}
+ */
 function validateVersion(version) {
   if (
     typeof version !== "string" ||
@@ -56,6 +61,16 @@ function validateVersion(version) {
     throw new Error("Provide a safe semantic policy version");
 }
 
+/**
+ * Replaces or inserts the managed policy block while preserving surrounding content.
+ * @param {string} original Existing artifact content.
+ * @param {string} body Text for the managed block.
+ * @param {string} version Version written in the opening marker.
+ * @param {object} [options={}] Managed marker and placement settings.
+ * @param {boolean} [options.comment=false] Whether to use line-comment markers.
+ * @param {boolean} [options.prepend=false] Whether to add a new block before existing content.
+ * @returns {string} Artifact content with updated policy markers and text.
+ */
 function updateManaged(original, body, version, { comment = false, prepend = false } = {}) {
   const start = comment ? "# grait:policy:start version=" : "<!-- grait:policy:start version=";
   const end = comment ? "# grait:policy:end" : "<!-- grait:policy:end -->";
@@ -78,6 +93,12 @@ function updateManaged(original, body, version, { comment = false, prepend = fal
   return before + managed + after;
 }
 
+/**
+ * Builds the generated instructions for an agent role.
+ * @param {string} role Role identifier.
+ * @param {string} instructions Role-specific instructions.
+ * @returns {string} Markdown instructions for the role.
+ */
 function roleBody(role, instructions) {
   return (
     "# GRAIT " +
@@ -88,11 +109,28 @@ function roleBody(role, instructions) {
   );
 }
 
+/**
+ * Serializes the role name and description as YAML frontmatter.
+ * @param {string} name Generated role name.
+ * @param {string} description Role description.
+ * @returns {string} YAML frontmatter delimited for a Markdown file.
+ */
 function frontmatter(name, description) {
   return `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n---\n\n`;
 }
 
-/** Return durable project artifacts without reading or writing the target repository. */
+/**
+ * Generates managed policy and role artifacts from supplied project inputs.
+ * @param {object} options Project and harness inputs.
+ * @param {"codex"|"claude"|"copilot"} options.harness Target harness.
+ * @param {string} options.version Policy version written in managed markers.
+ * @param {object} [options.project={}] Project title and instructions.
+ * @param {string} [options.project.name] Project title.
+ * @param {string} [options.project.context] Project instructions.
+ * @param {Object.<string, string>} [options.existing={}] Existing content by artifact path.
+ * @param {object} [options.config] Workflow configuration containing any role profiles.
+ * @returns {Promise<Object.<string, string>>} Generated artifact text keyed by repository-relative path.
+ */
 export async function generateProjectArtifacts({
   harness,
   version,
@@ -121,6 +159,16 @@ export async function generateProjectArtifacts({
       : await readFile(policyUrl, "utf8")
   ).trim();
   const artifacts = {};
+  /**
+   * Adds an artifact with its updated managed block to the generated output.
+   * @param {string} path Repository-relative artifact path.
+   * @param {string} body Managed block content.
+   * @param {object} [options={}] Initial content and managed marker placement.
+   * @param {string} [options.initial] Content to use when the artifact does not exist.
+   * @param {boolean} [options.comment=false] Whether to use line-comment markers.
+   * @param {boolean} [options.prepend=false] Whether to add a new block before existing content.
+   * @returns {void}
+   */
   const emit = (path, body, options = {}) => {
     const original = existing[path] ?? options.initial ?? "";
     artifacts[path] = updateManaged(original, body, version, options);

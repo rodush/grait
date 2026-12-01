@@ -20,6 +20,11 @@ const defaultStatuses = {
   done: "Done",
 };
 
+/**
+ * Creates an isolated project fixture and its setup-test helpers.
+ * @param {Object.<string, *>} [overrides={}] - Fixture state and behavior overrides.
+ * @returns {Promise<object>} The temporary project and helpers for inspecting and changing it.
+ */
 export async function setupFixture(overrides = {}) {
   const directory = await mkdtemp(join(tmpdir(), "grait-setup-acceptance-"));
   await mkdir(join(directory, "bin"));
@@ -138,9 +143,20 @@ export async function setupFixture(overrides = {}) {
   return {
     directory,
     config,
+    /**
+     * Reads the persisted fixture state.
+     * @returns {Promise<object>} Current fixture state.
+     */
     async state() {
       return JSON.parse(await readFile(statePath, "utf8"));
     },
+    /**
+     * Runs a setup script with the fixture environment.
+     * @param {string} entry - Setup script path relative to the project.
+     * @param {string[]} [args=[]] - Script arguments.
+     * @param {{input: string=, env: Object.<string, (string|undefined)>=}} [options={}] - Input and environment overrides.
+     * @returns {Promise<{ status: number | null, output: string }>} Exit status and combined output.
+     */
     async run(entry, args = [], { input = "", env = {} } = {}) {
       const result = spawnSync(process.execPath, [join(directory, "scripts", entry), ...args], {
         cwd: directory,
@@ -153,6 +169,13 @@ export async function setupFixture(overrides = {}) {
       if (result.error) throw result.error;
       return { status: result.status, output: `${result.stdout}${result.stderr}` };
     },
+    /**
+     * Starts a setup script as a child process.
+     * @param {string} entry - Setup script path relative to the project.
+     * @param {string[]} args - Script arguments.
+     * @param {Object.<string, (string|undefined)>} env - Environment overrides.
+     * @returns {module:node:child_process.ChildProcess} The started child process.
+     */
     spawn(entry, args, env) {
       return spawn(process.execPath, [join(directory, "scripts", entry), ...args], {
         cwd: directory,
@@ -160,21 +183,44 @@ export async function setupFixture(overrides = {}) {
         stdio: ["pipe", "pipe", "pipe"],
       });
     },
+    /**
+     * Reads a UTF-8 file from the fixture project.
+     * @param {string} path - Project-relative file path.
+     * @returns {Promise<string>} File contents.
+     */
     async read(path) {
       return readFile(join(directory, path), "utf8");
     },
+    /**
+     * Merges changes into the persisted fixture state.
+     * @param {Object.<string, *>} changes - State fields to update.
+     * @returns {Promise<void>} Resolves after the updated state is written.
+     */
     async update(changes) {
       const current = JSON.parse(await readFile(statePath, "utf8"));
       await writeFile(statePath, JSON.stringify({ ...current, ...changes }));
     },
+    /**
+     * Reads the locally persisted workflow state.
+     * @returns {Promise<object>} Workflow state from the fixture repository.
+     */
     async localState() {
       return JSON.parse(await readFile(join(directory, ".git/grait-setup/session.json"), "utf8"));
     },
+    /**
+     * Runs a Git command in the fixture repository.
+     * @param {string[]} args - Arguments passed to Git.
+     * @returns {string} Trimmed Git output.
+     */
     git(args) {
       const result = spawnSync(realGit, args, { cwd: directory, encoding: "utf8" });
       if (result.status !== 0) throw new Error("Local fixture Git command failed");
       return result.stdout.trim();
     },
+    /**
+     * Removes the temporary project fixture.
+     * @returns {Promise<void>} Resolves after fixture files are removed.
+     */
     async close() {
       await rm(directory, { recursive: true, force: true });
     },

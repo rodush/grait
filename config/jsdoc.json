@@ -1,0 +1,9 @@
+{
+  "source": {
+    "include": ["src", "scripts", "tests/helpers"],
+    "includePattern": ".+\\.mjs$"
+  },
+  "opts": {
+    "recurse": true
+  }
+}

@@ -16,6 +16,13 @@ export const appRoles = {
   },
 };
 
+/**
+ * Selects the least-privilege permissions for a publishing role.
+ * @param {"writer"|"reviewer"} role Publishing App role.
+ * @param {boolean} [organizationProject=false] Whether the writer needs organization Project access.
+ * @returns {object} GitHub App permission map.
+ * @throws {Error} If the role is unsupported.
+ */
 export function rolePermissions(role, organizationProject = false) {
   const definition = appRoles[role];
   if (!definition) throw new Error("Unsupported setup App role");
@@ -25,6 +32,11 @@ export function rolePermissions(role, organizationProject = false) {
   };
 }
 
+/**
+ * Builds the GitHub App manifest used for local setup.
+ * @param {object} options App role, repository, name, callback URL, and setup state.
+ * @returns {object} GitHub App manifest payload.
+ */
 export function appManifest({ role, repo, name, baseUrl, state, organizationProject = false }) {
   return {
     name,
@@ -39,8 +51,20 @@ export function appManifest({ role, repo, name, baseUrl, state, organizationProj
   };
 }
 
+/**
+ * Signs a short-lived GitHub App JWT.
+ * @param {object} app Saved App ID, client ID, and private key.
+ * @param {number} [now=Date.now()] Current time in milliseconds.
+ * @returns {string} Signed JSON Web Token.
+ * @throws {Error} If the saved private key cannot sign the token.
+ */
 export function appJwt(app, now = Date.now()) {
   const seconds = Math.floor(now / 1000);
+  /**
+   * Encodes a JWT JSON component as Base64URL.
+   * @param {object} value JWT header or claims.
+   * @returns {string} Base64URL-encoded JSON.
+   */
   const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const payload = `${encode({ alg: "RS256", typ: "JWT" })}.${encode({ iat: seconds - 60, exp: seconds + 540, iss: app.clientId || app.id })}`;
   try {
@@ -52,6 +76,13 @@ export function appJwt(app, now = Date.now()) {
   }
 }
 
+/**
+ * Sends a GitHub API request during App setup.
+ * @param {string} path API endpoint path.
+ * @param {{token: string=, method: string=, body: object=, fetcher: (function((string|URL|Request), RequestInit=):Promise.<Response>)=, apiUrl: string=}} [options] Request credentials, payload, and transport settings.
+ * @returns {Promise<object|null>} Parsed response or null for a no-content response.
+ * @throws {Error} If the request fails or GitHub returns invalid data.
+ */
 export async function githubRequest(
   path,
   {
@@ -93,6 +124,13 @@ export async function githubRequest(
   }
 }
 
+/**
+ * Checks that an App permission map exactly matches its approved role.
+ * @param {object} actual Granted permissions.
+ * @param {object} expected Required permissions.
+ * @returns {void}
+ * @throws {Error} If required permissions are missing or additional permissions are granted.
+ */
 function validatePermissions(actual, expected) {
   if (!actual || Object.entries(expected).some(([name, access]) => actual[name] !== access))
     throw new Error(
@@ -106,6 +144,13 @@ function validatePermissions(actual, expected) {
     );
 }
 
+/**
+ * Validates the registered App identity and its permissions.
+ * @param {object} app GitHub App registration response.
+ * @param {{owner: string, role: "writer"|"reviewer", organizationProject: boolean=}} options Expected owner and role settings.
+ * @returns {void}
+ * @throws {Error} If the App identity, owner, or permissions do not match setup policy.
+ */
 export function validateApp(app, { owner, role, organizationProject = false }) {
   if (
     !Number.isSafeInteger(app.id) ||
@@ -118,6 +163,13 @@ export function validateApp(app, { owner, role, organizationProject = false }) {
   validatePermissions(app.permissions, rolePermissions(role, organizationProject));
 }
 
+/**
+ * Verifies the publishing App installation on the target repository.
+ * @param {object} app Registered GitHub App and private key.
+ * @param {{repo: string, role: "writer"|"reviewer", organizationProject: boolean=, fetcher: (function((string|URL|Request), RequestInit=):Promise.<Response>)=}} options Target repository, role, and request settings.
+ * @returns {Promise<object>} Verified GitHub App installation.
+ * @throws {Error} If the App is not installed, active, or correctly permissioned.
+ */
 export async function verifyInstallation(
   app,
   { repo, role, organizationProject = false, fetcher = fetch },
@@ -136,6 +188,11 @@ export async function verifyInstallation(
   return installation;
 }
 
+/**
+ * Escapes text for insertion into an HTML response.
+ * @param {*} value Value to encode.
+ * @returns {string} HTML-escaped text.
+ */
 function escapeHtml(value) {
   return String(value).replace(
     /[&<>"']/g,
@@ -143,6 +200,12 @@ function escapeHtml(value) {
   );
 }
 
+/**
+ * Compares setup capability tokens without leaking timing information.
+ * @param {string|null} actual Received token.
+ * @param {string} expected Expected token.
+ * @returns {boolean} Whether the tokens match.
+ */
 function sameState(actual, expected) {
   return (
     typeof actual === "string" &&
@@ -152,6 +215,12 @@ function sameState(actual, expected) {
 }
 
 // Public browser boundary: loopback-only, capability-protected entry, state-checked callbacks.
+/**
+ * Registers or resumes a local publishing App setup session.
+ * @param {object} options Repository, role, setup-state store, and browser interaction settings.
+ * @returns {Promise<object>} Registered App state after installation verification.
+ * @throws {Error} If registration or installation cannot be verified.
+ */
 export async function registerApp({
   role,
   repo,
@@ -212,9 +281,20 @@ export async function registerApp({
     "Content-Security-Policy": `default-src 'none'; form-action https://github.com; base-uri 'none'; frame-ancestors 'none'; script-src 'nonce-${nonce}'`,
     "Content-Type": "text/html; charset=utf-8",
   };
+  /**
+   * Builds the GitHub App installation URL for the active registration state.
+   * @returns {string} Installation URL.
+   */
   const installationUrl = () =>
     `https://github.com/apps/${app.slug}/installations/new?state=${app.state}`;
   server.on("request", async (request, response) => {
+    /**
+     * Sends the setup browser response with the default headers and any overrides.
+     * @param {number} status HTTP status code.
+     * @param {string} body Response body.
+     * @param {module:node:http.OutgoingHttpHeaders} [extra={}] Additional response headers.
+     * @returns {void}
+     */
     function answer(status, body, extra = {}) {
       response.writeHead(status, { ...headers, ...extra });
       response.end(body);
@@ -301,6 +381,10 @@ export async function registerApp({
     }
   });
   let timer;
+  /**
+   * Rejects the pending App registration when setup is interrupted.
+   * @returns {void}
+   */
   const abort = () => rejectDone(new Error("Setup interrupted; rerun to resume the existing App"));
   try {
     await store.save();
