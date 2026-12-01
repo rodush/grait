@@ -9,6 +9,7 @@ On top of general [coding guidelines](./coding-guidelines.md), these are additio
 - Choose the newest stable version at least three days old, preserve `.npmrc` maturity settings, and never bypass the age gate.
 - Prefer template string literals when creating strings with variables inside, instead of concatenation of the string.
   Example: DO - `This string includes ${variable} from the nearest scope`, DO NOT - "This string includes" + variable + " from the nearest scope".
+- Generate valid JSDocs blocks (JavaScript, not TypeScript flavor!) for new or modified functions. Keep documentation accurate and up-to-date.
 
 ## Source repository write scope
 
