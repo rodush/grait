@@ -9,6 +9,9 @@ These rules apply across programming languages. Add stack-specific rules beside 
 - Reuse existing code and dependencies when appropriate. Introduce an abstraction when it removes real duplication or isolates a meaningful boundary.
 - Keep unrelated refactors out of functional changes, unless refactoring is needed to simplify current codebase, or to account for new functionality. Preserve public behavior unless the issue authorizes changing it.
 - Handle invalid input, empty states, resource lifetimes, concurrency, and failure paths deliberately.
+- Avoid duplicates in the files. Refactor code if needed to extract repeated static configuration variables or helper functions.
+- Avoid using "magic constants" (hardcoded digits and strings) inside functions and files, unless it's truly local and scoped to the context.
+- Static configuration needs to live in the global configuration module and referenced from the needing modules and functions.
 
 ## Agent workspace isolation
 
