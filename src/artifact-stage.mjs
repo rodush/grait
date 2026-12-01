@@ -18,7 +18,7 @@ const idPattern = /^[a-f0-9]{32}$/;
 /**
  * Reads filesystem metadata for an artifact without following symlinks.
  * @param {string} path - Filesystem path to inspect.
- * @returns {Promise<import("node:fs").Stats|null>} File metadata, or null when the path is absent.
+ * @returns {Promise<module:node:fs.Stats|null>} File metadata, or null when the path is absent.
  */
 async function info(path) {
   try {
@@ -169,7 +169,7 @@ async function atomicWrite(path, content, mode = 0o600, hooks = {}) {
 /**
  * Persists the artifact state as formatted JSON using an atomic write.
  * @param {string} path - Destination state file path.
- * @param {unknown} value - State value to serialize.
+ * @param {*} value - State value to serialize.
  * @returns {Promise<void>} Resolves after the state is persisted.
  */
 async function save(path, value) {
@@ -179,7 +179,7 @@ async function save(path, value) {
 /**
  * Reads and validates the persisted artifact state from disk.
  * @param {string} path - State file path.
- * @returns {Promise<unknown>} The parsed state value.
+ * @returns {Promise<*>} The parsed state value.
  */
 async function load(path) {
   await regularAncestors(path);
@@ -237,7 +237,7 @@ function validatePlan(plan, root, id) {
  * @param {string} directory - Private transaction state directory.
  * @param {object} [options] - Lock recovery options.
  * @param {boolean} [options.recover=false] - Whether to remove a confirmed stale lock.
- * @returns {Promise<() => Promise<void>>} A function that releases the lock.
+ * @returns {Promise<function():Promise.<void>>} A function that releases the lock.
  */
 async function acquire(directory, { recover = false } = {}) {
   const path = join(directory, "lock");
@@ -290,7 +290,7 @@ async function missingParents(root, changes) {
  * @param {string} root - Target project root.
  * @param {object} journal - Mutable transaction journal.
  * @param {string} journalPath - Path where the journal is persisted.
- * @returns {(path: string, content: string, mode: number, beforeRename?: Function) => Promise<void>} A transaction-aware file writer.
+ * @returns {function(string, string, number, Function=):Promise.<void>} A transaction-aware file writer.
  */
 function transactionWriter(root, journal, journalPath) {
   return async (path, content, mode, beforeRename) => {
@@ -397,7 +397,7 @@ async function restore(root, plan, journal, journalPath) {
  * Prepares a durable preview outside the target without writing to it.
  * @param {object} options - Artifact staging inputs.
  * @param {string} options.root - Target project root.
- * @param {Record<string, string|null>} options.artifacts - Artifact paths mapped to text or deletion.
+ * @param {Object.<string, (string|null)>} options.artifacts - Artifact paths mapped to text or deletion.
  * @param {string} options.stateDirectory - Private transaction state directory.
  * @returns {Promise<object>} The durable staged artifact plan.
  */

@@ -121,7 +121,7 @@ export async function loadLegacyTemplate(root, revision) {
   /**
    * Runs Git inside the temporary legacy template repository.
    * @param {string[]} args Git command arguments.
-   * @returns {ReturnType<typeof command>} Pending result of the Git command.
+   * @returns {Promise.<{stdout: string, stderr: string, code: (number|null)}>} Pending result of the Git command.
    */
   const git = (args) => command("git", args, { cwd, env });
   try {

@@ -7,7 +7,7 @@ const configPath = "workflow.config.json";
 /**
  * Loads the trusted source-repository development configuration.
  * @param {object} config Local repository configuration.
- * @param {{request: (path: string) => Promise<object>}} api GitHub API client.
+ * @param {{request: function(string):Promise.<object>}} api GitHub API client.
  * @returns {Promise<{config: object, development: boolean}>} Validated configuration and source-development mode.
  */
 export async function repositoryDevelopmentConfig(config, api) {

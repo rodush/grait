@@ -5,7 +5,7 @@ import { workflowRoles } from "./role-profiles.mjs";
 /**
  * Builds the arguments used to invoke the selected harness.
  * @param {"codex"|"claude"|"copilot"} harness Native harness identifier.
- * @param {{prompt: string, role?: string, profile?: object, reasoning?: string}} options Harness prompt and role settings.
+ * @param {{prompt: string, role: string=, profile: object=, reasoning: string=}} options Harness prompt and role settings.
  * @returns {string[]} Command-line arguments for the harness process.
  */
 export function harnessArguments(harness, { prompt, role, profile = {}, reasoning = "medium" }) {

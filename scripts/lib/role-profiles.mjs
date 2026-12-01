@@ -17,7 +17,7 @@ const legacyRoles = { test: "tester", implement: "implementer", fix: "implemente
  * Extracts configured agent profile entries.
  * @param {*} value Candidate role profile object.
  * @param {string} path Configuration path for error messages.
- * @returns {Array<[string, *]>} Profile entries.
+ * @returns {Array.<Array>} Profile entries as pairs of a string key and its value.
  * @throws {Error} If the value is not a non-array object.
  */
 function profileEntries(value, path) {
@@ -91,7 +91,7 @@ export function resolveRoleProfile(config, engine, role) {
 /**
  * Extracts role configuration fields used by native harness adapters.
  * @param {"codex"|"claude"|"copilot"} engine Native harness identifier.
- * @param {{model?: string, reasoning?: string}} profile Resolved role preferences.
+ * @param {{model: string=, reasoning: string=}} profile Resolved role preferences.
  * @returns {object} Native harness configuration fields.
  */
 export function nativeRoleFields(engine, { model, reasoning }) {

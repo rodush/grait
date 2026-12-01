@@ -13,7 +13,7 @@ import { SetupState } from "./setup-state.mjs";
 
 /**
  * Loads the local repository and workflow context.
- * @param {{reviewer?: boolean, setupReview?: boolean}} [options] Select reviewer identity or staged setup review.
+ * @param {{reviewer: boolean=, setupReview: boolean=}} [options] Select reviewer identity or staged setup review.
  * @returns {Promise<{config: object, development: boolean, repo: string, api: GitHub, humanApi: GitHub, project: Project, writer: string, reviewer: string|undefined, writerId: number, reviewerId: number, reviewerApi: GitHub|undefined, store: SetupState}>} Validated local repository and workflow context.
  */
 export async function localContext({ reviewer = false, setupReview = false } = {}) {

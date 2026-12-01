@@ -138,7 +138,7 @@ export function withoutCredentials(environment = process.env) {
 /**
  * Checks native harness authentication where supported and can start its login flow.
  * @param {"codex"|"claude"|"copilot"} harness Native CLI to check.
- * @param {{login?: boolean}} [options={}] Whether to allow interactive sign-in.
+ * @param {{login: boolean=}} [options={}] Whether to allow interactive sign-in.
  * @returns {Promise<void>} Resolves after checking the harness or completing sign-in.
  */
 export async function requireSubscription(harness, { login = false } = {}) {

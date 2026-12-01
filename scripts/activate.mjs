@@ -29,7 +29,7 @@ import {
 /**
  * Runs the activation CLI workflow.
  * @param {string[]} [args=process.argv.slice(2)] Activation command-line arguments.
- * @param {{readInstalled?: Function, verifyMerge?: Function, workflow?: string, cwd?: string}} [options] Activation dependencies and target settings.
+ * @param {{readInstalled: Function=, verifyMerge: Function=, workflow: string=, cwd: string=}} [options] Activation dependencies and target settings.
  * @returns {Promise<number>} Activation process exit code.
  */
 export async function activateMain(
@@ -262,8 +262,8 @@ export async function activateMain(
       const guardedApi = {
         /**
          * Checks for interruption before making a GitHub API request.
-         * @param {Parameters<typeof api.request>} arguments_ Request path and options.
-         * @returns {ReturnType<typeof api.request>} Pending GitHub API response.
+         * @param {...(string|object)} arguments_ API endpoint path followed by optional request options.
+         * @returns {Promise.<*>} Pending GitHub API response.
          */
         request(...arguments_) {
           checkInterrupted();
@@ -271,8 +271,8 @@ export async function activateMain(
         },
         /**
          * Checks for interruption before listing paginated GitHub API results.
-         * @param {Parameters<typeof api.list>} arguments_ Request path and optional result key.
-         * @returns {ReturnType<typeof api.list>} Pending list of GitHub API results.
+         * @param {...string} arguments_ API endpoint path followed by the optional result property name.
+         * @returns {Promise.<object[]>} Pending list of GitHub API results.
          */
         list(...arguments_) {
           checkInterrupted();

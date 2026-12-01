@@ -43,7 +43,7 @@ function commandName(args) {
 
 /**
  * Reads the adoption guide and collects its runnable CLI examples.
- * @returns {Promise<{ examples: Map<string, string[]>; versionedGuideExists: boolean }>} The guide examples and existence status.
+ * @returns {Promise<{ examples: Map<string, string[]>, versionedGuideExists: boolean }>} The guide examples and existence status.
  */
 export async function adoptionGuide() {
   const guide = await readFile(join(sourceRoot, guidePath), "utf8").catch((error) => {
@@ -72,7 +72,7 @@ export async function adoptionGuide() {
 
 /**
  * Checks that the adoption guide covers every documented lifecycle stage.
- * @param {{ examples: Map<string, string[]>; versionedGuideExists: boolean }} guide - Parsed adoption guide.
+ * @param {{ examples: Map<string, string[]>, versionedGuideExists: boolean }} guide - Parsed adoption guide.
  * @returns {void} Nothing; throws when the guide is incomplete.
  */
 export function assertAdoptionExamples({ examples, versionedGuideExists }) {
@@ -88,7 +88,7 @@ export function assertAdoptionExamples({ examples, versionedGuideExists }) {
  * Returns arguments for a lifecycle command, substituting supplied values.
  * @param {{ examples: Map<string, string[]> }} guide - Parsed adoption guide.
  * @param {string} operation - Lifecycle command name.
- * @param {Record<string, string>} [values={}] - Placeholder values to substitute.
+ * @param {Object.<string, string>} [values={}] - Placeholder values to substitute.
  * @returns {string[]} Command arguments.
  */
 export function adoptionArguments({ examples }, operation, values = {}) {
@@ -103,7 +103,7 @@ export function adoptionArguments({ examples }, operation, values = {}) {
  * @param {string[]} args - Arguments passed to the executable.
  * @param {string} cwd - Working directory for the command.
  * @param {NodeJS.ProcessEnv} env - Environment passed to the command.
- * @returns {{ status: number | null; output: string }} Exit status and combined output.
+ * @returns {{ status: number | null, output: string }} Exit status and combined output.
  */
 function execute(program, args, cwd, env) {
   const result = spawnSync(program, args, {
@@ -147,8 +147,8 @@ export const applicationStacks = {
 
 /**
  * Builds the expected application files and their CI workflow for a stack.
- * @param {{ files: Record<string, string>; command: string[] }} stack - Application fixture definition.
- * @returns {Record<string, string>} Paths and contents to create in the target.
+ * @param {{ files: Object.<string, string>, command: string[] }} stack - Application fixture definition.
+ * @returns {Object.<string, string>} Paths and contents to create in the target.
  */
 export function applicationFiles(stack) {
   return {
@@ -168,7 +168,7 @@ ${stack.command[0] === "npm" ? "      - uses: actions/setup-node@v4\n        wit
 /**
  * Checks the documented application files and runs the stack's command.
  * @param {string} target - Target project directory.
- * @param {{ files: Record<string, string>; command: string[] }} stack - Application fixture definition.
+ * @param {{ files: Object.<string, string>, command: string[] }} stack - Application fixture definition.
  * @param {NodeJS.ProcessEnv} env - Environment passed to the stack's command.
  * @returns {Promise<void>} Resolves when the files and command are valid.
  */
@@ -182,7 +182,7 @@ export async function assertApplicationWorks(target, stack, env) {
 
 /**
  * Verifies Git-pinned package installs and release tags in an isolated project.
- * @param {import("node:test").TestContext} t - Test context for registering cleanup.
+ * @param {module:node:test.TestContext} t - Test context for registering cleanup.
  * @returns {Promise<object>} Isolated repository details and package-validation helpers.
  */
 export async function gitPinnedDistribution(t) {

@@ -98,7 +98,7 @@ async function runFetchedUpgrade({ root, pin, args }) {
  * @param {string} options.repo - Bound owner/repository name.
  * @param {string} options.revision - Resolved full Git revision.
  * @param {string} options.version - Running package version.
- * @returns {Promise<{artifacts: Record<string, string|null>, changes: object[]}>} Generated artifact contents and updates.
+ * @returns {Promise<{artifacts: Object.<string, (string|null)>, changes: object[]}>} Generated artifact contents and updates.
  */
 async function buildUpgrade({ root, repo, revision, version }) {
   const { record, config, artifacts: before } = await validateInstallation(root);

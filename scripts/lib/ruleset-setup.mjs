@@ -37,8 +37,8 @@ async function ask() {
 // GitHub adds response metadata and may return rule arrays in a different order.
 /**
  * Compares GitHub ruleset data against the expected values, ignoring extra object fields and array order.
- * @param {unknown} actual Ruleset response or nested value.
- * @param {unknown} expected Expected ruleset definition or nested value.
+ * @param {*} actual Ruleset response or nested value.
+ * @param {*} expected Expected ruleset definition or nested value.
  * @returns {boolean|number|0n|""|null|undefined} True when matched, or a falsy value when unmatched.
  */
 function matches(actual, expected) {
@@ -60,13 +60,13 @@ function matches(actual, expected) {
 /**
  * Configures branch and tag rulesets, with a manual verification or acknowledgement path after an API failure.
  * @param {object} options Ruleset configuration and setup controls.
- * @param {import('./github.mjs').GitHub} options.api GitHub client for ruleset operations.
+ * @param {GitHub} options.api GitHub client for ruleset operations.
  * @param {string} options.repo Repository name in owner/name form.
  * @param {Array<{name: string, target: string}>} options.rules Desired GitHub ruleset definitions.
  * @param {"stage"|"activate"} options.phase Setup phase.
  * @param {boolean} [options.acknowledgeUnenforced=false] Whether the operator explicitly accepts unverified enforcement.
- * @param {() => Promise<string|null>} [options.prompt=ask] Prompts for the manual fallback decision.
- * @param {(message: string) => void} [options.log=console.log] Receives setup diagnostics and instructions.
+ * @param {function():Promise.<(string|null)>} [options.prompt=ask] Prompts for the manual fallback decision.
+ * @param {function(string):void} [options.log=console.log] Receives setup diagnostics and instructions.
  * @returns {Promise<{enforcement: "staged"|"active"|"unenforced"}>} Resulting enforcement state.
  */
 export async function configureRepositoryRules({
@@ -115,7 +115,7 @@ export async function configureRepositoryRules({
 
   /**
    * Prints the ruleset failure and instructions for manual configuration.
-   * @param {{status?: number}|undefined} error Failure from GitHub or local ruleset verification.
+   * @param {{status: number=}|undefined} error Failure from GitHub or local ruleset verification.
    * @returns {void}
    */
   const explain = (error) => {

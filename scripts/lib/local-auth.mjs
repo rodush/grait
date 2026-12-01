@@ -22,7 +22,7 @@ export async function humanToken() {
  * Reads the token associated with a workflow role.
  * @param {string} repo Repository name in owner/name form.
  * @param {"writer"|"reviewer"} role Publishing role.
- * @param {{cwd?: string, fetcher?: typeof fetch}} [options] Setup-state directory and request implementation.
+ * @param {{cwd: string=, fetcher: function((string|URL|Request), RequestInit=):Promise.<Response>=}} [options] Setup-state directory and request implementation.
  * @returns {Promise<string>} Short-lived installation token for the role.
  */
 export async function roleToken(repo, role, { cwd = process.cwd(), fetcher = fetch } = {}) {
@@ -40,7 +40,7 @@ export async function roleToken(repo, role, { cwd = process.cwd(), fetcher = fet
 /**
  * Creates a short-lived token for the selected workflow role.
  * @param {object} app Verified publishing App credentials.
- * @param {{repo: string, role: "writer"|"reviewer", fetcher: typeof fetch}} options Installation and request settings.
+ * @param {{repo: string, role: "writer"|"reviewer", fetcher: function((string|URL|Request), RequestInit=):Promise.<Response>}} options Installation and request settings.
  * @returns {Promise<string>} Short-lived installation token.
  */
 async function mintRoleToken(app, { repo, role, fetcher }) {
@@ -71,7 +71,7 @@ export const publishingRoles = {
 
 /**
  * Validates and returns a positive numeric identity.
- * @param {unknown} value Candidate numeric ID.
+ * @param {*} value Candidate numeric ID.
  * @returns {number|undefined} Positive safe integer, or undefined when invalid.
  */
 export function identityNumber(value) {
@@ -81,8 +81,8 @@ export function identityNumber(value) {
 
 /**
  * Resolves the configured writer and reviewer app bindings.
- * @param {{writer?: object, reviewer?: object}} apps Saved publishing App identities.
- * @returns {Record<string, string>} Repository-variable names mapped to verified IDs.
+ * @param {{writer: object=, reviewer: object=}} apps Saved publishing App identities.
+ * @returns {Object.<string, string>} Repository-variable names mapped to verified IDs.
  */
 export function publishingBindings(apps) {
   const { writer, reviewer } = apps ?? {};
@@ -126,7 +126,7 @@ export function publishingVariableMap(entries) {
 /**
  * Validates the repository publishing app bindings.
  * @param {Map<string, string>} variables Repository Actions variables.
- * @param {{writer?: object, reviewer?: object}} apps Saved publishing App identities.
+ * @param {{writer: object=, reviewer: object=}} apps Saved publishing App identities.
  * @returns {void}
  * @throws {Error} If repository variables do not match the saved App bindings.
  */
@@ -184,7 +184,7 @@ export function assertSetupPublishingBindings(variables, state) {
 
 /**
  * Resolves the credential for the requested publishing app.
- * @param {{role: "writer"|"reviewer", variables: Map<string, string>, app?: object, keyPath?: string}} options Publishing role, repository bindings, saved App, and optional key path.
+ * @param {{role: "writer"|"reviewer", variables: Map<string, string>, app: object=, keyPath: string=}} options Publishing role, repository bindings, saved App, and optional key path.
  * @returns {Promise<{app: object, needsBinding: boolean}>} Resolved App credentials and whether repository bindings must be recorded.
  * @throws {Error} If the saved App or imported key does not match the repository identity.
  */
@@ -240,7 +240,7 @@ async function resolvePublishingAppCredential({ role, variables, app, keyPath })
 
 /**
  * Checks required publishing credentials before making changes.
- * @param {{variables: Map<string, string>, apps?: object, keys: object}} options Existing bindings, saved Apps, and optional key paths.
+ * @param {{variables: Map<string, string>, apps: object=, keys: object}} options Existing bindings, saved Apps, and optional key paths.
  * @returns {Promise<void>}
  */
 export async function preflightPublishingAppCredentials({ variables, apps = {}, keys }) {
@@ -292,7 +292,7 @@ export async function preparePublishingApps({
 /**
  * Confirms the active credential belongs to the expected publishing identity.
  * @param {object} app Saved App credentials and identity.
- * @param {{repo: string, role: "writer"|"reviewer", fetcher?: typeof fetch}} options Repository, publishing role, and request implementation.
+ * @param {{repo: string, role: "writer"|"reviewer", fetcher: function((string|URL|Request), RequestInit=):Promise.<Response>=}} options Repository, publishing role, and request implementation.
  * @returns {Promise<object>} Verified App identity with its bot login, bot user ID, and token.
  */
 export async function verifyPublishingIdentity(app, { repo, role, fetcher = fetch }) {

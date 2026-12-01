@@ -28,7 +28,7 @@ const version =
 /**
  * Runs the command-line entry point and reports failures.
  * @param {string[]} [args=process.argv.slice(2)] - Command-line arguments to dispatch.
- * @returns {Promise<unknown>} The delegated command result, or undefined for help and version output.
+ * @returns {Promise<*>} The delegated command result, or undefined for help and version output.
  */
 async function main(args = process.argv.slice(2)) {
   if (args[0] === "--grait-internal-node-adapter") return runNodeSuite(args.slice(1));

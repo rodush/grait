@@ -21,7 +21,7 @@ function humanAttentionNote(attention) {
 export class Ledger {
   /**
    * Creates an issue ledger bound to the verified controller bot.
-   * @param {import('./github.mjs').GitHub} api GitHub client for reading and writing issue comments.
+   * @param {GitHub} api GitHub client for reading and writing issue comments.
    * @param {string} repo Repository name in owner/name form.
    * @param {number|string} login Legacy identity argument, used as the bot ID when no fourth argument is passed.
    * @param {number} [botUserId=login] Positive numeric user ID of the controller bot.

@@ -79,7 +79,7 @@ export function appJwt(app, now = Date.now()) {
 /**
  * Sends a GitHub API request during App setup.
  * @param {string} path API endpoint path.
- * @param {{token?: string, method?: string, body?: object, fetcher?: typeof fetch, apiUrl?: string}} [options] Request credentials, payload, and transport settings.
+ * @param {{token: string=, method: string=, body: object=, fetcher: function((string|URL|Request), RequestInit=):Promise.<Response>=, apiUrl: string=}} [options] Request credentials, payload, and transport settings.
  * @returns {Promise<object|null>} Parsed response or null for a no-content response.
  * @throws {Error} If the request fails or GitHub returns invalid data.
  */
@@ -147,7 +147,7 @@ function validatePermissions(actual, expected) {
 /**
  * Validates the registered App identity and its permissions.
  * @param {object} app GitHub App registration response.
- * @param {{owner: string, role: "writer"|"reviewer", organizationProject?: boolean}} options Expected owner and role settings.
+ * @param {{owner: string, role: "writer"|"reviewer", organizationProject: boolean=}} options Expected owner and role settings.
  * @returns {void}
  * @throws {Error} If the App identity, owner, or permissions do not match setup policy.
  */
@@ -166,7 +166,7 @@ export function validateApp(app, { owner, role, organizationProject = false }) {
 /**
  * Verifies the publishing App installation on the target repository.
  * @param {object} app Registered GitHub App and private key.
- * @param {{repo: string, role: "writer"|"reviewer", organizationProject?: boolean, fetcher?: typeof fetch}} options Target repository, role, and request settings.
+ * @param {{repo: string, role: "writer"|"reviewer", organizationProject: boolean=, fetcher: function((string|URL|Request), RequestInit=):Promise.<Response>=}} options Target repository, role, and request settings.
  * @returns {Promise<object>} Verified GitHub App installation.
  * @throws {Error} If the App is not installed, active, or correctly permissioned.
  */
@@ -292,7 +292,7 @@ export async function registerApp({
      * Sends the setup browser response with the default headers and any overrides.
      * @param {number} status HTTP status code.
      * @param {string} body Response body.
-     * @param {import('node:http').OutgoingHttpHeaders} [extra={}] Additional response headers.
+     * @param {module:node:http.OutgoingHttpHeaders} [extra={}] Additional response headers.
      * @returns {void}
      */
     function answer(status, body, extra = {}) {

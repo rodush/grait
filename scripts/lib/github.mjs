@@ -2,7 +2,7 @@ export class GitHub {
   /**
    * Creates an authenticated client for the configured GitHub API endpoint.
    * @param {string} token GitHub API token.
-   * @param {{fetcher?: typeof fetch, apiUrl?: string}} [options] Request implementation and API URL.
+   * @param {{fetcher: function((string|URL|Request), RequestInit=):Promise.<Response>=, apiUrl: string=}} [options] Request implementation and API URL.
    * @returns {GitHub} Initialized API client.
    */
   constructor(
@@ -18,7 +18,7 @@ export class GitHub {
   /**
    * Sends an authenticated GitHub API request and returns its response.
    * @param {string} path API endpoint path.
-   * @param {{method?: string, body?: object, binary?: boolean}} [options] Request method, payload, and response mode.
+   * @param {{method: string=, body: object=, binary: boolean=}} [options] Request method, payload, and response mode.
    * @returns {Promise<*>} Parsed JSON, binary response, or null for a no-content response.
    */
   async request(path, { method = "GET", body, binary = false } = {}) {

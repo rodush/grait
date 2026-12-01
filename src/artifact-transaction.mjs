@@ -74,7 +74,7 @@ export function assertExpectedChanges(expected, actual) {
  * @param {object} options.store - Setup state store.
  * @param {string} options.revision - GRAIT revision used for the operation.
  * @param {string} options.operation - Artifact operation name.
- * @param {Record<string, string|null>} options.artifacts - Desired artifact contents.
+ * @param {Object.<string, (string|null)>} options.artifacts - Desired artifact contents.
  * @param {object[]} options.changes - Changes approved in the preview.
  * @param {Function} options.onPlan - Callback that reviews the final plan.
  * @returns {Promise<void>} Resolves after the approved artifact transaction is applied.

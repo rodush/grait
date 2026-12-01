@@ -168,7 +168,7 @@ export function assertTddWriteScopes(config) {
 
 /**
  * Rejects changed files outside the current role write scope.
- * @param {Array<{filename: string, previous_filename?: string}>} files Changed GitHub file records.
+ * @param {Array<{filename: string, previous_filename: string=}>} files Changed GitHub file records.
  * @param {"tester"|"implementer"} role Active TDD role.
  * @param {object} config Workflow configuration.
  * @returns {void}

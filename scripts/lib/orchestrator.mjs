@@ -21,7 +21,7 @@ import {
 
 /**
  * Normalizes GitHub labels to an array of names.
- * @param {{labels?: Array<string|{name: string}>}} item Issue or pull request with optional labels.
+ * @param {{labels: Array.<(string|{name: string})>=}} item Issue or pull request with optional labels.
  * @returns {string[]} Label names.
  */
 const labels = (item) =>
@@ -29,7 +29,7 @@ const labels = (item) =>
 
 /**
  * Extracts distinct issue numbers from closing keywords in the pull request body.
- * @param {{body?: string|null}} pr GitHub pull request.
+ * @param {{body: (string|null)=}} pr GitHub pull request.
  * @returns {number[]} Issue numbers referenced by closing keywords.
  */
 const closingIssues = (pr) => [
@@ -42,7 +42,7 @@ const closingIssues = (pr) => [
 
 /**
  * Checks whether a value is a full lowercase Git commit SHA.
- * @param {unknown} head - The value to check.
+ * @param {*} head - The value to check.
  * @returns {boolean} Whether the value is a full commit SHA.
  */
 const exactHead = (head) => typeof head === "string" && /^[a-f0-9]{40}$/.test(head);
@@ -61,7 +61,7 @@ const blockerKey = (refs) =>
   JSON.stringify([...new Set(refs.map((ref) => ref.toLowerCase()))].sort());
 /**
  * Checks whether a value has the expected owner/repository form.
- * @param {unknown} name - The value to check.
+ * @param {*} name - The value to check.
  * @returns {boolean} Whether the value has the expected form.
  */
 const isRepositoryName = (name) =>
@@ -130,7 +130,7 @@ async function directoryExists(path) {
 /**
  * Parses Git worktree metadata into structured entries.
  * @param {string} output NUL-delimited Git worktree listing.
- * @returns {Array<Record<string, string>>} Parsed worktree records.
+ * @returns {Array<Object.<string, string>>} Parsed worktree records.
  */
 function parseWorktrees(output) {
   return output
@@ -189,8 +189,8 @@ async function readOperationFile(path) {
 
 /**
  * Prevents an issue branch from being used by another work item.
- * @param {(args: string[], directory?: string) => Promise<string>} git Git command runner.
- * @param {Array<Record<string, string>>} worktrees Registered worktree records.
+ * @param {function(string[], string=):Promise.<string>} git Git command runner.
+ * @param {Array<Object.<string, string>>} worktrees Registered worktree records.
  * @param {string} common Git common directory.
  * @param {string} branch Issue branch name.
  * @param {string} [removableWorktree] Worktree path being removed by this operation.
@@ -275,7 +275,7 @@ async function checkBranchUse(git, worktrees, common, branch, removableWorktree)
  * Validates the task-owned scratch directory before cleanup.
  * @param {string} scratch Scratch directory path.
  * @param {{dev: number, ino: number}|null} identity Recorded directory identity.
- * @param {Array<Record<string, string>>} worktrees Registered worktrees.
+ * @param {Array<Object.<string, string>>} worktrees Registered worktrees.
  * @param {string[]} currentDirectories Directories occupied by the current process.
  * @returns {Promise<boolean>} Whether the owned scratch directory exists and is safe to remove.
  * @throws {Error} If the directory identity or contents are unsafe.
@@ -373,7 +373,7 @@ export async function cleanupTaskArtifacts({
     const ref = `refs/heads/${branch}`;
     /**
      * Lists and parses the worktrees registered with Git.
-     * @returns {Promise<Array<Record<string, string>>>} Git worktree records.
+     * @returns {Promise<Array<Object.<string, string>>>} Git worktree records.
      */
     const listWorktrees = async () =>
       parseWorktrees(await git(["worktree", "list", "--porcelain", "-z"]));
@@ -529,7 +529,7 @@ export class LocalOrchestrator {
   /**
    * Stops workflow operations when a controlling issue label is present.
    * @param {object} item GitHub issue or pull request.
-   * @param {{reportingHumanAttention?: boolean}} [options] Whether human-attention reporting is permitted.
+   * @param {{reportingHumanAttention: boolean=}} [options] Whether human-attention reporting is permitted.
    * @returns {void}
    * @throws {Error} If a pause or human-resolution label blocks work.
    */
@@ -838,7 +838,7 @@ export class LocalOrchestrator {
   /**
    * Checks the issue worktree and required commit ancestry before scope recovery.
    * @param {object} claim - The recorded issue claim.
-   * @param {(string|undefined)[]} knownCommits - The recorded commits that must remain in history.
+   * @param {Array.<(string|undefined)>} knownCommits - The recorded commits that must remain in history.
    * @returns {Promise<void>} Resolves when the worktree and ancestry checks pass.
    */
   async checkRescopeWorktree(claim, knownCommits) {

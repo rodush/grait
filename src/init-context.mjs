@@ -13,7 +13,7 @@ const repoPattern = /^[\w.-]+\/[\w.-]+$/;
 const projectNumber = (number) => /^[1-9]\d*$/.test(number ?? "") && Number(number) <= 2147483647;
 /**
  * Checks whether a value is a valid GitHub login.
- * @param {unknown} login - Candidate GitHub login.
+ * @param {*} login - Candidate GitHub login.
  * @returns {boolean} Whether the value matches GitHub login syntax.
  */
 export const githubLogin = (login) => typeof login === "string" && /^[\w-]+$/.test(login);

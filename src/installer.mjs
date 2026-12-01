@@ -26,7 +26,7 @@ const ownersPath = ".github/CODEOWNERS";
 const workflowPath = `.github/workflows/${installerWorkflow}`;
 /**
  * Serializes a value as indented JSON with a final newline.
- * @param {unknown} value - Value to serialize.
+ * @param {*} value - Value to serialize.
  * @returns {string} Formatted JSON text.
  */
 const serialize = (value) => `${JSON.stringify(value, null, 2)}\n`;

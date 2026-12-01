@@ -60,7 +60,7 @@ async function files(directory) {
 
 /**
  * Validates action references in the supplied workflow configuration.
- * @param {unknown} value - Parsed workflow data.
+ * @param {*} value - Parsed workflow data.
  * @param {string} path - Workflow path used in diagnostics.
  * @returns {void} Records a failure for each unpinned action reference.
  */

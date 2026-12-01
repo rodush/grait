@@ -5,7 +5,7 @@ import { isAbsolute, relative } from "node:path";
 /**
  * Converts Node.js test-runner events into the verification report.
  * @param {AsyncIterable<object>} source - Node.js test-runner event stream.
- * @returns {AsyncGenerator<string, void, unknown>} JSON verification report stream.
+ * @returns {AsyncGenerator<string, void, *>} JSON verification report stream.
  * @yields {string} A JSON verification report with passed, failed, and infrastructure results.
  */
 export default async function* reporter(source) {

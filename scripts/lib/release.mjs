@@ -2,7 +2,7 @@
 // Tag rules must independently prohibit updates/deletions, including by release actors.
 /**
  * Creates the requested release from the verified source revision.
- * @param {{list: (path: string) => Promise<object[]>, request: (path: string, options?: object) => Promise<object>}} api GitHub API client.
+ * @param {{list: function(string):Promise.<object[]>, request: function(string, object=):Promise.<object>}} api GitHub API client.
  * @param {string} repo Repository name in owner/name form.
  * @param {string} version Release tag and name.
  * @param {string} sha Verified source commit SHA.

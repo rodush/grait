@@ -118,7 +118,7 @@ export async function readInstallation(root) {
 /**
  * Confirms the installation owns the artifacts it plans to change.
  * @param {object} record - Persisted installation record.
- * @param {Record<string, string|null>} artifacts - Current artifact contents.
+ * @param {Object.<string, (string|null)>} artifacts - Current artifact contents.
  * @returns {void} Throws when managed artifact content has drifted.
  */
 export function verifyOwnership(record, artifacts) {
@@ -139,7 +139,7 @@ export function verifyOwnership(record, artifacts) {
 /**
  * Validates the installed workflow metadata and artifacts.
  * @param {string} root - Target project root.
- * @returns {Promise<{record: object, config: object, artifacts: Record<string, string|null>}>} Validated installation data.
+ * @returns {Promise<{record: object, config: object, artifacts: Object.<string, (string|null)>}>} Validated installation data.
  */
 export async function validateInstallation(root) {
   const installation = await readInstallation(root);

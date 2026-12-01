@@ -10,21 +10,21 @@ import { validateRoleProfiles } from "./role-profiles.mjs";
 export const digest = (value) => createHash("sha256").update(value).digest("hex");
 /**
  * Computes the current issue title and body digest.
- * @param {{title: string, body?: string|null}} issue GitHub issue.
+ * @param {{title: string, body: (string|null)=}} issue GitHub issue.
  * @returns {string} SHA-256 digest of the title and body.
  */
 export const issueDigest = (issue) => digest(JSON.stringify([issue.title, issue.body || ""]));
 /**
  * Checks whether two GitHub login names refer to the same user.
- * @param {unknown} a First login.
- * @param {unknown} b Second login.
+ * @param {*} a First login.
+ * @param {*} b Second login.
  * @returns {boolean} Whether both logins match without regard to case.
  */
 export const sameLogin = (a, b) =>
   typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase();
 /**
  * Validates and normalizes a positive integer.
- * @param {unknown} value Candidate integer value.
+ * @param {*} value Candidate integer value.
  * @returns {boolean} Whether the value represents a positive safe integer.
  */
 export const positiveInteger = (value) =>
@@ -292,7 +292,7 @@ export function patchDigest(files) {
  * Determines whether the automated review loop may continue.
  * @param {Array<object>} history Review and fix history.
  * @param {object} config Workflow limits.
- * @returns {{action: string, reason?: string}} Next review-loop action and optional stop reason.
+ * @returns {{action: string, reason: string=}} Next review-loop action and optional stop reason.
  */
 export function loopDecision(history, config) {
   const current = history.at(-1);

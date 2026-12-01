@@ -66,7 +66,9 @@ function validateVersion(version) {
  * @param {string} original Existing artifact content.
  * @param {string} body Text for the managed block.
  * @param {string} version Version written in the opening marker.
- * @param {{comment?: boolean, prepend?: boolean}} [options={}] Whether to use line comments and place the block first.
+ * @param {object} [options={}] Managed marker and placement settings.
+ * @param {boolean} [options.comment=false] Whether to use line-comment markers.
+ * @param {boolean} [options.prepend=false] Whether to add a new block before existing content.
  * @returns {string} Artifact content with updated policy markers and text.
  */
 function updateManaged(original, body, version, { comment = false, prepend = false } = {}) {
@@ -122,10 +124,12 @@ function frontmatter(name, description) {
  * @param {object} options Project and harness inputs.
  * @param {"codex"|"claude"|"copilot"} options.harness Target harness.
  * @param {string} options.version Policy version written in managed markers.
- * @param {{name?: string, context?: string}} [options.project={}] Project title and instructions.
- * @param {Record<string, string>} [options.existing={}] Existing content by artifact path.
+ * @param {object} [options.project={}] Project title and instructions.
+ * @param {string} [options.project.name] Project title.
+ * @param {string} [options.project.context] Project instructions.
+ * @param {Object.<string, string>} [options.existing={}] Existing content by artifact path.
  * @param {object} [options.config] Workflow configuration containing any role profiles.
- * @returns {Promise<Record<string, string>>} Generated artifact text keyed by repository-relative path.
+ * @returns {Promise<Object.<string, string>>} Generated artifact text keyed by repository-relative path.
  */
 export async function generateProjectArtifacts({
   harness,
@@ -159,7 +163,10 @@ export async function generateProjectArtifacts({
    * Adds an artifact with its updated managed block to the generated output.
    * @param {string} path Repository-relative artifact path.
    * @param {string} body Managed block content.
-   * @param {{initial?: string, comment?: boolean, prepend?: boolean}} [options={}] Initial content and managed marker placement.
+   * @param {object} [options={}] Initial content and managed marker placement.
+   * @param {string} [options.initial] Content to use when the artifact does not exist.
+   * @param {boolean} [options.comment=false] Whether to use line-comment markers.
+   * @param {boolean} [options.prepend=false] Whether to add a new block before existing content.
    * @returns {void}
    */
   const emit = (path, body, options = {}) => {

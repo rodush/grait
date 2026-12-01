@@ -22,7 +22,7 @@ const defaultStatuses = {
 
 /**
  * Creates an isolated project fixture and its setup-test helpers.
- * @param {Record<string, unknown>} [overrides={}] - Fixture state and behavior overrides.
+ * @param {Object.<string, *>} [overrides={}] - Fixture state and behavior overrides.
  * @returns {Promise<object>} The temporary project and helpers for inspecting and changing it.
  */
 export async function setupFixture(overrides = {}) {
@@ -154,8 +154,8 @@ export async function setupFixture(overrides = {}) {
      * Runs a setup script with the fixture environment.
      * @param {string} entry - Setup script path relative to the project.
      * @param {string[]} [args=[]] - Script arguments.
-     * @param {{ input?: string; env?: Record<string, string | undefined> }} [options={}] - Input and environment overrides.
-     * @returns {Promise<{ status: number | null; output: string }>} Exit status and combined output.
+     * @param {{input: string=, env: Object.<string, (string|undefined)>=}} [options={}] - Input and environment overrides.
+     * @returns {Promise<{ status: number | null, output: string }>} Exit status and combined output.
      */
     async run(entry, args = [], { input = "", env = {} } = {}) {
       const result = spawnSync(process.execPath, [join(directory, "scripts", entry), ...args], {
@@ -173,8 +173,8 @@ export async function setupFixture(overrides = {}) {
      * Starts a setup script as a child process.
      * @param {string} entry - Setup script path relative to the project.
      * @param {string[]} args - Script arguments.
-     * @param {Record<string, string | undefined>} env - Environment overrides.
-     * @returns {import("node:child_process").ChildProcess} The started child process.
+     * @param {Object.<string, (string|undefined)>} env - Environment overrides.
+     * @returns {module:node:child_process.ChildProcess} The started child process.
      */
     spawn(entry, args, env) {
       return spawn(process.execPath, [join(directory, "scripts", entry), ...args], {
@@ -193,7 +193,7 @@ export async function setupFixture(overrides = {}) {
     },
     /**
      * Merges changes into the persisted fixture state.
-     * @param {Record<string, unknown>} changes - State fields to update.
+     * @param {Object.<string, *>} changes - State fields to update.
      * @returns {Promise<void>} Resolves after the updated state is written.
      */
     async update(changes) {

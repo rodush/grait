@@ -2,7 +2,7 @@
 // Raw assertion messages, stack traces, objects and fixture/source text do not.
 /**
  * Normalizes a value to the supported public scalar representation.
- * @param {unknown} value - Candidate observation value.
+ * @param {*} value - Candidate observation value.
  * @returns {string|number|boolean|null} Safe scalar value or a withholding marker.
  */
 function scalar(value) {
@@ -19,8 +19,8 @@ function scalar(value) {
 }
 /**
  * Validates and sanitizes a public test observation.
- * @param {unknown} value - Candidate assertion observation.
- * @returns {{operator: string, expected: unknown, observed: unknown}|undefined} Sanitized observation, or undefined when invalid.
+ * @param {*} value - Candidate assertion observation.
+ * @returns {{operator: string, expected: *, observed: *}|undefined} Sanitized observation, or undefined when invalid.
  */
 export function sanitizeObservation(value) {
   if (!value || typeof value !== "object") return undefined;

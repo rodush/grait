@@ -47,7 +47,7 @@ function releaseIssueReservations() {
 /**
  * Reads filesystem metadata without following symlinks.
  * @param {string} path Filesystem path to inspect.
- * @returns {Promise<import("node:fs").Stats|null>} File metadata, or null when absent.
+ * @returns {Promise<module:node:fs.Stats|null>} File metadata, or null when absent.
  */
 async function localInfo(path) {
   return lstat(path).catch((error) => {
@@ -226,7 +226,7 @@ export class SetupState {
   /**
    * Recovers a setup lock left behind by a stopped process.
    * @param {string} path Setup lock path.
-   * @param {(pid: number) => void} [onStale] Optional callback for the stale process ID.
+   * @param {function(number):void} [onStale] Optional callback for the stale process ID.
    * @returns {Promise<void>}
    */
   async recoverStaleLock(path, onStale) {
@@ -298,7 +298,7 @@ export class SetupState {
 
   /**
    * Acquires the exclusive setup lock.
-   * @param {{recoverStale?: boolean, onStale?: (pid: number) => void}} [options] Stale-lock recovery controls.
+   * @param {{recoverStale: boolean=, onStale: (function(number):void)=}} [options] Stale-lock recovery controls.
    * @returns {Promise<void>}
    */
   async acquire({ recoverStale = false, onStale } = {}) {
@@ -315,7 +315,7 @@ export class SetupState {
     try {
       /**
        * Creates the setup lock file exclusively without following a symbolic link.
-       * @returns {Promise<import('node:fs/promises').FileHandle>} Open handle to the new lock file.
+       * @returns {Promise<module:node:fs/promises.FileHandle>} Open handle to the new lock file.
        */
       const openLock = () =>
         open(

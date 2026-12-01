@@ -3,7 +3,7 @@ import { sameLogin } from "./policy.mjs";
 
 /**
  * Resolves and validates GitHub Actions app identity.
- * @param {{request: (path: string) => Promise<object>}} api GitHub API client.
+ * @param {{request: function(string):Promise.<object>}} api GitHub API client.
  * @returns {Promise<number>} Verified GitHub Actions App ID.
  */
 export async function resolveActionsAppId(api) {
@@ -263,7 +263,7 @@ function matchesRuleValue(actual, expected) {
 
 /**
  * Confirms the active repository rules match the required configuration.
- * @param {{list: (path: string) => Promise<object[]>, request: (path: string) => Promise<object>}} api GitHub API client.
+ * @param {{list: function(string):Promise.<object[]>, request: function(string):Promise.<object>}} api GitHub API client.
  * @param {string} repo Repository name in owner/name form.
  * @param {Array<object>} rules Required rules to verify.
  * @returns {Promise<boolean>} Whether every required active ruleset matches.

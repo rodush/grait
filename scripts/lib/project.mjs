@@ -1,9 +1,9 @@
 export class Project {
   /**
    * Creates a client for the Project and its configured Status options.
-   * @param {import('./github.mjs').GitHub} api GitHub GraphQL client.
+   * @param {GitHub} api GitHub GraphQL client.
    * @param {string} id Project V2 node ID.
-   * @param {Record<string, string>} statuses Workflow status keys mapped to GitHub Project option names.
+   * @param {Object.<string, string>} statuses Workflow status keys mapped to GitHub Project option names.
    * @returns {Project} Project client with an empty item cache.
    */
   constructor(api, id, statuses) {
@@ -111,7 +111,7 @@ export class Project {
 
   /**
    * Sets the issue's Project Status and updates the cached item.
-   * @param {{id: string, status?: string}} item Project item to move.
+   * @param {{id: string, status: string=}} item Project item to move.
    * @param {string} status Configured Status option name.
    * @returns {Promise<void>} Resolves after any needed status update.
    */
