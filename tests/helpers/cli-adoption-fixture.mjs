@@ -27,7 +27,11 @@ const commands = {
   "migration apply": "migrate --yes --revision GIT_PIN --legacy-revision TEMPLATE_SHA",
 };
 
-/** Resolves the command name from the supplied CLI arguments. */
+/**
+ * Resolves the documented lifecycle command represented by CLI arguments.
+ * @param {string[]} args - CLI arguments to classify.
+ * @returns {string | undefined} The lifecycle command name, if recognized.
+ */
 function commandName(args) {
   const [command, subcommand] = args;
   if (command === "activate") return "activate";
@@ -37,7 +41,10 @@ function commandName(args) {
   if (operation && args.includes("--yes")) return operation + " apply";
 }
 
-/** Builds the user guidance for adopting GRAIT in the target project. */
+/**
+ * Reads the adoption guide and collects its runnable CLI examples.
+ * @returns {Promise<{ examples: Map<string, string[]>; versionedGuideExists: boolean }>} The guide examples and existence status.
+ */
 export async function adoptionGuide() {
   const guide = await readFile(join(sourceRoot, guidePath), "utf8").catch(
     (error) => {
@@ -68,7 +75,11 @@ export async function adoptionGuide() {
   return { examples, versionedGuideExists: true };
 }
 
-/** Validates the example commands in the adoption guidance. */
+/**
+ * Checks that the adoption guide covers every documented lifecycle stage.
+ * @param {{ examples: Map<string, string[]>; versionedGuideExists: boolean }} guide - Parsed adoption guide.
+ * @returns {void} Nothing; throws when the guide is incomplete.
+ */
 export function assertAdoptionExamples({ examples, versionedGuideExists }) {
   assert.ok(versionedGuideExists, "Publish a tested CLI adoption guide for operators");
   assert.deepEqual(
@@ -78,14 +89,27 @@ export function assertAdoptionExamples({ examples, versionedGuideExists }) {
   );
 }
 
-/** Parses the arguments used by the adoption validation command. */
+/**
+ * Returns arguments for a lifecycle command, substituting supplied values.
+ * @param {{ examples: Map<string, string[]> }} guide - Parsed adoption guide.
+ * @param {string} operation - Lifecycle command name.
+ * @param {Record<string, string>} [values={}] - Placeholder values to substitute.
+ * @returns {string[]} Command arguments.
+ */
 export function adoptionArguments({ examples }, operation, values = {}) {
   return (examples.get(operation) ?? commands[operation].split(" ")).map(
     (argument) => values[argument] ?? argument,
   );
 }
 
-/** Executes the requested command and reports its result. */
+/**
+ * Runs a command synchronously in the selected directory and environment.
+ * @param {string} program - Executable to run.
+ * @param {string[]} args - Arguments passed to the executable.
+ * @param {string} cwd - Working directory for the command.
+ * @param {NodeJS.ProcessEnv} env - Environment passed to the command.
+ * @returns {{ status: number | null; output: string }} Exit status and combined output.
+ */
 function execute(program, args, cwd, env) {
   const result = spawnSync(program, args, {
     cwd,
@@ -126,7 +150,11 @@ export const applicationStacks = {
   },
 };
 
-/** Finds application files while excluding generated and dependency directories. */
+/**
+ * Builds the expected application files and their CI workflow for a stack.
+ * @param {{ files: Record<string, string>; command: string[] }} stack - Application fixture definition.
+ * @returns {Record<string, string>} Paths and contents to create in the target.
+ */
 export function applicationFiles(stack) {
   return {
     ...stack.files,
@@ -142,7 +170,13 @@ ${stack.command[0] === "npm" ? "      - uses: actions/setup-node@v4\n        wit
   };
 }
 
-/** Validates the application commands documented for the target project. */
+/**
+ * Checks the documented application files and runs the stack's command.
+ * @param {string} target - Target project directory.
+ * @param {{ files: Record<string, string>; command: string[] }} stack - Application fixture definition.
+ * @param {NodeJS.ProcessEnv} env - Environment passed to the stack's command.
+ * @returns {Promise<void>} Resolves when the files and command are valid.
+ */
 export async function assertApplicationWorks(target, stack, env) {
   for (const [path, contents] of Object.entries(applicationFiles(stack)))
     assert.equal(await readFile(join(target, path), "utf8"), contents);
@@ -151,7 +185,11 @@ export async function assertApplicationWorks(target, stack, env) {
   assert.equal(result.status, 0, result.output);
 }
 
-/** Validates the Git-pinned distribution in an isolated project. */
+/**
+ * Verifies Git-pinned package installs and release tags in an isolated project.
+ * @param {import("node:test").TestContext} t - Test context for registering cleanup.
+ * @returns {Promise<object>} Isolated repository details and package-validation helpers.
+ */
 export async function gitPinnedDistribution(t) {
   const directory = await mkdtemp(join(tmpdir(), "grait-git-adoption-"));
   t.after(
@@ -170,7 +208,11 @@ export async function gitPinnedDistribution(t) {
     GIT_ALLOW_PROTOCOL: "file",
     npm_config_update_notifier: "false",
   };
-  const git = /** Runs a Git command in the selected repository. */ (...args) => {
+  const git = /**
+   * Runs a Git command in the selected repository.
+   * @param {...string} args - Arguments passed to Git.
+   * @returns {string} Trimmed Git output.
+   */ (...args) => {
     const result = execute("git", args, repository, env);
     assert.equal(result.status, 0, result.output);
     return result.output.trim();
@@ -230,7 +272,11 @@ export async function gitPinnedDistribution(t) {
     npm_config_fetch_retries: "0",
   };
   const install =
-    /** Installs the selected package revision in the isolated target project. */ async (pin) => {
+    /**
+     * Installs the selected package revision in the isolated target project.
+     * @param {string} pin - Revision pinned for installation.
+     * @returns {Promise<string>} Path to the installed CLI entry point.
+     */ async (pin) => {
       const cache = join(directory, "npm-" + pin);
       await runAsync(
         "npm",
