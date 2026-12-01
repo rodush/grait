@@ -13,14 +13,26 @@ import {
 } from "./lib/local-auth.mjs";
 import { githubRequest } from "./lib/setup-apps.mjs";
 
-/** Loads publishing variables from the target repository. */
+/**
+ * Loads publishing variables from the target repository.
+ * @param {string} repo Repository name in owner/name form.
+ * @param {string} token GitHub API token.
+ * @returns {Promise<Map<string, string>>} Publishing variables keyed by name.
+ */
 async function repositoryPublishingVariables(repo, token) {
   return publishingVariableMap(
     await new GitHub(token).list(`repos/${repo}/actions/variables`, "variables"),
   );
 }
 
-/** Publishes the prepared workflow configuration. */
+/**
+ * Publishes the prepared workflow configuration.
+ * @param {string} repo Repository name in owner/name form.
+ * @param {object} repository GitHub repository metadata.
+ * @param {object} store Persisted setup state.
+ * @param {string} operatorToken Human operator token for repository configuration.
+ * @returns {Promise<void>}
+ */
 async function publishConfiguration(repo, repository, store, operatorToken) {
   const saved = store.state.configuration;
   const branch = (await command("git", ["branch", "--show-current"])).stdout.trim();
@@ -82,14 +94,22 @@ async function publishConfiguration(repo, repository, store, operatorToken) {
   console.log(`Configuration PR: ${pr.html_url}`);
 }
 
-/** Requires the configuration path to be a regular file. */
+/**
+ * Requires the configuration path to be a regular file.
+ * @returns {Promise<void>}
+ * @throws {Error} If workflow.config.json is missing or is not a regular file.
+ */
 async function requireRegularConfig() {
   const info = await lstat("workflow.config.json");
   if (!info.isFile() || info.isSymbolicLink())
     throw new Error("workflow.config.json must be a regular file, not a symbolic link");
 }
 
-/** Requires a valid setup workspace before continuing. */
+/**
+ * Requires a valid setup workspace before continuing.
+ * @returns {Promise<void>}
+ * @throws {Error} If the repository worktree or tracked configuration is invalid.
+ */
 async function requireSetupWorkspace() {
   const { stdout } = await command("git", [
     "status",
@@ -118,7 +138,10 @@ async function requireSetupWorkspace() {
   await requireRegularConfig();
 }
 
-/** Runs the command-line entry point and reports failures. */
+/**
+ * Runs the command-line entry point and reports failures.
+ * @returns {Promise<void>} Resolves after setup completes or reports a failure.
+ */
 async function main() {
   const { values } = parseArgs({
     options: {

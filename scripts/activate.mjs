@@ -26,7 +26,12 @@ import {
   verifyActiveRepositoryRules,
 } from "./lib/bootstrap.mjs";
 
-/** Runs the activation CLI workflow. */
+/**
+ * Runs the activation CLI workflow.
+ * @param {string[]} [args=process.argv.slice(2)] Activation command-line arguments.
+ * @param {{readInstalled?: Function, verifyMerge?: Function, workflow?: string, cwd?: string}} [options] Activation dependencies and target settings.
+ * @returns {Promise<number>} Activation process exit code.
+ */
 export async function activateMain(
   args = process.argv.slice(2),
   { readInstalled, verifyMerge, workflow = "ci.yml", cwd = process.cwd() } = {},
@@ -82,7 +87,12 @@ export async function activateMain(
     );
     const ref = packaged ? head.sha : repository.default_branch;
     const committedFiles = installed?.artifacts || { [configPath]: localText };
-    /** Verifies the remote configuration files match their committed contents. */
+    /**
+     * Verifies the remote configuration files match their committed contents.
+     * @param {string} at Branch name or commit SHA to inspect.
+     * @returns {Promise<void>}
+     * @throws {Error} If any remote managed artifact differs from its expected content.
+     */
     async function verifyCommittedFiles(at) {
       for (const [path, text] of Object.entries(committedFiles)) {
         const remote = await api
@@ -220,7 +230,11 @@ export async function activateMain(
         "The required repository rulesets changed or could not be verified. Automation is paused while you reconcile the rules.",
       );
     }
-    /** Persists the selected GitHub ruleset enforcement mode. */
+    /**
+     * Persists the selected GitHub ruleset enforcement mode.
+     * @param {string} value Enforcement mode to record.
+     * @returns {Promise<void>}
+     */
     async function recordEnforcement(value) {
       if (variables.get("RULESET_ENFORCEMENT") === value) return;
       checkInterrupted();

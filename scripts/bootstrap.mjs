@@ -146,7 +146,11 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
       const repository = await api.request(`repos/${repo}`);
       const currentVariables = await api.list(`repos/${repo}/actions/variables`, "variables");
       const publishedVariables = publishingVariableMap(currentVariables);
-      /** Reads the configured repository variable by name. */
+      /**
+       * Reads the configured repository variable by name.
+       * @param {string} name Repository variable name.
+       * @returns {string|undefined} Configured variable value, if present.
+       */
       const variable = (name) => publishedVariables.get(name);
       const roles = Object.values(publishingRoles);
       const bindingNames = roles.flatMap(
