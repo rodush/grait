@@ -52,7 +52,8 @@ Support installation and execution from a remote Git revision without publishing
 Install and inspect a selected revision from any working directory:
 
 ```sh
-npm exec --ignore-scripts --package='git+https://github.com/rodush/grait.git#COMMIT_SHA' -- grait --help
+npm exec --yes --allow-git=all --ignore-scripts \
+  --package='git+https://github.com/rodush/grait.git#COMMIT_SHA' -- grait --help
 ```
 
 Replace `COMMIT_SHA` with the selected full 40-character revision. The package requires Node.js 24 or newer and npm 11.10.0 or newer. Its initial executable uses only Node built-ins and requires no runtime npm dependencies. The installer and ongoing runtime must resolve their implementation and bundled templates from the installed package, independently of the target repository's directory layout. The application must not need GRAIT's source checkout, npm manifest, lockfile, development dependencies, or copied implementation scripts.
