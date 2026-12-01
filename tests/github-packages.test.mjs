@@ -134,20 +134,25 @@ async function runPublish(t, status) {
   return { ...result, sha, commands };
 }
 
-test("package metadata targets GitHub Packages and packs only the runnable distribution", async () => {
+test("package metadata targets GitHub Packages and packs only the runnable distribution", async (t) => {
   const manifest = JSON.parse(await readFile(join(source, "package.json"), "utf8"));
   assert.equal(manifest.name, npmName);
   assert.equal(manifest.repository.url, repository.url);
   assert.equal(manifest.publishConfig?.registry?.replace(/\/$/, ""), registry);
   assert.notEqual(manifest.private, true);
   assert.match(manifest.bin?.grait ?? "", /^(?:\.\/)?dist\/cli\.mjs$/);
-  const packed = spawnSync("npm", ["pack", "--dry-run", "--ignore-scripts", "--json"], {
-    cwd: source,
-    encoding: "utf8",
-    timeout: 15_000,
-  });
+  const cache = await scratch(t);
+  const packed = spawnSync(
+    "npm",
+    ["pack", "--dry-run", "--ignore-scripts", "--json", "--cache", cache],
+    { cwd: source, encoding: "utf8", timeout: 15_000 },
+  );
+  assert.ifError(packed.error);
   assert.equal(packed.status, 0, packed.stderr);
-  const files = JSON.parse(packed.stdout)[0].files.map(({ path }) => path);
+  const packages = JSON.parse(packed.stdout);
+  const listing = Array.isArray(packages) ? packages[0] : packages[manifest.name];
+  assert.ok(Array.isArray(listing?.files), "npm must report the package file listing");
+  const files = listing.files.map(({ path }) => path);
   for (const required of ["package.json", "dist/cli.mjs", "README.md", "LICENSE"])
     assert.ok(files.includes(required), `Missing ${required} from the packed package`);
   assert.ok(
