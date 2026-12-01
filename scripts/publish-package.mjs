@@ -71,10 +71,11 @@ async function publishRevision(revision, manifest, spec) {
       join(stage, "package.json"),
       JSON.stringify({ ...manifest, graitSourceRevision: revision }, null, 2) + "\n",
     );
-    const result = await command("npm", ["publish", stage, registryOption, "--ignore-scripts"], {
-      cwd: stage,
-      allowFailure: true,
-    });
+    const result = await command(
+      "npm",
+      ["publish", stage, registryOption, "--ignore-scripts", `--tag=release-${manifest.version}`],
+      { cwd: stage, allowFailure: true },
+    );
     if (result.code !== 0)
       throw new Error(`Could not publish ${spec} (${npmErrorCode(result) ?? result.code})`);
     console.log(`Published ${spec} from ${revision}`);

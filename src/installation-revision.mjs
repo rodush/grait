@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { command, withoutCredentials } from "../scripts/lib/setup-process.mjs";
@@ -17,6 +18,8 @@ const pinPattern = /^(?:[a-f0-9]{12}|[a-f0-9]{40})$/i;
 const tagPattern = /^v\d+\.\d+\.\d+$/;
 const receiptName = "grait-provenance.json";
 const registryPackage = "@rodush/grait";
+const registryUrl = "https://npm.pkg.github.com";
+const registryVersion = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/;
 const canonicalRaw = "https://raw.githubusercontent.com/rodush/grait";
 
 /** Locate both the current scoped and the historical unscoped npm installations. */
@@ -62,7 +65,40 @@ async function readReceipt(packageRoot, cliPath) {
   return match[1].toLowerCase();
 }
 
-/** Verify registry metadata and the running executable against the immutable upstream commit. */
+/** Read the provenance shipped in an authoritative copy of the exact registry package. */
+async function publishedRegistryManifest(version) {
+  const stage = await mkdtemp(join(tmpdir(), "grait-npm-provenance-"));
+  try {
+    await command(
+      "npm",
+      [
+        "install",
+        "--prefix",
+        stage,
+        "--no-global",
+        "--ignore-scripts",
+        "--no-audit",
+        "--no-fund",
+        "--no-package-lock",
+        `--registry=${registryUrl}`,
+        `--@rodush:registry=${registryUrl}`,
+        "--prefer-online",
+        "--fetch-retries=0",
+        "--cache",
+        join(stage, "cache"),
+        `${registryPackage}@${version}`,
+      ],
+      { cwd: stage, env: withoutCredentials(), timeoutMs: 30_000 },
+    );
+    return JSON.parse(
+      await readFile(join(stage, "node_modules", registryPackage, "package.json"), "utf8"),
+    );
+  } finally {
+    await rm(stage, { recursive: true, force: true });
+  }
+}
+
+/** Verify the installed package against its registry release and immutable upstream files. */
 async function registryRevision(packageRoot, cliPath, fetcher) {
   const {
     name,
@@ -72,13 +108,22 @@ async function registryRevision(packageRoot, cliPath, fetcher) {
   if (
     name !== registryPackage ||
     typeof version !== "string" ||
-    !version ||
+    !registryVersion.test(version) ||
     typeof revision !== "string" ||
     !fullSha.test(revision)
   )
     throw new Error("Missing or invalid GRAIT registry package provenance");
 
   const sha = revision.toLowerCase();
+  const published = await publishedRegistryManifest(version);
+  if (
+    published.name !== name ||
+    published.version !== version ||
+    typeof published.graitSourceRevision !== "string" ||
+    published.graitSourceRevision.toLowerCase() !== sha
+  )
+    throw new Error("GRAIT installation provenance does not match the published registry version");
+
   const url = `${canonicalRaw}/${sha}`;
   const options = { redirect: "error", signal: AbortSignal.timeout(30_000) };
   const [manifest, executable, localBytes] = await Promise.all([

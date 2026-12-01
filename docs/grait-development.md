@@ -70,7 +70,7 @@ Distribute the committed `dist/` files through remote Git revisions and the cano
 
 Raise a release PR that bumps the version in `package.json` and `package-lock.json` and refreshes `dist/` with `npm run bundle`. Review the package contents with `npm pack --dry-run --ignore-scripts` along with the usual CI checks.
 
-Once a maintainer merges the PR, the canonical `rodush/grait` `main` push runs the full validation job on the merge commit. The publishing job then checks out that SHA, uses its `GITHUB_TOKEN` with `packages: write`, and publishes `@rodush/grait` with the reviewed manifest version and full source SHA. Unchanged versions and already-published releases skip cleanly. If publishing fails, inspect the job and rerun it on the release commit.
+Once a maintainer merges the PR, the canonical `rodush/grait` `main` push runs the full validation job on the merge commit. The publishing job then checks out that SHA, uses its `GITHUB_TOKEN` with `packages: write`, and publishes `@rodush/grait` with the reviewed manifest version and full source SHA. Each release gets its own npm dist-tag, such as `release-0.2.0`, so validation for different versions can finish in any order. Consumers select an exact version. Unchanged versions and already-published releases skip cleanly. If publishing fails, inspect the job and rerun it on the release commit.
 
 After the first successful publish, confirm Public visibility in the package settings and change it to Public if GitHub initialized the package as Private. Record the publish run URL, version, and source SHA. [GRAIT package](https://github.com/rodush/grait/pkgs/npm/grait) · [GitHub package visibility](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
 
@@ -82,7 +82,7 @@ npm install --global --prefix "$GRAIT_PREFIX" --ignore-scripts @rodush/grait@VER
 "$GRAIT_PREFIX/bin/grait" --version
 ```
 
-Confirm the reported version, then run `"$GRAIT_PREFIX/bin/grait" init --plan` from an integration branch in a disposable target repository. Check the preview against the release SHA. Apply setup in that repository using the [guided configuration](installation.md#guided-configuration), then confirm that `.grait/installation.json` and `.github/workflows/grait.yml` pin the same full SHA. Smoke-test [installation directly from Git](#install-directly-from-git) at the release SHA too.
+Confirm the reported version and compare the installed manifest’s source SHA with the SHA in the publication run. Keep npm signed in and run `"$GRAIT_PREFIX/bin/grait" init --plan` from an integration branch in a disposable target repository. Check the preview against the same SHA. Apply setup in that repository using the [guided configuration](installation.md#guided-configuration), then confirm that `.grait/installation.json` and `.github/workflows/grait.yml` pin the same full SHA. Smoke-test [installation directly from Git](#install-directly-from-git) at the release SHA too.
 
 ### Bundle explicitly; do not build on the user's machine
 

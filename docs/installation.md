@@ -35,13 +35,7 @@ npm install --global --ignore-scripts @rodush/grait@VERSION
 grait --version
 ```
 
-Replace `VERSION` with the chosen version. Check that `grait --version` prints it. The published package metadata identifies the commit that supplied the CLI. Read its full SHA with npm:
-
-```sh
-npm view @rodush/grait@VERSION graitSourceRevision
-```
-
-You can also read the SHA directly from the installed manifest. For an isolated installation, pass its `--prefix` to `npm root`.
+Replace `VERSION` with the chosen version. Check that `grait --version` prints it. The installed package manifest records the full SHA of the commit that supplied the CLI. For an isolated installation, pass its `--prefix` to `npm root`.
 
 ```sh
 node -p 'require(process.argv[1]).graitSourceRevision' "$(npm root --global)/@rodush/grait/package.json"
@@ -54,7 +48,7 @@ git switch -c chore/adopt-grait
 grait init --plan
 ```
 
-Init checks the installed version and executable against the public upstream files at the package's recorded commit. It stops if provenance is missing or the version or executable differs. Compare the preview's revision and the pins in the displayed `.grait/installation.json` and `.github/workflows/grait.yml` with the published SHA. Continue with the [guided configuration](#guided-configuration) to review and apply the plan. The generated validation workflow fetches that exact Git commit.
+Keep npm authenticated to GitHub Packages for previewing and applying setup. Init fetches a fresh copy of the exact package version into a disposable prefix with lifecycle scripts disabled. It compares the installed provenance with the manifest from that copy and checks the installed version and executable against the public source files at the verified commit. It stops if it cannot verify provenance. Compare the preview's revision and the pins in the displayed `.grait/installation.json` and `.github/workflows/grait.yml` with the verified SHA. Continue with the [guided configuration](#guided-configuration) to review and apply the plan. The generated validation workflow fetches that exact Git commit.
 
 ### Replace an older global install
 
@@ -77,7 +71,7 @@ Use the following npm configuration, with the token referenced through an enviro
 //npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}
 ```
 
-The `registry-url` and `scope` inputs below create this configuration on the runner. Replace `VERSION` with the exact package version.
+The `registry-url` and `scope` inputs below put this configuration in the runner’s npm user config. Also supply `NODE_AUTH_TOKEN` to any step that runs `grait init` so it can verify the published package. Replace `VERSION` with the exact package version.
 
 ```yaml
 jobs:
