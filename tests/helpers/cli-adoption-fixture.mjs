@@ -167,6 +167,10 @@ export async function gitPinnedDistribution(t) {
       recursive: true,
       dereference: true,
     });
+  const { name: packageName } = JSON.parse(
+    await readFile(join(repository, "package.json"), "utf8"),
+  );
+  const packagePath = `node_modules/${packageName}`;
   git("add", "--all");
   git("commit", "--quiet", "-m", "Initial prebuilt GRAIT distribution");
   const initial = git("rev-parse", "HEAD");
@@ -225,12 +229,11 @@ export async function gitPinnedDistribution(t) {
     const [installed] = await readdir(join(cache, "_npx"));
     const prefix = join(cache, "_npx", installed);
     const lock = JSON.parse(await readFile(join(prefix, "package-lock.json"), "utf8"));
-    const resolved = new URL(lock.packages["node_modules/grait"].resolved);
+    const resolved = new URL(lock.packages[packagePath].resolved);
     assert.equal(resolved.host, "github.com");
     assert.equal(resolved.pathname, "/rodush/grait.git");
     assert.equal(resolved.hash, "#" + pin);
-    const packageRoot = join(prefix, "node_modules/grait");
-    return join(packageRoot, "dist/cli.mjs");
+    return join(prefix, packagePath, "dist/cli.mjs");
   };
 
   return {

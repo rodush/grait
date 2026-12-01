@@ -77,7 +77,7 @@ const remoteService = `
 import { readFileSync, writeFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 const stateFile = process.env.GRAIT_SETUP_FIXTURE_STATE;
 const stateAtStart = JSON.parse(readFileSync(stateFile, "utf8"));
 if (stateAtStart.interruptAtRecord) {
@@ -107,12 +107,18 @@ globalThis.fetch = async (url, options = {}) => {
     const commitRef = endpoint.startsWith("commits/") ? endpoint.slice("commits/".length) : null;
     const isContents = endpoint === "contents/dist/cli.mjs";
     const rawRef = raw && endpoint.endsWith("/dist/cli.mjs") ? endpoint.split("/")[0] : null;
-    const ref = commitRef ?? (isContents ? parsed.searchParams.get("ref") : rawRef);
+    const rawManifestRef = raw && endpoint.endsWith("/package.json") ? endpoint.split("/")[0] : null;
+    const ref = commitRef ?? (isContents ? parsed.searchParams.get("ref") : rawRef || rawManifestRef);
     const sha = ref && state.sourceCommits.find((candidate) => candidate.startsWith(ref));
     state.calls.push({ path, method, query: parsed.search });
     writeFileSync(stateFile, JSON.stringify(state));
     if (method !== "GET" || !sha) return Response.json({ message: "Not Found" }, { status: 404 });
     if (commitRef) return Response.json({ sha });
+    if (rawManifestRef) {
+      const manifest = JSON.parse(readFileSync(join(dirname(state.runningCLI), "../package.json"), "utf8"));
+      delete manifest.graitSourceRevision;
+      return Response.json(manifest);
+    }
     let executable = readFileSync(state.runningCLI);
     if (sha !== state.installedRevision)
       executable = Buffer.concat([executable, Buffer.from("\\n// Bundle at the other commit\\n")]);
@@ -706,6 +712,39 @@ test("installed init accepts a twelve-character revision and persists the full v
     workflows.map((path) => f.read(join(".github/workflows", path))),
   );
   assert.ok(contents.some((text) => text.includes(".git#" + revision)));
+});
+
+test("registry-installed init records the published commit and pins adopter CI to it", async (t) => {
+  const packageDirectory = await mkdtemp(join(tmpdir(), "grait-registry-package-"));
+  t.after(() => rm(packageDirectory, { recursive: true, force: true }));
+  const packageRoot = join(packageDirectory, "node_modules", "@rodush", "grait");
+  await mkdir(join(packageRoot, "dist"), { recursive: true });
+  const cli = join(packageRoot, "dist", "cli.mjs");
+  const sourceManifest = JSON.parse(await readFile(join(sourceRoot, "package.json"), "utf8"));
+  await copyFile(join(sourceRoot, "dist/cli.mjs"), cli);
+  await writeFile(
+    join(packageRoot, "package.json"),
+    JSON.stringify({
+      ...sourceManifest,
+      name: "@rodush/grait",
+      repository: { type: "git", url: "https://github.com/rodush/grait.git" },
+      graitSourceRevision: revision,
+    }),
+  );
+  const f = await installerFixture(t, {}, { install: async () => cli });
+  const result = await f.run(["init", "--yes", "--no-browser"]);
+  assert.equal(
+    result.status,
+    0,
+    "An exact registry install should initialize without a Git override",
+  );
+  assert.equal(JSON.parse(await f.read(recordPath)).revision, revision);
+  const workflows = await readdir(join(f.directory, ".github", "workflows"));
+  const contents = await Promise.all(
+    workflows.map((path) => f.read(join(".github/workflows", path))),
+  );
+  assert.ok(contents.some((text) => text.includes(".git#" + revision)));
+  assert.equal(await f.read(".github/workflows/app.yml"), application[".github/workflows/app.yml"]);
 });
 
 test("installed activation rejects a record-only merge followed by direct configuration commits", async (t) => {
