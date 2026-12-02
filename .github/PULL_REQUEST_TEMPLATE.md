@@ -14,6 +14,14 @@ Attach screenshots for visual changes. -->
 
 <!-- Note compatibility, configuration, migrations, or operational impact. Write "None" if applicable. -->
 
+## Package release
+
+<!-- Keep one option and fill in the reason or version. -->
+
+- No release needed — reason
+- Include in the next release — reason
+- Release with this PR — version. Follow the [package release procedure](https://github.com/rodush/grait/blob/main/docs/grait-development.md#publish-the-prebuilt-package-to-github-packages) to bump both manifests and run `npm run bundle`.
+
 ## Checklist
 
 - [ ] Issue acceptance criteria are met.
