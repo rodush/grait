@@ -79,7 +79,7 @@ The primary contributor chooses the version and explains the bump in the PR’s 
 | Minor | A backward-compatible addition such as a new CLI flag. While GRAIT is below 1.0, use a minor bump for incompatible changes to the public contract and explain how affected users can adapt. |
 | Major | An incompatible change to the stable public contract from 1.0 onward. For example, remove an existing CLI flag or change a documented output format that scripts depend on.                 |
 
-PR #91 used a minor bump from `0.2.0` to `0.3.0`. It made plans compact by default and added `--show-diff` for callers that need the full patch. [PR #91](https://github.com/rodush/grait/pull/91) · [Semantic Versioning 2.0.0](https://semver.org/)
+[Semantic Versioning 2.0.0](https://semver.org/)
 
 In the same PR, update `package.json` and `package-lock.json`, regenerate the committed bundle, and verify the version and package contents. The commands below show a minor release. Use the bump you selected instead.
 
