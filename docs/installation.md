@@ -27,18 +27,42 @@ Clone the target repository or update a clean checkout of its default branch. Ke
 
 ## Install from GitHub Packages
 
-Choose an exact version of `@rodush/grait` from the repository's Packages section. With Node.js 24 or newer and npm 11.10.0 or newer, sign in with your GitHub username and enter a classic personal access token with `read:packages` and package access at the password prompt. The login command routes the `@rodush` scope to GitHub Packages. [GRAIT package](https://github.com/rodush/grait/pkgs/npm/grait)
+Choose an exact version of `@rodush/grait` and use Node.js 24 or newer and npm 11.10.0 or newer. In GitHub, go to **Settings → Developer settings → Personal access tokens → Tokens (classic)**. Generate a **personal access token (classic)** with the `read:packages` scope from an account that can access the package. [GRAIT package](https://github.com/rodush/grait/pkgs/npm/grait) · [GitHub Packages authentication](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-npm-registry#authenticating-to-github-packages)
+
+Run npm login to route the `@rodush` scope to GitHub Packages.
 
 ```sh
 npm login --scope=@rodush --auth-type=legacy --registry=https://npm.pkg.github.com
-npm install --global --ignore-scripts @rodush/grait@VERSION
+```
+
+- At `Username:`, enter your GitHub username.
+- At `Password:`, paste the personal access token (classic).
+
+For manual configuration, run `npm config get userconfig` and edit the reported file, normally `~/.npmrc`. Add these lines.
+
+```ini
+@rodush:registry=https://npm.pkg.github.com
+//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}
+```
+
+For this option, make `NODE_AUTH_TOKEN` available to both npm and GRAIT in the current shell using your token. Keep credentials outside source control. npm skips the repository-local `.npmrc` during a global install. [npm configuration file reference](https://docs.npmjs.com/files/npmrc/)
+
+Set `GRAIT_VERSION` to the exact version you chose. Check that the scope maps to `https://npm.pkg.github.com` and that npm can read the selected version. These checks display the registry and version.
+
+```sh
+GRAIT_VERSION=VERSION
+npm config get @rodush:registry
+npm view "@rodush/grait@$GRAIT_VERSION" version
+npm install --global --ignore-scripts "@rodush/grait@$GRAIT_VERSION"
 grait --version
 ```
 
-Replace `VERSION` with the chosen version. Check that `grait --version` prints it. The installed package manifest records the full SHA of the commit that supplied the CLI. For an isolated installation, pass its `--prefix` to `npm root`.
+Check that `grait --version` prints the selected version. Read the full source SHA from the installed package manifest. For an isolated installation, pass its `--prefix` to `npm root`.
 
 ```sh
-node -p 'require(process.argv[1]).graitSourceRevision' "$(npm root --global)/@rodush/grait/package.json"
+GRAIT_PACKAGE_REVISION=$(node -p 'require(process.argv[1]).graitSourceRevision' \
+  "$(npm root --global)/@rodush/grait/package.json")
+printf '%s\n' "$GRAIT_PACKAGE_REVISION"
 ```
 
 In the target checkout, create the integration branch and preview setup:
@@ -48,7 +72,13 @@ git switch -c chore/adopt-grait
 grait init --plan
 ```
 
-Keep npm authenticated to GitHub Packages for previewing and applying setup. Init fetches a fresh copy of the exact package version into a disposable prefix with lifecycle scripts disabled. It compares the installed provenance with the manifest from that copy and checks the installed version and executable against the public source files at the verified commit. It stops if it cannot verify provenance. Compare the preview's revision and the pins in the displayed `.grait/installation.json` and `.github/workflows/grait.yml` with the verified SHA. Continue with the [guided configuration](#guided-configuration) to review and apply the plan. The generated validation workflow fetches that exact Git commit.
+Keep npm authenticated to GitHub Packages when previewing and applying setup. `grait init` fetches a fresh copy of the exact package version with lifecycle scripts disabled to verify its provenance. It checks the installed version and executable against the public source files at the verified commit. Compare the target revision and validation workflow pin in the plan with `GRAIT_PACKAGE_REVISION`. Add `--show-diff` to inspect the proposed file contents. Continue with the [guided configuration](#guided-configuration) to review and apply the plan.
+
+To use the installed package's source revision as the target for an existing GRAIT installation, preview the upgrade in that repository's integration branch.
+
+```sh
+grait upgrade --plan --revision "$GRAIT_PACKAGE_REVISION"
+```
 
 ### Replace an older global install
 
@@ -120,7 +150,7 @@ git switch -c chore/adopt-grait
 grait init --plan
 ```
 
-The plan shows the target repository, resolved revision, harness, maintainers, Project, and publishing Apps before the artifact diff. When a fork and upstream are both plausible, select the target with `--repo OWNER/REPOSITORY`. Choose `--harness codex`, `--harness claude`, or `--harness copilot` to override the harness. Use `--maintainers LOGIN,LOGIN` to propose human owners and `--project-owner LOGIN --project-number N` to bind an existing Project. Use `--revision SHA` or `--revision vX.X.X` to preview and apply a selected package. A 12-character SHA prefix for the running package remains supported. Use `--cwd PATH` before `init` to target another checkout.
+The plan shows the target repository, harness, maintainers, Project, and publishing Apps along with the target version, Git revision, validation workflow pin, and paths grouped by whether they are added, changed, or removed. Add `--show-diff` when previewing or applying to include the full artifact patch. When a fork and upstream are both plausible, select the target with `--repo OWNER/REPOSITORY`. Choose `--harness codex`, `--harness claude`, or `--harness copilot` to override the harness. Use `--maintainers LOGIN,LOGIN` to propose human owners and `--project-owner LOGIN --project-number N` to bind an existing Project. Use `--revision SHA` or `--revision vX.X.X` to preview and apply a selected package. A 12-character SHA prefix for the running package remains supported. Use `--cwd PATH` before `init` to target another checkout.
 
 The preview does not provision resources or write the target. Apply the plan by running:
 
@@ -242,7 +272,11 @@ TEMPLATE_REVISION=FULL_TEMPLATE_SHA
 grait migrate --plan --revision "$GRAIT_REVISION" --legacy-revision "$TEMPLATE_REVISION"
 ```
 
-Check the proposed removals against the stock files you expect to retire. In a patch, a removal has a `--- a/PATH` header followed by `+++ /dev/null`. Confirm that the plan keeps customized legacy files and application-owned changes, including changes to files that receive packaged policy blocks. Check the plan's lists of retained legacy files and references when present. Investigate unexpected removals or stock files left behind before applying. Migration compares each removable file's path, tracked blob, mode, and worktree bytes with the selected template. It keeps existing Codex settings and customized policy text and appends the packaged policy blocks. Literal references in retained files keep the legacy tooling and dependencies on which those files rely. The scan skips Markdown and installed npm dependencies. Check dynamically constructed paths against the proposed removals. If the stock workflow runs application tests or customized npm scripts, move those application checks to a dedicated workflow before retiring the stock check.
+The migration plan summarizes the target version, both revisions, the validation workflow pin, and the paths to add, change, or remove. Add `--show-diff` for the full patch. In the patch, a removal has a `--- a/PATH` header followed by `+++ /dev/null`.
+
+Check the proposed removals against the stock files you expect to retire. Confirm that the plan keeps customized legacy files and application-owned changes, including changes to files that receive packaged policy blocks. Check the plan's lists of retained legacy files and references when present. Investigate unexpected removals or stock files left behind before applying.
+
+Migration compares each removable file's path, tracked blob, mode, and worktree bytes with the selected template. It keeps existing Codex settings and customized policy text and appends the packaged policy blocks. Literal references in retained files keep the legacy tooling and dependencies on which those files rely. The scan skips Markdown and installed npm dependencies. Check dynamically constructed paths against the proposed removals. If the stock workflow runs application tests or customized npm scripts, move those application checks to a dedicated workflow before retiring the stock check.
 
 Review the plan, then rerun without `--plan`, or pass `--yes` after `migrate` for scripted application. Migration adds the pinned validation workflow and installation record, and retains the existing workflow configuration, CODEOWNERS, Project binding, publishing identities, and private host credentials. Open one PR for human merge. Confirm GRAIT and application CI before resuming operations with the pinned CLI. Check the staged [setup review command](operations.md#review-publication) if an existing rule requires agent review for the configuration PR before activation.
 
@@ -298,9 +332,15 @@ GRAIT_UPGRADE_REVISION=FULL_TARGET_SHA
 grait upgrade --plan --revision "$GRAIT_UPGRADE_REVISION"
 ```
 
+The upgrade plan lists the current and target versions and revisions, the validation workflow pin, and the paths to add, change, or remove. Add `--show-diff` to include the full patch.
+
+```sh
+grait upgrade --plan --show-diff --revision "$GRAIT_UPGRADE_REVISION"
+```
+
 A running package with automatic upgrade fetching, introduced in GRAIT PR #58, fetches and verifies the requested revision when necessary. With an older running package, first set `GRAIT_REVISION` to the target SHA and use that package to preview and apply the upgrade. [Automatic revision fetching](https://github.com/rodush/grait/pull/58)
 
-Review the diff and repeat without `--plan`, or use `--yes` after `upgrade` for scripted application. The transaction updates managed instructions, the validation workflow pin, and the installation record. It preserves the project-owned workflow configuration, CODEOWNERS, and text outside GRAIT-managed blocks. If a managed edit conflicts, restore the recorded managed content and move the customization outside its block before retrying.
+Review the plan and repeat without `--plan`, or use `--yes` after `upgrade` for scripted application. The transaction updates managed instructions, the validation workflow pin, and the installation record. It preserves the project-owned workflow configuration, CODEOWNERS, and text outside GRAIT-managed blocks. If a managed edit conflicts, restore the recorded managed content and move the customization outside its block before retrying.
 
 Commit the complete upgrade in one PR. After human merge and CI, update `GRAIT_REVISION` to the SHA recorded in `.grait/installation.json` before running day-to-day commands. For a template installation, [migrate first](#existing-template-based-repository).
 

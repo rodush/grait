@@ -16,7 +16,7 @@ grait() {
 }
 ```
 
-Preview the changes, then apply the reviewed plan with the same pin. The examples select Codex as the local harness. `--yes` accepts the plan and artifact diff. GitHub App registration and installation still require human approval.
+Preview the changes, then apply the reviewed plan with the same pin. The examples select Codex as the local harness. Init, upgrade, and migration summarize the planned changes and pins. Add `--show-diff` for the full artifact patch when previewing or applying. `--yes` accepts the plan. GitHub App registration and installation still require human approval.
 
 ```sh
 grait init --plan --repo OWNER/REPOSITORY --revision GIT_PIN --harness codex --maintainers MAINTAINER
