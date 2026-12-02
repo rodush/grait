@@ -148,19 +148,35 @@ test("a pinned upgrade previews and applies new managed artifacts and ownership,
   const f = await installedFixture(t);
   const before = await f.snapshot();
   const head = f.git("rev-parse", "HEAD");
+  const version = f.run("--version").output.trim();
 
   const preview = f.upgrade("--plan");
   assert.equal(preview.status, 0, "An installed CLI can preview a pinned upgrade");
   assert.ok(preview.output.includes(newRevision), "Show the new pin before writing");
   assert.match(preview.output, /grait\.yml/);
+  assert.doesNotMatch(preview.output, /^(?:--- |[+]{3} |@@)|grait:policy:start/m);
+  assert.match(preview.output, /\bupgrade\b/i);
+  assert.ok(preview.output.includes(oldRevision), "Show the installed revision");
+  assert.ok(preview.output.includes(oldVersion), "Show the installed version");
+  assert.ok(preview.output.includes(version), "Show the target version");
+  const workflowPin = new RegExp("(?:workflow|validation)[^\\n]*" + newRevision, "i");
+  assert.match(preview.output, workflowPin);
+  assert.match(preview.output, /\bchang(?:e|ed|es)\b[\s\S]*\.github\/workflows\/grait\.yml/i);
+
+  const patch = f.upgrade("--plan", "--show-diff");
+  assert.equal(patch.status, 0, "A detailed preview accepts --show-diff");
+  assert.match(patch.output, /^@@/m);
+  assert.match(patch.output, /^[+].*grait:policy:start/m);
+  assert.match(patch.output, workflowPin);
+  assert.match(f.run("upgrade", "--help").output, /--show-diff/);
   assert.deepEqual(await f.snapshot(), before);
   assert.equal(f.git("status", "--porcelain"), "");
 
-  const applied = f.upgrade("--yes");
+  const applied = f.upgrade("--yes", "--show-diff");
   assert.equal(applied.status, 0, "A confirmed CLI invocation applies the pinned upgrade");
+  assert.match(applied.output, /^@@/m);
   assert.equal(f.git("rev-parse", "HEAD"), head);
   const record = JSON.parse(await f.read(recordPath));
-  const version = f.run("--version").output.trim();
   assert.notEqual(record.version, oldVersion);
   assert.equal(record.version, version);
   assert.equal(record.revision, newRevision);
@@ -210,7 +226,9 @@ test("a pinned upgrade preserves local text outside managed blocks and project-o
   }))
     await f.write(path, content);
 
-  assert.equal(f.upgrade("--yes").status, 0, "Local edits outside managed content permit upgrade");
+  const applied = f.upgrade("--yes");
+  assert.equal(applied.status, 0, "Local edits outside managed content permit upgrade");
+  assert.doesNotMatch(applied.output, /^(?:--- |[+]{3} |@@)|grait:policy:start/m);
   const version = f.run("--version").output.trim();
   const upgradedAgents = await f.read("AGENTS.md");
   const upgradedCodex = await f.read(".codex/config.toml");

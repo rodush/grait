@@ -81,7 +81,7 @@ grait github pr --issue 123 --title 'feat: implement accepted behavior' --body-f
 
 Complete the accepted scope, validation, and relevant documentation before publishing. The publisher opens a normal ready-for-review PR with `Closes #123` and requires accepted independent Green for that exact head (or a reasoned triage exemption). Include actual validation evidence and risks in its body.
 
-For PRs to `rodush/grait`, include a **Package release** section in the PR body supplied to `--body-file`. Choose **No release needed** or **Include in the next release** and give the reason, or choose **Release with this PR** and give the new version. When releasing with the PR, follow the [package release procedure](grait-development.md#publish-the-prebuilt-package-to-github-packages) to bump both manifests and run `npm run bundle`.
+For PRs to `rodush/grait`, include a **Package release** section in the PR body supplied to `--body-file`. For changes to the shipped CLI, its public behavior, or its installed artifacts, choose **Release with this PR**. The primary contributor selects the version, explains the SemVer bump, and includes the updated manifests and bundle in the PR. For source-only changes that leave the shipped package and its installed artifacts unchanged, choose **No release needed** and give the reason. Follow the [package release procedure](grait-development.md#decide-and-prepare-a-package-release).
 
 Synchronize the Project:
 

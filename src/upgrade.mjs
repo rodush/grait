@@ -9,7 +9,7 @@ import {
   pendingArtifactTransaction,
   recoverArtifactTransaction,
 } from "./artifact-transaction.mjs";
-import { renderInstallationPlan } from "./installation-cli.mjs";
+import { renderInstallationPlan } from "./installation-plan.mjs";
 import {
   artifactOwnership,
   installationPath,
@@ -93,7 +93,7 @@ async function runFetchedUpgrade({ root, pin, args }) {
  * @param {string} options.repo - Bound owner/repository name.
  * @param {string} options.revision - Resolved full Git revision.
  * @param {string} options.version - Running package version.
- * @returns {Promise<{artifacts: Object.<string, (string|null)>, changes: object[]}>} Generated artifact contents and updates.
+ * @returns {Promise<{artifacts: Object.<string, (string|null)>, changes: object[], current: object}>} Generated updates and the current installation record.
  */
 async function buildUpgrade({ root, repo, revision, version }) {
   const { record, config, artifacts: before } = await validateInstallation(root);
@@ -139,7 +139,7 @@ async function buildUpgrade({ root, repo, revision, version }) {
       before: before[path],
       after: artifacts[path],
     }));
-  return { artifacts, changes };
+  return { artifacts, changes, current: record };
 }
 
 /**
@@ -157,12 +157,13 @@ export async function runUpgrade({ args, cwd, version }) {
       help: { type: "boolean", short: "h" },
       plan: { type: "boolean" },
       yes: { type: "boolean" },
+      "show-diff": { type: "boolean" },
       revision: { type: "string" },
     },
   });
   if (values.help) {
     console.log(
-      "grait upgrade --plan --revision GIT_PIN\nGRAIT fetches and verifies the requested Git revision when needed. Inspect the plan, then rerun without --plan to confirm or use --yes to apply it.",
+      "grait upgrade [--plan|--yes] [--show-diff] --revision GIT_PIN\nGRAIT fetches and verifies the requested Git revision when needed. Plans show a summary by default. Add --show-diff to include the full artifact patch when previewing or applying. Inspect the plan, then rerun without --plan to confirm or use --yes to apply it.",
     );
     return 0;
   }
@@ -182,10 +183,11 @@ export async function runUpgrade({ args, cwd, version }) {
   if (transaction && transaction.revision !== revision)
     throw new Error("Retry the interrupted upgrade with its recorded GRAIT Git revision");
   const preview = transaction ? null : await buildUpgrade(input);
+  const display = { operation: "upgrade", version, revision, showDiff: values["show-diff"] };
   console.log(
     transaction
       ? "An interrupted upgrade needs recovery. A confirmed retry will recover its journal before previewing the remaining changes."
-      : renderInstallationPlan(preview),
+      : renderInstallationPlan(preview, { ...display, current: preview.current }),
   );
   if (values.plan || (preview && !preview.changes.length)) return 0;
   await confirm(
@@ -200,7 +202,7 @@ export async function runUpgrade({ args, cwd, version }) {
     if (transaction) await recoverArtifactTransaction({ root, store, transaction });
     const current = await buildUpgrade(input);
     if (transaction) {
-      console.log(renderInstallationPlan(current));
+      console.log(renderInstallationPlan(current, { ...display, current: current.current }));
       if (current.changes.length) await confirm("Apply this upgrade plan?", values.yes);
     } else assertExpectedChanges(preview.changes, current.changes);
     if (!current.changes.length) return 0;

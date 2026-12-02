@@ -188,6 +188,16 @@ jobs:
     directory,
     "deny-live-api.mjs",
     `import { appendFileSync } from "node:fs";
+import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+if (process.env.GRAIT_FIXTURE_INTERRUPT_MIGRATION === "1") {
+  const rename = fs.rename;
+  fs.rename = async (before, after) => {
+    await rename(before, after);
+    if (after === ${JSON.stringify(join(target, installation))}) process.exit(87);
+  };
+  syncBuiltinESMExports();
+}
 globalThis.fetch = () => {
   appendFileSync(${JSON.stringify(accessLog)}, "fetch\\n");
   throw new Error("Live API disabled in migration fixture");
@@ -199,13 +209,15 @@ globalThis.fetch = () => {
       throw result.error || new Error("Fixture command interrupted");
     return { status: result.status, output: result.stdout + result.stderr };
   };
-  const cli = (...args) =>
+  const invoke = (args, environment = {}) =>
     run(
       process.execPath,
       ["--import", preload, entry, "--cwd", join(target, "app"), ...args],
       directory,
-      { ...env, PATH: join(directory, "bin") + ":" + env.PATH },
+      { ...env, PATH: join(directory, "bin") + ":" + env.PATH, ...environment },
     );
+  const cli = (...args) => invoke(args);
+  const migration = ["migrate", "--revision", revision, "--legacy-revision", legacyRevision];
   return {
     run: cli,
     target,
@@ -213,8 +225,9 @@ globalThis.fetch = () => {
     exists: (path) => existsSync(join(target, path)),
     read: (path) => readFile(join(target, path), "utf8"),
     status: () => git(target, "status", "--porcelain", "--untracked-files=all"),
-    migrate: (mode) =>
-      cli("migrate", "--revision", revision, "--legacy-revision", legacyRevision, mode),
+    migrate: (...args) => cli(...migration, ...args),
+    interruptMigration: () =>
+      invoke([...migration, "--yes"], { GRAIT_FIXTURE_INTERRUPT_MIGRATION: "1" }),
     validate: () => cli("validate"),
     checkApplication: () => run("npm", ["run", "--silent", "check"]),
     testApplication: () => run("npm", ["test", "--silent"]),
@@ -264,11 +277,27 @@ test("migration previews and applies verified template removals and a pinned ins
   assert.match(preview.output, /scripts\/setup\.mjs/);
   assert.match(preview.output, /\.github\/workflows\/ci\.yml/);
   assert.match(preview.output, /\.grait\/installation\.json/);
+  assert.doesNotMatch(preview.output, /^(?:--- |[+]{3} |@@)|grait:policy:start/m);
+  assert.match(preview.output, /\bmigrat(?:e|ion)\b/i);
+  assert.ok(preview.output.includes(f.run("--version").output.trim()));
+  const workflowPin = new RegExp("(?:workflow|validation)[^\\n]*" + revision, "i");
+  assert.match(preview.output, workflowPin);
+  assert.match(preview.output, /\badd(?:ed|itions)?\b[\s\S]*\.grait\/installation\.json/i);
+  assert.match(preview.output, /\bremov(?:e|ed|als)\b[\s\S]*scripts\/setup\.mjs/i);
+
+  const patch = f.migrate("--plan", "--show-diff");
+  assertSuccess(patch);
+  assert.match(patch.output, /^@@/m);
+  assert.match(patch.output, /^--- a\/scripts\/setup\.mjs\n[+]{3} \/dev\/null/m);
+  assert.match(patch.output, workflowPin);
+  assert.match(f.run("migrate", "--help").output, /--show-diff/);
   assert.equal(f.status(), "");
   assert.equal(f.exists(installation), false);
   await f.assertPreserved();
 
-  assertSuccess(f.migrate("--yes"));
+  const applied = f.migrate("--yes", "--show-diff");
+  assertSuccess(applied);
+  assert.match(applied.output, /^@@/m);
   assert.equal(f.exists(legacyRunner), false);
   assert.equal(f.exists(legacyWorkflow), false);
   assert.match(await f.read("AGENTS.md"), /grait:policy:start/);
@@ -298,7 +327,10 @@ test("migration retains customized legacy files and files absent from the templa
   assert.equal(f.exists(legacyRunner), true);
   assert.equal(f.exists(installation), false);
 
-  assertSuccess(f.migrate("--yes"));
+  const applied = f.migrate("--yes");
+  assertSuccess(applied);
+  assert.doesNotMatch(applied.output, /^(?:--- |[+]{3} |@@)|grait:policy:start/m);
+  assert.match(applied.output, /Retained legacy files that differ from the pinned template/i);
   assert.equal(f.exists(legacyRunner), false);
   assert.match(
     await f.read("AGENTS.md"),
@@ -309,6 +341,40 @@ test("migration retains customized legacy files and files absent from the templa
   assertSuccess(f.validate());
   await f.assertPreserved();
 });
+
+for (const [mode, flags] of [
+  ["the compact plan", []],
+  ["the requested patch", ["--show-diff"]],
+]) {
+  test(`migration renders ${mode} after recovering an interrupted transaction`, async (t) => {
+    const f = await fixture(t);
+    const interrupted = f.interruptMigration();
+    assert.equal(
+      interrupted.status,
+      87,
+      "Interrupt the real apply after writing installation metadata",
+    );
+    const partialInstallation = await f.read(installation);
+    // The test owns the stopped process and can now clear its stale lock.
+    await rm(join(f.target, ".git/grait-setup/lock"));
+    const status = f.status();
+    const preview = f.migrate("--plan");
+    assertSuccess(preview);
+    assert.match(preview.output, /interrupted migration needs recovery/i);
+    assert.equal(f.status(), status, "Preview leaves recovery to the confirmation path");
+    assert.equal(await f.read(installation), partialInstallation);
+
+    const applied = f.migrate("--yes", ...flags);
+    assertSuccess(applied);
+    assert.match(applied.output, new RegExp("(?:workflow|validation)[^\\n]*" + revision, "i"));
+    assert.match(applied.output, /scripts\/setup\.mjs/);
+    if (flags.length) assert.match(applied.output, /^@@/m);
+    else assert.doesNotMatch(applied.output, /^(?:--- |[+]{3} |@@)|grait:policy:start/m);
+    assert.equal(f.exists(legacyRunner), false);
+    assertSuccess(f.validate());
+    await f.assertPreserved();
+  });
+}
 
 test("migration preserves a retained CI command or rejects the migration before changing artifacts", async (t) => {
   const f = await fixture(t, {

@@ -15,6 +15,8 @@ Use the [installation guide](installation.md) to prepare an application reposito
 | `grait orchestrator --help`                                                                | Queue, worktree, worker, review, and synchronization commands       |
 | `grait github --help`                                                                      | Scoped writer publishing commands                                   |
 
+`init`, `upgrade`, and `migrate` summarize the planned changes by operation, version, revision, validation workflow pin, and affected paths. Add `--show-diff` to include the full artifact patch in a preview or when applying the plan. Use `--plan` for a read-only preview.
+
 See [GRAIT development](grait-development.md) for source-checkout tests and generator commands.
 
 ## Subscription authentication
