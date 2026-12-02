@@ -213,8 +213,8 @@ globalThis.fetch = () => {
     exists: (path) => existsSync(join(target, path)),
     read: (path) => readFile(join(target, path), "utf8"),
     status: () => git(target, "status", "--porcelain", "--untracked-files=all"),
-    migrate: (mode) =>
-      cli("migrate", "--revision", revision, "--legacy-revision", legacyRevision, mode),
+    migrate: (...args) =>
+      cli("migrate", "--revision", revision, "--legacy-revision", legacyRevision, ...args),
     validate: () => cli("validate"),
     checkApplication: () => run("npm", ["run", "--silent", "check"]),
     testApplication: () => run("npm", ["test", "--silent"]),
@@ -264,11 +264,27 @@ test("migration previews and applies verified template removals and a pinned ins
   assert.match(preview.output, /scripts\/setup\.mjs/);
   assert.match(preview.output, /\.github\/workflows\/ci\.yml/);
   assert.match(preview.output, /\.grait\/installation\.json/);
+  assert.doesNotMatch(preview.output, /^(?:--- |[+]{3} |@@)|grait:policy:start/m);
+  assert.match(preview.output, /\bmigrat(?:e|ion)\b/i);
+  assert.ok(preview.output.includes(f.run("--version").output.trim()));
+  const workflowPin = new RegExp("(?:workflow|validation)[^\\n]*" + revision, "i");
+  assert.match(preview.output, workflowPin);
+  assert.match(preview.output, /\badd(?:ed|itions)?\b[\s\S]*\.grait\/installation\.json/i);
+  assert.match(preview.output, /\bremov(?:e|ed|als)\b[\s\S]*scripts\/setup\.mjs/i);
+
+  const patch = f.migrate("--plan", "--show-diff");
+  assertSuccess(patch);
+  assert.match(patch.output, /^@@/m);
+  assert.match(patch.output, /^--- a\/scripts\/setup\.mjs\n[+]{3} \/dev\/null/m);
+  assert.match(patch.output, workflowPin);
+  assert.match(f.run("migrate", "--help").output, /--show-diff/);
   assert.equal(f.status(), "");
   assert.equal(f.exists(installation), false);
   await f.assertPreserved();
 
-  assertSuccess(f.migrate("--yes"));
+  const applied = f.migrate("--yes", "--show-diff");
+  assertSuccess(applied);
+  assert.match(applied.output, /^@@/m);
   assert.equal(f.exists(legacyRunner), false);
   assert.equal(f.exists(legacyWorkflow), false);
   assert.match(await f.read("AGENTS.md"), /grait:policy:start/);
@@ -298,7 +314,10 @@ test("migration retains customized legacy files and files absent from the templa
   assert.equal(f.exists(legacyRunner), true);
   assert.equal(f.exists(installation), false);
 
-  assertSuccess(f.migrate("--yes"));
+  const applied = f.migrate("--yes");
+  assertSuccess(applied);
+  assert.doesNotMatch(applied.output, /^(?:--- |[+]{3} |@@)|grait:policy:start/m);
+  assert.match(applied.output, /Retained legacy files that differ from the pinned template/i);
   assert.equal(f.exists(legacyRunner), false);
   assert.match(
     await f.read("AGENTS.md"),

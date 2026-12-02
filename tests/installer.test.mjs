@@ -394,6 +394,20 @@ test("installed init previews generated artifacts without changing the repositor
   assert.match(plan.output, /AGENTS\.md/);
   assert.match(plan.output, /workflow\.config\.json/);
   assert.match(plan.output, /\.codex\//);
+  assert.doesNotMatch(plan.output, /^(?:--- |[+]{3} |@@)|grait:policy:start/m);
+  assert.match(plan.output, /\binit(?:ializ\w*)?\b/i);
+  assert.ok(plan.output.includes((await f.run(["--version"])).output.trim()));
+  const workflowPin = new RegExp("(?:workflow|validation)[^\\n]*" + revision, "i");
+  assert.match(plan.output, workflowPin);
+  assert.match(plan.output, /\badd(?:ed|itions)?\b[\s\S]*\.github\/workflows\/grait\.yml/i);
+  assert.match(plan.output, /\bchang(?:e|ed|es)\b[\s\S]*AGENTS\.md/i);
+
+  const patch = await f.run([...init, "--plan", "--show-diff"]);
+  assert.equal(patch.status, 0, "A detailed preview accepts --show-diff");
+  assert.match(patch.output, /^@@/m);
+  assert.match(patch.output, /^[+].*grait:policy:start/m);
+  assert.match(patch.output, workflowPin);
+  assert.match((await f.run(["init", "--help"])).output, /--show-diff/);
   assert.equal(f.git(["status", "--porcelain"]), "");
   assert.equal(f.git(["rev-parse", "HEAD"]), f.initialHead);
   assert.equal(existsSync(join(f.directory, ".git/grait-setup")), false);
@@ -588,6 +602,14 @@ test("installed ruleset fallback stays pending on init --yes and requires explic
 });
 
 test("installed init recovers a process interruption after publishing the installation record", async (t) => {
+  await assertInitRecovery(t, false);
+});
+
+test("installed init shows the requested diff after recovering an interrupted artifact transaction", async (t) => {
+  await assertInitRecovery(t, true);
+});
+
+async function assertInitRecovery(t, showDiff) {
   const f = await installerFixture(t, { interruptAtRecord: true });
   const interrupted = await f.run([...init, "--yes"]);
   assert.notEqual(interrupted.status, 0, "The interrupted process must exit unsuccessfully");
@@ -612,7 +634,7 @@ test("installed init recovers a process interruption after publishing the instal
   assert.equal(f.git(["status", "--porcelain"]), beforePreview);
   assert.equal(existsSync(join(f.directory, "workflow.config.json")), false);
 
-  const resumed = await f.run([...init, "--yes"]);
+  const resumed = await f.run([...init, "--yes", ...(showDiff ? ["--show-diff"] : [])]);
   assert.equal(
     resumed.status,
     0,
@@ -622,7 +644,16 @@ test("installed init recovers a process interruption after publishing the instal
   assert.equal((await f.run(["validate"])).status, 0);
   assert.equal((await f.state()).createdProjects, 1);
   await assertInactive(f);
-});
+  assert.match(resumed.output, /interrupted installation needs recovery/i);
+  assert.match(resumed.output, /AGENTS\.md/);
+  assert.match(resumed.output, new RegExp("(?:workflow|validation)[^\\n]*" + revision, "i"));
+  if (showDiff) {
+    assert.match(resumed.output, /^@@/m);
+    assert.match(resumed.output, /^[+].*grait:policy:start/m);
+  } else {
+    assert.doesNotMatch(resumed.output, /^(?:--- |[+]{3} |@@)|grait:policy:start/m);
+  }
+}
 
 test("installed activation rejects a direct default-branch commit despite matching artifacts and green CI", async (t) => {
   const f = await installerFixture(t);
