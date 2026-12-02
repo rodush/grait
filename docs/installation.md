@@ -190,16 +190,59 @@ The runtime host needs the bound Project's write access and the publishing App k
 
 ## Existing template-based repository
 
+### Recover the original template revision
+
+Migration uses two full Git commit SHAs from the GRAIT repository. `--legacy-revision` takes the commit that supplied the original template files, which migration uses to identify stock files it can remove. `--revision` takes the reviewed destination CLI commit from [Choose and run a pinned CLI](#choose-and-run-a-pinned-cli).
+
+Start in the adopting repository. GitHub can create a new root commit when it copies a template, even if the files and modes are identical. Find the imported snapshot in the adopting repository's first-parent history. If `git rev-parse --is-shallow-repository` reports `true`, first restore the history with `git fetch --unshallow origin`.
+
+```sh
+git log --first-parent --reverse --format='%H %s' HEAD
+IMPORT_COMMIT=$(git rev-list --first-parent --max-parents=0 HEAD)
+```
+
+The second command selects the root commit. If GRAIT was imported after the repository was created, set `IMPORT_COMMIT` to the import commit shown in the log instead. Compare that commit's tree with the trees in canonical GRAIT history.
+
+```sh
+GRAIT_HISTORY=$(mktemp -d)
+git clone --bare https://github.com/rodush/grait.git "$GRAIT_HISTORY"
+IMPORT_TREE=$(git rev-parse "$IMPORT_COMMIT^{tree}")
+git --git-dir="$GRAIT_HISTORY" log --all --format='%H %T' |
+  awk -v tree="$IMPORT_TREE" '$2 == tree { print $1 }'
+```
+
+If the trees differ, compare several inherited files from the same import commit. Include `.github/workflows/ci.yml` when present. The example compares Git tree entries, including file modes and blob IDs. Use paths that were copied unchanged. If a file was customized in the import itself, replace that path with a different inherited file and compare the customized file separately against any candidate.
+
+```sh
+find_grait_candidates() (
+  imported_files=$(git ls-tree -r "$IMPORT_COMMIT" -- "$@") || exit 1
+  test -n "$imported_files" || exit 1
+  git --git-dir="$GRAIT_HISTORY" log --all --format='%H' |
+    while IFS= read -r candidate
+    do
+      candidate_files=$(git --git-dir="$GRAIT_HISTORY" ls-tree -r "$candidate" -- "$@") || exit 1
+      if [ "$candidate_files" = "$imported_files" ]; then
+        printf '%s\n' "$candidate"
+      fi
+    done
+)
+
+find_grait_candidates .github/workflows/ci.yml automation/agents.json \
+  config/codex.toml scripts/setup.mjs scripts/lib/bootstrap.mjs
+```
+
+If several SHAs match, compare more inherited paths and look for the original revision in the setup PR or administrator's records. Even a full tree can belong to several commits. If no SHA matches, check the selected import commit and compare a different group of inherited files. For incomplete or rewritten history, use a clone or backup that still has the import snapshot and the corresponding canonical GRAIT history. If the evidence remains ambiguous or missing, resolve the original revision with the administrator before migration.
+
 ### Migrate a configured template to the pinned CLI
 
-Stop the local orchestrator and create an integration branch with `git switch -c chore/migrate-grait`. Define [the pinned CLI](#choose-and-run-a-pinned-cli) with the reviewed package SHA. Replace `FULL_TEMPLATE_SHA` below with the full SHA of the GRAIT template commit used when the repository was created.
+Stop the local orchestrator and create an integration branch with `git switch -c chore/migrate-grait`. Define [the pinned CLI](#choose-and-run-a-pinned-cli) with the reviewed destination SHA. Replace `FULL_TEMPLATE_SHA` with the verified canonical commit from the recovery steps.
 
 ```sh
 TEMPLATE_REVISION=FULL_TEMPLATE_SHA
 grait migrate --plan --revision "$GRAIT_REVISION" --legacy-revision "$TEMPLATE_REVISION"
 ```
 
-Migration fetches the template pin into temporary storage and compares it with the target. A removable legacy file must match the selected template's path, tracked blob, mode, and worktree bytes. Migration keeps existing Codex settings and customized policy text and appends the packaged policy blocks. Literal references in retained files keep the legacy tooling and dependencies on which those files rely. The scan skips Markdown and installed npm dependencies. Check dynamically constructed paths against the proposed removals. If the stock workflow runs application tests or customized npm scripts, move those application checks to a dedicated workflow before retiring the stock check.
+Check the proposed removals against the stock files you expect to retire. In a patch, a removal has a `--- a/PATH` header followed by `+++ /dev/null`. Confirm that the plan keeps customized legacy files and application-owned changes, including changes to files that receive packaged policy blocks. Check the plan's lists of retained legacy files and references when present. Investigate unexpected removals or stock files left behind before applying. Migration compares each removable file's path, tracked blob, mode, and worktree bytes with the selected template. It keeps existing Codex settings and customized policy text and appends the packaged policy blocks. Literal references in retained files keep the legacy tooling and dependencies on which those files rely. The scan skips Markdown and installed npm dependencies. Check dynamically constructed paths against the proposed removals. If the stock workflow runs application tests or customized npm scripts, move those application checks to a dedicated workflow before retiring the stock check.
 
 Review the plan, then rerun without `--plan`, or pass `--yes` after `migrate` for scripted application. Migration adds the pinned validation workflow and installation record, and retains the existing workflow configuration, CODEOWNERS, Project binding, publishing identities, and private host credentials. Open one PR for human merge. Confirm GRAIT and application CI before resuming operations with the pinned CLI. Check the staged [setup review command](operations.md#review-publication) if an existing rule requires agent review for the configuration PR before activation.
 
