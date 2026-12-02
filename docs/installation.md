@@ -132,7 +132,7 @@ For scripted use, pass the CLI's `--yes` after `grait init` to confirm the displ
 
 The installer reuses confirmed setup answers, verified writer and reviewer Apps, and the recorded Project on retry. It stages provisioning privately and then applies the generated harness instructions, `workflow.config.json`, human CODEOWNERS, `.github/workflows/grait.yml`, and `.grait/installation.json` together. Publishing keys and recovery state stay under private Git metadata. Preserve the metadata and retry from the same checkout after an interruption. A bare retry uses the original verified revision saved with the setup answers. The CLI gives a recovery command if it cannot read verified provenance.
 
-Run `grait validate`, review and commit the configuration together, then push the integration branch and open a configuration PR. Run your application checks alongside the generated GRAIT validation workflow. Review `maxReady` in `workflow.config.json` before committing. It defaults to five, and matching your harness's maximum concurrent workers or subagents is a reasonable starting point. See [Ready queue capacity](setup.md#configure-ready-queue-capacity).
+Run `grait validate`, review and commit the configuration together, then push the integration branch and open a configuration PR. Run your application checks alongside the generated **GRAIT configuration validation** check. Review `maxReady` in `workflow.config.json` before committing. It defaults to five, and matching your harness's maximum concurrent workers or subagents is a reasonable starting point. See [Ready queue capacity](setup.md#configure-ready-queue-capacity).
 
 Once a human merges the configuration PR and GRAIT validation succeeds on the current default-branch head, switch to that branch, pull the merge, and run:
 
@@ -220,6 +220,8 @@ The legacy setup can publish its own configuration commit through the writer App
 
 Setup and activation manage **Required delivery gates**, **Release tag creation**, and **Immutable release tags**. The delivery gates require agent review, CI, CODEOWNERS approval, conversation resolution, and squash merges. The reviewer App posts the agent review. Human code owners approve and maintainers merge.
 
+Packaged setup stages **Required delivery gates** with the installed configuration check for fresh repositories. When this ruleset already enforces checks, packaged setup leaves it active for the configuration PR. Activation uses the job name from the installed workflow verified on the default branch. For older check names, follow the [required-check transition](#switch-to-the-grait-configuration-validation-check).
+
 For existing installations with the legacy **Human merge authority** ruleset, open the repository ruleset settings at `https://github.com/OWNER/REPOSITORY/settings/rules` and set its enforcement to **Disabled**. Maintainers can then squash-merge after the required delivery gates pass. Setup and activation leave the legacy ruleset as configured.
 
 If GitHub rejects a ruleset operation or the rulesets are unavailable, setup prints the repository settings URL and complete JSON configurations for the delivery and release-tag rules. It explains the failure and waits for your choice:
@@ -260,6 +262,19 @@ A running package with automatic upgrade fetching, introduced in GRAIT PR #58, f
 Review the diff and repeat without `--plan`, or use `--yes` after `upgrade` for scripted application. The transaction updates managed instructions, the validation workflow pin, and the installation record. It preserves the project-owned workflow configuration, CODEOWNERS, and text outside GRAIT-managed blocks. If a managed edit conflicts, restore the recorded managed content and move the customization outside its block before retrying.
 
 Commit the complete upgrade in one PR. After human merge and CI, update `GRAIT_REVISION` to the SHA recorded in `.grait/installation.json` before running day-to-day commands. For a template installation, [migrate first](#existing-template-based-repository).
+
+## Switch to the GRAIT configuration validation check
+
+Init, migration, and upgrade generate one adopter workflow, `.github/workflows/grait.yml`. GitHub Actions lists it as **GRAIT validation**. Its job, **GRAIT configuration validation**, runs `grait validate` to check the installed configuration and managed files. In the PR's **Checks** tab, look for that job under **GRAIT validation**. A retained legacy **Template CI** workflow may still report **Template validation** separately.
+
+Older GRAIT installations and template repositories may require **Template validation**. Coordinate the switch with an administrator when a migration removes the stock legacy workflow or an upgrade renames the installed job.
+
+1. Check **Settings → Branches** and **Settings → Rules → Rulesets**, including the **Required delivery gates** ruleset and any inherited rules. Identify which **Template validation** requirements refer to the outgoing GRAIT workflow. If a legacy workflow still supplies application checks, keep those checks required or move them to dedicated application jobs before retiring it.
+2. Open the integration PR containing the generated workflow and inspect its GitHub checks. Wait for **GRAIT configuration validation** from GitHub Actions to succeed on the current PR revision. For adopters using `ci.requiredChecks` in `workflow.config.json`, update the outgoing entry in the integration PR to the exact new check name and its GitHub Actions publisher App ID. Use the reviewed integration checkout for the [staged setup review](operations.md#review-publication) when the configuration PR requires agent review before activation.
+3. Before merging the integration PR, replace the outgoing GRAIT context with **GRAIT configuration validation** in each applicable branch protection rule and ruleset. Select GitHub Actions as the publisher and preserve the other delivery gates. Check the PR merge box for missing requirements, then have a human merge after the configured checks and reviews pass.
+4. Confirm the new job succeeds on the updated default branch. Run `grait activate` there when setting up the packaged workflow or reconciling its managed ruleset. Update any remaining open branches to include the new workflow before merging them.
+
+For check name, publisher, and recent-run requirements, see [GitHub's required status check troubleshooting](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks).
 
 ## Resume, remote hosts, and credentials
 

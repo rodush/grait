@@ -1,5 +1,21 @@
 import { createInterface } from "node:readline";
+import { parse } from "yaml";
 import { sameLogin } from "./policy.mjs";
+
+const legacyValidationCheckName = "Template validation";
+export const configurationValidationCheckName = "GRAIT configuration validation";
+
+/**
+ * Reads the check name from a verified packaged validation workflow.
+ * @param {string} workflowSource Installed validation workflow YAML.
+ * @returns {string} The required GitHub Actions check name.
+ */
+export function installedValidationCheckName(workflowSource) {
+  const name = parse(workflowSource, { maxAliasCount: 0 })?.jobs?.validate?.name;
+  if (name !== configurationValidationCheckName && name !== legacyValidationCheckName)
+    throw new Error("Unrecognized GRAIT validation job name in the installed workflow");
+  return name;
+}
 
 /**
  * Resolves and validates GitHub Actions app identity.
@@ -26,9 +42,16 @@ export async function resolveActionsAppId(api) {
  * @param {number|string|null} statusAppId Status publisher App ID.
  * @param {number|string|null} releaseAppId Release publisher App ID.
  * @param {number} actionsAppId GitHub Actions App ID.
+ * @param {string} [validationCheckName=legacyValidationCheckName] Required Actions check name.
  * @returns {Array<object>} Required branch and release-tag rules.
  */
-export function repositoryRules(actors, statusAppId, releaseAppId, actionsAppId) {
+export function repositoryRules(
+  actors,
+  statusAppId,
+  releaseAppId,
+  actionsAppId,
+  validationCheckName = legacyValidationCheckName,
+) {
   if (typeof actionsAppId !== "number" || !Number.isSafeInteger(actionsAppId) || actionsAppId <= 0)
     throw new Error(
       "A resolved positive safe integer GitHub Actions App ID is required for the CI publisher binding",
@@ -61,7 +84,7 @@ export function repositoryRules(actors, statusAppId, releaseAppId, actionsAppId)
           parameters: {
             strict_required_status_checks_policy: true,
             required_status_checks: [
-              { context: "Template validation", integration_id: actionsAppId },
+              { context: validationCheckName, integration_id: actionsAppId },
               {
                 context: "Agent review",
                 ...(statusAppId ? { integration_id: Number(statusAppId) } : {}),

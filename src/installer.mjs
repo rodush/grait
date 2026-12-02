@@ -1,5 +1,5 @@
 import { realpath } from "node:fs/promises";
-import { preserveCodeowners } from "../scripts/lib/bootstrap.mjs";
+import { configurationValidationCheckName, preserveCodeowners } from "../scripts/lib/bootstrap.mjs";
 import { defaultMaxReady, sameLogin, validateConfig } from "../scripts/lib/policy.mjs";
 import { readArtifact } from "./artifact-stage.mjs";
 import {
@@ -95,7 +95,7 @@ permissions:
   contents: read
 jobs:
   validate:
-    name: Template validation
+    name: ${configurationValidationCheckName}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

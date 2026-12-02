@@ -17,6 +17,7 @@ import { isEntrypoint } from "./lib/entrypoint.mjs";
 import { bundledRuntime } from "./lib/runtime-resources.mjs";
 import {
   askSetupRules,
+  installedValidationCheckName,
   interruptionError,
   repositoryRules,
   resolveActionsAppId,
@@ -199,6 +200,9 @@ export async function activateMain(
       state.apps.writer.id,
       variables.get("RELEASE_APP_ID"),
       actionsAppId,
+      installed
+        ? installedValidationCheckName(committedFiles[`.github/workflows/${workflow}`])
+        : undefined,
     );
     const fingerprint = digest(
       JSON.stringify({
