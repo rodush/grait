@@ -79,7 +79,11 @@ grait github push --issue 123
 grait github pr --issue 123 --title 'feat: implement accepted behavior' --body-file /tmp/pr-body.md
 ```
 
-Complete the accepted scope, validation, and relevant documentation before publishing. The publisher opens a normal ready-for-review PR with `Closes #123` and requires accepted independent Green for that exact head (or a reasoned triage exemption). Include actual validation evidence and risks in its body, then synchronize the Project:
+Complete the accepted scope, validation, and relevant documentation before publishing. The publisher opens a normal ready-for-review PR with `Closes #123` and requires accepted independent Green for that exact head (or a reasoned triage exemption). Include actual validation evidence and risks in its body.
+
+For PRs to `rodush/grait`, include a **Package release** section in the PR body supplied to `--body-file`. Choose **No release needed** or **Include in the next release** and give the reason, or choose **Release with this PR** and give the new version. When releasing with the PR, follow the [package release procedure](grait-development.md#publish-the-prebuilt-package-to-github-packages) to bump both manifests and run `npm run bundle`.
+
+Synchronize the Project:
 
 ```sh
 grait orchestrator sync --pr 456
