@@ -9,7 +9,7 @@ import {
   recoverArtifacts,
   stageArtifacts,
 } from "./artifact-stage.mjs";
-import { renderInstallationPlan } from "./installation-cli.mjs";
+import { renderInstallationPlan } from "./installation-plan.mjs";
 import {
   artifactOwnership,
   installationPath,
@@ -284,10 +284,11 @@ async function migrationPlan({
 /**
  * Prints the migration plan for operator review.
  * @param {object} plan - Migration preview containing changes and retained-file findings.
+ * @param {object} display - Operation metadata and patch display preference.
  * @returns {void} Writes the plan to standard output.
  */
-function printPlan(plan) {
-  console.log(renderInstallationPlan(plan));
+function printPlan(plan, display) {
+  console.log(renderInstallationPlan(plan, display));
   if (plan.references.length)
     console.log(
       `Retained legacy tooling referenced by project files:\n${plan.references.join("\n")}`,
@@ -387,13 +388,14 @@ export async function runMigration({ args, cwd, version }) {
       help: { type: "boolean", short: "h" },
       plan: { type: "boolean" },
       yes: { type: "boolean" },
+      "show-diff": { type: "boolean" },
       revision: { type: "string" },
       "legacy-revision": { type: "string" },
     },
   });
   if (values.help) {
     console.log(
-      "grait migrate --plan --revision GIT_PIN --legacy-revision TEMPLATE_SHA\nPreview migration of a configured template repository. Run the Git-pinned npm package at GIT_PIN and use the full SHA of the original GRAIT template commit. Review the plan, then rerun without --plan or use --yes to apply it.",
+      "grait migrate [--plan|--yes] [--show-diff] --revision GIT_PIN --legacy-revision TEMPLATE_SHA\nPreview migration of a configured template repository. Run the Git-pinned npm package at GIT_PIN and use the full SHA of the original GRAIT template commit. Plans show a summary by default. Add --show-diff to include the full artifact patch when previewing or applying. Review the plan, then rerun without --plan or use --yes to apply it.",
     );
     return 0;
   }
@@ -447,7 +449,14 @@ export async function runMigration({ args, cwd, version }) {
     template,
   };
   const preview = transaction ? null : await migrationPlan(inputs);
-  if (preview) printPlan(preview);
+  const display = {
+    operation: "migrate",
+    version,
+    revision,
+    legacyRevision,
+    showDiff: values["show-diff"],
+  };
+  if (preview) printPlan(preview, display);
   if (values.plan || (preview && !preview.changes.length)) return 0;
   await confirm(
     transaction
@@ -464,7 +473,7 @@ export async function runMigration({ args, cwd, version }) {
     const plan = await migrationPlan(inputs);
     if (preview) assertSameChanges(preview.changes, plan.changes);
     else {
-      printPlan(plan);
+      printPlan(plan, display);
       if (plan.changes.length) await confirm("Apply this migration plan?", values.yes);
     }
     if (!plan.changes.length) return 0;
