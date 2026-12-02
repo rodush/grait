@@ -147,7 +147,7 @@ async function runPublish(t, status) {
 test("package metadata targets GitHub Packages and packs only the runnable distribution", async (t) => {
   const manifest = JSON.parse(await readFile(join(source, "package.json"), "utf8"));
   assert.equal(manifest.name, npmName);
-  assert.equal(manifest.repository.url, repository.url);
+  assert.equal(manifest.repository.url, `git+${repository.url}`);
   assert.equal(manifest.publishConfig?.registry?.replace(/\/$/, ""), registry);
   assert.notEqual(manifest.private, true);
   assert.match(manifest.bin?.grait ?? "", /^(?:\.\/)?dist\/cli\.mjs$/);
