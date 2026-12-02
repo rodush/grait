@@ -36,6 +36,17 @@ Your local Codex CLI, Claude Code, or GitHub Copilot CLI session acts as the orc
 
 Use the prebuilt GRAIT CLI in a new or existing GitHub application checkout. The host needs Git, Node.js 24 or newer, npm 11.10.0 or newer, GitHub CLI, and Codex CLI, Claude Code, or GitHub Copilot CLI. Adoption requires no GRAIT source checkout, application npm manifest, or local build.
 
+### Public npm registry
+
+Choose an exact public release. With npm's default registry configuration, install it without a package-download token. [GRAIT on npm](https://www.npmjs.com/package/@rodush/grait)
+
+```sh
+npm install --global --ignore-scripts @rodush/grait@VERSION
+grait --version
+```
+
+In the target checkout, use an integration branch and run `grait init --plan`. GRAIT verifies the installed release and displays the full source SHA. [Public npm installation and verification](docs/installation.md#install-from-the-public-npm-registry)
+
 ### GitHub Packages
 
 Choose an exact version from GitHub Packages. Sign in with your GitHub username and enter a classic personal access token with `read:packages` at the password prompt. [GRAIT package](https://github.com/rodush/grait/pkgs/npm/grait)

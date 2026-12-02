@@ -1,6 +1,6 @@
 # Installation and configuration
 
-Install GRAIT into a new or existing GitHub application repository with the prebuilt CLI from GitHub Packages or a reviewed Git commit. One user-owned host runs the local harness. GitHub supplies issues, a Project, PRs, reviews, and deterministic CI.
+Install GRAIT into a new or existing GitHub application repository with the prebuilt CLI from the public npm registry, GitHub Packages, or a reviewed Git commit. One user-owned host runs the local harness. GitHub supplies issues, a Project, PRs, reviews, and deterministic CI.
 
 ## Host prerequisites
 
@@ -24,6 +24,20 @@ Continue with [guided configuration](#guided-configuration) from the new checkou
 ## Existing repository
 
 Clone the target repository or update a clean checkout of its default branch. Keep its application manifests, CI, and instructions in place. Continue with [guided configuration](#guided-configuration). If it was created from the GRAIT template, follow [packaged migration](#existing-template-based-repository).
+
+## Install from the public npm registry
+
+Choose an exact published version on [npmjs.com](https://www.npmjs.com/package/@rodush/grait). With npm's default registry configuration, the installation and setup preview work without a package-download token.
+
+```sh
+npm install --global --ignore-scripts @rodush/grait@VERSION
+grait --version
+node -p 'require(process.argv[1]).graitSourceRevision' "$(npm root --global)/@rodush/grait/package.json"
+```
+
+Replace `VERSION` with the selected release and confirm that `grait --version` reports it. Compare the manifest's full source SHA with the source commit shown under Provenance on the npm release page. If you previously configured the `@rodush` scope for GitHub Packages, start with a clean npm user config for the public install.
+
+In the target checkout, create an integration branch and run `grait init --plan`. GRAIT checks the exact published registry version and source SHA, and compares the executable with the committed CLI at that SHA. Compare the preview's revision and validation workflow pin with the same SHA. GitHub authentication for configuring the target repository is separate. Continue with the [guided configuration](#guided-configuration).
 
 ## Install from GitHub Packages
 
@@ -95,7 +109,7 @@ jobs:
 
 ## Guided configuration
 
-1. Install the CLI globally from [GitHub Packages](#install-from-github-packages) or Git, then create an integration branch in the target checkout.
+1. Install the CLI globally from the [public npm registry](#install-from-the-public-npm-registry), [GitHub Packages](#install-from-github-packages), or Git, then create an integration branch in the target checkout.
 2. Run GRAIT init and review its plan. Complete the GitHub approvals when prompted.
 3. Commit the generated files together, push the integration branch, and open a configuration PR into the default branch.
 4. Have the configuration PR merged and wait for GRAIT validation on the current default-branch head (e.g. `main`).

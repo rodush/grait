@@ -18,7 +18,8 @@ const pinPattern = /^(?:[a-f0-9]{12}|[a-f0-9]{40})$/i;
 const tagPattern = /^v\d+\.\d+\.\d+$/;
 const receiptName = "grait-provenance.json";
 const registryPackage = "@rodush/grait";
-const registryUrl = "https://npm.pkg.github.com";
+const githubPackages = "https://npm.pkg.github.com";
+const publicNpm = "https://registry.npmjs.org";
 const registryVersion = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/;
 const canonicalRaw = "https://raw.githubusercontent.com/rodush/grait";
 
@@ -92,37 +93,68 @@ async function readReceipt(packageRoot, cliPath) {
 }
 
 /**
+ * Identifies the registry used by npm without trusting arbitrary package URLs.
+ * @param {string|null|undefined} resolved - The npm lockfile source, when available.
+ * @param {string|undefined} publishRegistry - The installed manifest's publication registry.
+ * @returns {string[]} Allowed registry lookups in order.
+ */
+function provenanceRegistries(resolved, publishRegistry) {
+  const origin = URL.parse(resolved)?.origin;
+  for (const candidate of [origin, publishRegistry]) {
+    if (candidate === publicNpm || candidate === githubPackages) return [candidate];
+  }
+  // Some global installs have no lockfile. Try the public copy before requiring credentials.
+  return [publicNpm, githubPackages];
+}
+
+/**
  * Reads the manifest shipped in a fresh copy of the exact registry package.
  * @param {string} version - Exact published package version.
- * @returns {Promise<object>} Manifest from GitHub Packages.
+ * @param {string[]} registries - Fixed registry origins to try.
+ * @returns {Promise<object>} Manifest from the selected registry.
  */
-async function publishedRegistryManifest(version) {
+async function publishedRegistryManifest(version, registries) {
   const stage = await mkdtemp(join(tmpdir(), "grait-npm-provenance-"));
   try {
-    await command(
-      "npm",
-      [
-        "install",
-        "--prefix",
-        stage,
-        "--no-global",
-        "--ignore-scripts",
-        "--no-audit",
-        "--no-fund",
-        "--no-package-lock",
-        `--registry=${registryUrl}`,
-        `--@rodush:registry=${registryUrl}`,
-        "--prefer-online",
-        "--fetch-retries=0",
-        "--cache",
-        join(stage, "cache"),
-        `${registryPackage}@${version}`,
-      ],
-      { cwd: stage, env: withoutCredentials(), timeoutMs: 30_000 },
-    );
-    return JSON.parse(
-      await readFile(join(stage, "node_modules", registryPackage, "package.json"), "utf8"),
-    );
+    for (const registry of registries) {
+      const env = withoutCredentials();
+      const npmConfig = [];
+      if (registry === publicNpm) {
+        delete env.NODE_AUTH_TOKEN;
+        delete env.NPM_TOKEN;
+        npmConfig.push(
+          `--userconfig=${join(stage, "user-npmrc")}`,
+          `--globalconfig=${join(stage, "global-npmrc")}`,
+        );
+      }
+      const result = await command(
+        "npm",
+        [
+          "install",
+          "--prefix",
+          stage,
+          "--no-global",
+          "--ignore-scripts",
+          "--no-audit",
+          "--no-fund",
+          "--no-package-lock",
+          `--registry=${registry}`,
+          `--@rodush:registry=${registry}`,
+          "--prefer-online",
+          "--fetch-retries=0",
+          "--cache",
+          join(stage, "cache"),
+          ...npmConfig,
+          `${registryPackage}@${version}`,
+        ],
+        { cwd: stage, env, timeoutMs: 30_000, allowFailure: true },
+      );
+      if (result.code !== 0) continue;
+      return JSON.parse(
+        await readFile(join(stage, "node_modules", registryPackage, "package.json"), "utf8"),
+      );
+    }
+    throw new Error("Could not retrieve the exact GRAIT registry package");
   } finally {
     await rm(stage, { recursive: true, force: true });
   }
@@ -132,14 +164,16 @@ async function publishedRegistryManifest(version) {
  * Verifies the installed package against its registry release and immutable upstream files.
  * @param {string} packageRoot - Installed package directory.
  * @param {string} cliPath - Installed CLI file path.
+ * @param {string|null|undefined} resolved - npm lockfile source, when available.
  * @param {function} fetcher - Fetch implementation for reading upstream files.
  * @returns {Promise<string>} Verified source revision.
  */
-async function registryRevision(packageRoot, cliPath, fetcher) {
+async function registryRevision(packageRoot, cliPath, resolved, fetcher) {
   const {
     name,
     version,
     graitSourceRevision: revision,
+    publishConfig,
   } = JSON.parse(await readFile(join(packageRoot, "package.json"), "utf8"));
   if (
     name !== registryPackage ||
@@ -151,7 +185,10 @@ async function registryRevision(packageRoot, cliPath, fetcher) {
     throw new Error("Missing or invalid GRAIT registry package provenance");
 
   const sha = revision.toLowerCase();
-  const published = await publishedRegistryManifest(version);
+  const published = await publishedRegistryManifest(
+    version,
+    provenanceRegistries(resolved, publishConfig?.registry),
+  );
   if (
     published.name !== name ||
     published.version !== version ||
@@ -212,7 +249,10 @@ export async function installedProvenance({
   const match = typeof resolved === "string" && resolved.match(gitSource);
   if (match) return { revision: match[1].toLowerCase(), kind: "npm" };
   if (scoped && allowRegistry)
-    return { revision: await registryRevision(packageRoot, cliPath, fetcher), kind: "registry" };
+    return {
+      revision: await registryRevision(packageRoot, cliPath, resolved, fetcher),
+      kind: "registry",
+    };
   return undefined;
 }
 
