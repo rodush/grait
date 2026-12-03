@@ -6,11 +6,14 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { SetupState } from "../scripts/lib/setup-state.mjs";
+import { stageArtifacts } from "../src/artifact-stage.mjs";
 import { planInstallation } from "../src/installer.mjs";
 
 const oldRevision = "a1".repeat(20);
 const newRevision = "b2".repeat(20);
 const oldVersion = "0.0.1";
+const registryPackage = "@rodush/grait";
 const recordPath = ".grait/installation.json";
 const workflowPath = ".github/workflows/grait.yml";
 const applicationPath = "app/main.py";
@@ -18,15 +21,29 @@ const agentInstructions = "# Application instructions\n\nRun the local Python te
 const cliSource = fileURLToPath(new URL("../dist/cli.mjs", import.meta.url));
 const fetchedCliOutput = "Running the fetched GRAIT fixture";
 
-async function installedFixture(t, { runtimeRevision = newRevision, fetchedRevision } = {}) {
+async function installedFixture(
+  t,
+  { runtimeRevision = newRevision, fetchedRevision, registry } = {},
+) {
   const temporary = await mkdtemp(join(tmpdir(), "grait-upgrade-"));
   t.after(() => rm(temporary, { recursive: true, force: true }));
   const root = join(temporary, "project");
-  const installation = join(temporary, "runtime/node_modules/grait/dist/cli.mjs");
+  const packageName = registry ? registryPackage : "grait";
+  const installation = join(temporary, "runtime/node_modules", packageName, "dist/cli.mjs");
   const checkout = join(temporary, "checkout/dist/cli.mjs");
   const lockfile = join(temporary, "runtime/package-lock.json");
   const commands = join(temporary, "commands");
   const fetchLog = join(temporary, "fetch.log");
+  const sourceFixture = join(temporary, "source.mjs");
+  const registryManifest = registry
+    ? {
+        name: registryPackage,
+        version: JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"))
+          .version,
+        graitSourceRevision: runtimeRevision,
+        publishConfig: { registry: "https://registry.npmjs.org" },
+      }
+    : undefined;
   const env = {
     PATH: commands + delimiter + process.env.PATH,
     HOME: temporary,
@@ -36,7 +53,13 @@ async function installedFixture(t, { runtimeRevision = newRevision, fetchedRevis
   const run = (...args) => {
     const result = spawnSync(
       process.execPath,
-      [runtimeRevision ? installation : checkout, "--cwd", join(root, "app"), ...args],
+      [
+        ...(registry ? ["--import", sourceFixture] : []),
+        runtimeRevision ? installation : checkout,
+        "--cwd",
+        join(root, "app"),
+        ...args,
+      ],
       {
         cwd: temporary,
         env,
@@ -65,7 +88,23 @@ async function installedFixture(t, { runtimeRevision = newRevision, fetchedRevis
   if (runtimeRevision) {
     await mkdir(dirname(installation), { recursive: true });
     await copyFile(cliSource, installation);
-    await writeFile(lockfile, packageLock(runtimeRevision));
+    if (registry) {
+      await writeFile(
+        join(dirname(installation), "../package.json"),
+        JSON.stringify(registryManifest),
+      );
+      await writeFile(
+        sourceFixture,
+        `import { readFile } from "node:fs/promises";
+const source = ${JSON.stringify("https://raw.githubusercontent.com/rodush/grait/" + runtimeRevision)};
+globalThis.fetch = async (url) => {
+  if (url === source + "/package.json") return Response.json(${JSON.stringify(registryManifest)});
+  if (url === source + "/dist/cli.mjs") return new Response(await readFile(${JSON.stringify(cliSource)}));
+  throw new Error("Unexpected source URL: " + url);
+};
+`,
+      );
+    } else await writeFile(lockfile, packageLock(runtimeRevision));
   } else {
     await mkdir(dirname(checkout), { recursive: true });
     await copyFile(cliSource, checkout);
@@ -80,6 +119,19 @@ const args = process.argv.slice(2);
 const gitPackage = args.find((arg) => arg.startsWith("git+https://github.com/rodush/grait.git#"));
 const prefix = args.find((arg) => arg.startsWith("--prefix="))?.slice("--prefix=".length)
   ?? (args.includes("--prefix") ? args[args.indexOf("--prefix") + 1] : process.cwd());
+const published = ${JSON.stringify(
+      registryManifest
+        ? { ...registryManifest, graitSourceRevision: registry.publishedRevision }
+        : null,
+    )};
+if (published && args.includes(published.name + "@" + published.version)) {
+  if (!args.includes("--registry=https://registry.npmjs.org") || !args.includes("--ignore-scripts"))
+    process.exit(1);
+  const pkg = join(prefix, "node_modules", published.name);
+  mkdirSync(pkg, { recursive: true });
+  writeFileSync(join(pkg, "package.json"), JSON.stringify(published));
+  process.exit(0);
+}
 const requestLog = ${JSON.stringify(fetchLog)};
 writeFileSync(requestLog, gitPackage ?? "");
 if (!gitPackage || !args.includes("--ignore-scripts") || !relative(${JSON.stringify(root)}, prefix).startsWith("..")) {
@@ -135,6 +187,28 @@ writeFileSync(join(prefix, "package-lock.json"), ${JSON.stringify(packageLock(fe
     read,
     write,
     snapshot,
+    pendingUpgrade: async (revision) => {
+      const stateDirectory = await mkdtemp(join(temporary, "pending-"));
+      const plan = await stageArtifacts({
+        root,
+        stateDirectory,
+        artifacts: { [workflowPath]: (await read(workflowPath)).replace(oldRevision, revision) },
+      });
+      const { directory, state } = await SetupState.read("acme/service", root);
+      const store = new SetupState(directory, state);
+      await store.acquire();
+      try {
+        store.state.artifactTransaction = {
+          directory: stateDirectory,
+          id: plan.id,
+          operation: "upgrade",
+          revision,
+        };
+        await store.save();
+      } finally {
+        await store.release();
+      }
+    },
     npmRequest: () =>
       readFile(fetchLog, "utf8").catch((error) => {
         if (error.code !== "ENOENT") throw error;
@@ -143,6 +217,87 @@ writeFileSync(join(prefix, "package-lock.json"), ${JSON.stringify(packageLock(fe
     upgrade: (...args) => run("upgrade", "--revision", newRevision, ...args),
   };
 }
+
+test("an unpinned upgrade previews the verified Git package revision without writing", async (t) => {
+  const f = await installedFixture(t);
+  const before = await f.snapshot();
+  const preview = f.run("upgrade", "--plan");
+  assert.equal(preview.status, 0);
+  assert.ok(preview.output.includes(oldRevision));
+  assert.ok(preview.output.includes(newRevision));
+  assert.deepEqual(await f.snapshot(), before);
+  assert.equal(f.git("status", "--porcelain"), "");
+  assert.equal(await f.npmRequest(), null);
+});
+
+test("an unpinned registry upgrade uses the verified release and requires confirmation", async (t) => {
+  const f = await installedFixture(t, { registry: { publishedRevision: newRevision } });
+  const before = await f.snapshot();
+  const version = f.run("--version").output.trim();
+  assert.equal(f.upgrade("--plan").status, 0, "The explicit pin verifies against the same release");
+  const preview = f.run("upgrade", "--plan");
+  assert.equal(preview.status, 0);
+  for (const value of [oldRevision, newRevision, oldVersion, version]) {
+    assert.ok(preview.output.includes(value), "Preview shows both revisions and versions");
+  }
+  const unconfirmed = f.run("upgrade");
+  assert.notEqual(unconfirmed.status, 0);
+  assert.match(unconfirmed.output, /confirmation/i);
+  assert.deepEqual(await f.snapshot(), before);
+  assert.equal(f.git("status", "--porcelain"), "");
+
+  assert.equal(f.run("upgrade", "--yes").status, 0);
+  const record = JSON.parse(await f.read(recordPath));
+  assert.equal(record.version, version);
+  assert.equal(record.revision, newRevision);
+  assert.equal(await f.npmRequest(), null);
+});
+
+test("an unpinned upgrade gives recovery guidance when running provenance is missing", async (t) => {
+  const f = await installedFixture(t, { runtimeRevision: null });
+  const before = await f.snapshot();
+  const failed = f.run("upgrade", "--yes");
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.output, /provenance|(?:cannot|could not|unable to) verify/i);
+  assert.match(failed.output, /--revision|install/i);
+  assert.deepEqual(await f.snapshot(), before);
+  assert.equal(f.git("status", "--porcelain"), "");
+  assert.equal(await f.npmRequest(), null);
+});
+
+test("an unpinned upgrade rejects registry metadata that differs from the published release", async (t) => {
+  const f = await installedFixture(t, { registry: { publishedRevision: oldRevision } });
+  const before = await f.snapshot();
+  const failed = f.run("upgrade", "--yes");
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.output, /provenance|(?:cannot|could not|unable to) verify/i);
+  assert.match(failed.output, /--revision|install/i);
+  assert.deepEqual(await f.snapshot(), before);
+  assert.equal(f.git("status", "--porcelain"), "");
+  assert.equal(await f.npmRequest(), null);
+});
+
+test("an inferred revision must match the pending upgrade before recovery", async (t) => {
+  const f = await installedFixture(t, {
+    runtimeRevision: oldRevision,
+    fetchedRevision: newRevision,
+  });
+  await f.pendingUpgrade(newRevision);
+  const before = await f.snapshot();
+
+  const refused = f.run("upgrade", "--yes");
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.output, /interrupted upgrade.*recorded.*revision/i);
+  assert.deepEqual(await f.snapshot(), before);
+  assert.equal(await f.npmRequest(), null);
+
+  const preview = f.upgrade("--plan");
+  assert.equal(preview.status, 0);
+  assert.match(preview.output, /recover/i);
+  assert.deepEqual(await f.snapshot(), before);
+  assert.equal(f.upgrade("--yes").status, 0);
+  assert.equal(JSON.parse(await f.read(recordPath)).revision, newRevision);
+});
 
 test("a pinned upgrade previews and applies new managed artifacts and ownership, then repeats unchanged", async (t) => {
   const f = await installedFixture(t);
