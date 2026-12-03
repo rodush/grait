@@ -20,7 +20,6 @@
     "harness:generate": "node scripts/harnesses.mjs",
     "harness:check": "node scripts/harnesses.mjs --check",
     "test": "node --test --test-isolation=process --test-concurrency=3 tests/*.test.mjs",
-    "test:ci": "node --test --test-isolation=process --test-concurrency=3 tests/*.test.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint:md": "markdownlint-cli2",

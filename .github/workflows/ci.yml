@@ -35,27 +35,27 @@ jobs:
       - name: Run validation checks
         shell: bash
         run: |
+          # Keep npm invocations literal so legacy migration can identify the scripts.
           declare -A checks=()
-          start_check() {
-            npm "$@" &
-            checks[$!]="$*"
-          }
-
-          start_check run bundle:check
-          start_check run check
-          start_check run test:ci
-          start_check run format:check
-          start_check run lint:md
+          npm run bundle:check &
+          checks[$!]=bundle:check
+          npm run check &
+          checks[$!]=check
+          npm run format:check &
+          checks[$!]=format:check
+          npm run lint:md &
+          checks[$!]=lint:md
 
           # A bare wait can succeed even when a background check fails.
           status=0
           for pid in "${!checks[@]}"; do
             if ! wait "$pid"; then
-              echo "::error::npm ${checks[$pid]} failed"
+              echo "::error::npm run ${checks[$pid]} failed"
               status=1
             fi
           done
           exit "$status"
+      - run: npm test
   publish:
     name: Publish to GitHub Packages
     needs: validate
