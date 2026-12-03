@@ -18,7 +18,7 @@ test("source CI runs repository checks through one native parallel group after s
   const [group] = groups;
   assert.deepEqual(
     group.parallel.map(({ run }) => run?.trim()).sort(),
-    repositoryChecks.map((name) => `npm run ${name}`),
+    [...repositoryChecks.map((name) => `npm run ${name}`), "npm test"].sort(),
   );
 
   const installs = validationSteps.filter(({ run }) => /^npm\s+ci(?:\s|$)/.test(run?.trim()));
@@ -30,11 +30,14 @@ test("source CI runs repository checks through one native parallel group after s
   );
   const standaloneCommands = validation.steps.map(({ run }) => run).join("\n");
   const standaloneScripts = Array.from(
-    standaloneCommands.matchAll(/\bnpm[ \t]+run(?:-script)?[ \t]+([\w:.-]+)/g),
-    ([, name]) => name,
+    standaloneCommands.matchAll(/\bnpm[ \t]+(?:(?:run(?:-script)?)[ \t]+([\w:.-]+)|(test)\b)/g),
+    ([, script, lifecycle]) => script ?? lifecycle,
   );
-  for (const name of repositoryChecks) {
-    assert.ok(!standaloneScripts.includes(name), `npm run ${name} only runs in the parallel group`);
+  for (const name of [...repositoryChecks, "test"]) {
+    assert.ok(
+      !standaloneScripts.includes(name),
+      `The npm ${name} check only runs in the parallel group`,
+    );
   }
 });
 
@@ -45,7 +48,7 @@ test("source CI exposes stock npm script invocations to legacy migration", () =>
     "The stock workflow must retain a conventional npm test step",
   );
   assert.ok(
-    validation.steps.some(({ run }) => /^npm[ \t]+(?:run[ \t]+)?test$/.test(run?.trim())),
+    validationSteps.some(({ run }) => /^npm[ \t]+(?:run[ \t]+)?test$/.test(run?.trim())),
     "The conventional npm test step must run as part of required validation",
   );
   const commands = validationSteps.map(({ run }) => run).join("\n");
