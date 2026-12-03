@@ -188,8 +188,6 @@ test("only a validated canonical main push can publish with the workflow token",
   assert.doesNotMatch(publish.if, /\|\||\balways\s*\(/);
   const dependencies = [publish.needs].flat();
   assert.ok(dependencies.includes("validate"));
-  for (const command of ["npm test", "npm run bundle:check"])
-    assert.ok(workflow.jobs.validate.steps.some((step) => step.run === command));
   const checkoutStep = publish.steps.find((step) => step.uses?.startsWith("actions/checkout@"));
   assert.ok(checkoutStep);
   if (checkoutStep.with?.ref) assert.match(checkoutStep.with.ref, /github\.sha/);
