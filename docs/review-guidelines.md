@@ -19,7 +19,9 @@ Each finding needs a stable identifier based on the file, symbol, and violated r
 
 The remote PR is the shared review record. Publish every formal decision and finding there so humans can inspect the history and use it to improve agent instructions and future evaluation. Put findings outside the diff in the review body. Local JSON is only structured transport to the identity-scoped publisher; it is not an alternative review record or a prerequisite for testers and fixers to read findings.
 
-Before fixing or re-reviewing, read the published reviews, inline comments, and open threads through GitHub CLI/API. Reply in the existing thread with the fix commit and validation evidence. Preserve earlier comments and stable finding IDs; do not delete or overwrite the history to represent a new result.
+Before resuming work on a PR, read the current GitHub conversation, including general comments, published reviews, and open inline threads. Reply to maintainer comments directly on GitHub through an authorized publishing identity. Use the existing thread for inline comments. For general comments, post in the PR conversation and link to the original comment when the reference would help.
+
+Record answers, decisions, and any outstanding work in the reply so another agent can pick up from the PR after an interruption. For review fixes, reply in the original thread with the fix commit and validation evidence. Preserve earlier comments and stable finding IDs.
 
 The independent reviewer verifies the current head before an agent finding's thread is marked Resolved in GitHub through an authorized reviewer session. Record the verification evidence in that thread. A code push, an outdated comment, or a fixer saying “done” is not verification. Leave unresolved findings open and human-authored objections for the human author or maintainer to resolve. If authorized resolution is unavailable, leave it pending and report that limitation.
 
