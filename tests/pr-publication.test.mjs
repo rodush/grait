@@ -184,7 +184,10 @@ globalThis.fetch = async (url, options = {}) => {
           user: { id: 20001 },
         };
         (state.publishedReviews ||= []).push(response);
-      } else response = state.publishedReviews || [];
+      } else {
+        response = state.publishedReviews || [];
+        if (state.headAfterReviews) state.remoteHead = state.headAfterReviews;
+      }
     }
     if (path.endsWith('/check-runs'))
       response = { total_count: state.checkRuns.length, check_runs: state.checkRuns };
@@ -362,31 +365,130 @@ test("claimed issue verifies only changed acceptance files through Red and Green
   await publishValidatedCandidate(t);
 });
 
+async function approveCandidate(f, prHead) {
+  const reviewPath = join(f.directory, ".git/review.json");
+  await writeFile(
+    reviewPath,
+    JSON.stringify({
+      version: 1,
+      pr: 99,
+      head: prHead,
+      round: 1,
+      verdict: "APPROVE",
+      blockers: [],
+      rethink: false,
+      conflicts: false,
+    }),
+  );
+  return f.run("orchestrator.mjs", ["review", "--pr", "99", "--file", reviewPath]);
+}
+
+async function publishApprovedCandidate(t) {
+  const { f, greenHead } = await publishValidatedCandidate(t);
+  const synced = await f.run("orchestrator.mjs", ["sync", "--pr", "99"]);
+  assert.equal(synced.status, 0, synced.output);
+  assert.equal(JSON.parse(synced.output).status, f.config.statuses.review);
+  const check = (await f.state()).checkRuns[0];
+  await f.update({
+    checkRuns: [
+      {
+        ...check,
+        head_sha: greenHead,
+        status: "completed",
+        conclusion: "success",
+      },
+    ],
+  });
+  const approved = await approveCandidate(f, greenHead);
+  assert.equal(approved.status, 0, approved.output);
+  assert.equal(JSON.parse(approved.output).action, "human-merge");
+
+  const { publishedReviews, issueComments, pullComments } = await f.state();
+  const next = () => f.run("orchestrator.mjs", ["next", "--issue", "1", "--pr", "99"]);
+  return { f, greenHead, publishedReviews, issueComments, pullComments, next };
+}
+
+const maintainerReview = (state, head, id = 42) => ({
+  commit_id: head,
+  state,
+  user: { id, login: id === 42 ? "operator" : "maintainer", type: "User" },
+  author_association: id === 42 ? "OWNER" : "COLLABORATOR",
+});
+
+test("an effective GitHub changes request reopens an approved exact-head handoff", async (t) => {
+  const { f, greenHead, publishedReviews, issueComments, pullComments, next } =
+    await publishApprovedCandidate(t);
+  const changes = maintainerReview("CHANGES_REQUESTED", greenHead);
+  const comment = maintainerReview("COMMENTED", greenHead);
+  const superseded = [changes, maintainerReview("APPROVED", greenHead)];
+  const ineffective = [
+    [],
+    [comment],
+    [maintainerReview("PENDING", greenHead)],
+    [maintainerReview("CHANGES_REQUESTED", f.head)],
+    [changes, maintainerReview("DISMISSED", greenHead)],
+    superseded,
+  ];
+  for (const reviews of ineffective) {
+    await f.update({ publishedReviews: [...publishedReviews, ...reviews] });
+    assert.notEqual((await next()).status, 0);
+    const unchanged = await f.state();
+    assert.deepEqual(unchanged.issueComments, issueComments);
+    assert.deepEqual(unchanged.pullComments, pullComments);
+  }
+
+  const effective = [
+    ...publishedReviews,
+    ...superseded,
+    maintainerReview("CHANGES_REQUESTED", greenHead, 43),
+    maintainerReview("COMMENTED", greenHead, 43),
+  ];
+  await f.update({ publishedReviews: effective });
+  const started = await next();
+  assert.equal(started.status, 0, started.output);
+  const handoff = JSON.parse(started.output);
+  assert.equal(handoff.owner, "tester");
+  assert.equal(handoff.phase, "tests");
+  assert.equal(handoff.cycle, 2);
+  assert.equal(handoff.head, greenHead);
+  assert.equal(handoff.baseline, greenHead);
+  assert.equal(handoff.branch, "agent/issue-1");
+  const recorded = await f.state();
+  assert.equal(recorded.projectItems[0].fieldValueByName.name, f.config.statuses.review);
+  assert.deepEqual(recorded.pullComments, pullComments);
+  assert.deepEqual(recorded.publishedReviews, effective);
+  assert.notEqual((await next()).status, 0, "An active fix cycle cannot be restarted");
+});
+
+test("a changes request cannot reopen a handoff if the PR head changes while reading reviews", async (t) => {
+  const { f, greenHead, publishedReviews, issueComments, pullComments, next } =
+    await publishApprovedCandidate(t);
+  const newHead = f.head;
+  await f.update({
+    publishedReviews: [...publishedReviews, maintainerReview("CHANGES_REQUESTED", greenHead)],
+    headAfterReviews: newHead,
+  });
+  assert.notEqual((await next()).status, 0);
+  const after = await f.state();
+  assert.equal(after.remoteHead, newHead, "The review read must exercise the head change");
+  assert.deepEqual(after.issueComments, issueComments);
+  assert.deepEqual(after.pullComments, pullComments);
+});
+
 test("a failed required CI check authorizes a tester-first correction and fresh Green before review", async (t) => {
   const { f, greenHead } = await publishValidatedCandidate(t);
   const sync = await f.run("orchestrator.mjs", ["sync", "--pr", "99"]);
   assert.equal(sync.status, 0, sync.output);
   assert.equal(JSON.parse(sync.output).status, f.config.statuses.review);
   const original = (await f.state()).checkRuns[0];
-  const failure = { ...original, head_sha: greenHead, status: "completed", conclusion: "failure" };
+  const failure = {
+    ...original,
+    head_sha: greenHead,
+    status: "completed",
+    conclusion: "failure",
+  };
   const next = () => f.run("orchestrator.mjs", ["next", "--issue", "1", "--pr", "99", "--ci"]);
-  const reviewPath = join(f.directory, ".git/review.json");
-  async function review(prHead) {
-    await writeFile(
-      reviewPath,
-      JSON.stringify({
-        version: 1,
-        pr: 99,
-        head: prHead,
-        round: 1,
-        verdict: "APPROVE",
-        blockers: [],
-        rethink: false,
-        conflicts: false,
-      }),
-    );
-    return f.run("orchestrator.mjs", ["review", "--pr", "99", "--file", reviewPath]);
-  }
+  const review = (prHead) => approveCandidate(f, prHead);
 
   for (const runs of [
     [],

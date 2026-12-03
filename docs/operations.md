@@ -144,11 +144,15 @@ gh api --paginate repos/OWNER/REPOSITORY/pulls/456/comments
 
 Use the PR UI or GitHub's GraphQL review-thread API to inspect thread resolution state; the REST comments list alone does not show whether a thread is resolved. Keep corrections and verification in the original threads, with stable finding IDs, fix commits, and test evidence. Publish fix replies through the configured writer identity. After the independent reviewer verifies the current head, record that verification and mark the agent's thread Resolved using an authorized reviewer session in the PR UI/API. Leave human objections for their author or a maintainer to resolve. Never treat a push or an outdated diff as resolution, delete earlier findings, or claim a thread is resolved when the remote state remains open. If the current publishing tool cannot perform a reply or resolution, leave that action pending for an authorized session and report it explicitly; do not borrow another identity or broaden publishing permissions.
 
-A `fix` decision starts another tester-first cycle in the same issue worktree. A `rethink` decision first needs an In Progress slot:
+Submit a **Request changes** review on GitHub against the current PR head to authorize an incremental fix, including after an agent approval. The review must still be effective when the orchestrator reads it. A comment alone provides no fix authorization. The issue stays in Review.
+
+From the claimed issue worktree at the previous verified Green commit, run:
 
 ```sh
 grait orchestrator next --issue 123 --pr 456
 ```
+
+The command also handles an agent `fix` decision. An agent `rethink` decision first needs an In Progress slot. Pause states and review limits still apply.
 
 If a required CI check fails before formal review, find the failing step or annotation through `grait github checks --pr N`. From the claimed issue worktree, start a tester-first correction on the current Green head:
 

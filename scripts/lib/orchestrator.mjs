@@ -68,12 +68,12 @@ const isRepositoryName = (name) =>
   typeof name === "string" && /^[a-z0-9-]+\/(?!\.{1,2}$)[\w.-]+$/i.test(name);
 
 /**
- * Checks whether the current pull request head has an effective approval.
+ * Resolves the latest decisive GitHub review per reviewer on the current head.
  * @param {object[]} reviews GitHub pull request reviews.
  * @param {string} head Exact pull request head SHA.
- * @returns {boolean} Whether the current head has approval and no effective changes request.
+ * @returns {string[]} Effective verdicts, or an empty list for invalid evidence.
  */
-function hasEffectiveApproval(reviews, head) {
+function effectiveReviewVerdicts(reviews, head) {
   const decisions = new Map();
   // GitHub lists reviews chronologically, so the last decisive review per reviewer wins.
   for (const review of reviews) {
@@ -82,15 +82,14 @@ function hasEffectiveApproval(reviews, head) {
       !["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(review?.state) ||
       !exactHead(review.commit_id)
     )
-      return false;
+      return [];
     if (review.commit_id !== head) continue;
     const reviewer = review.user?.id;
-    if (!Number.isSafeInteger(reviewer) || reviewer < 1) return false;
+    if (!Number.isSafeInteger(reviewer) || reviewer < 1) return [];
     if (review.state === "DISMISSED") decisions.delete(reviewer);
     else decisions.set(reviewer, review.state);
   }
-  const verdicts = [...decisions.values()];
-  return verdicts.includes("APPROVED") && !verdicts.includes("CHANGES_REQUESTED");
+  return [...decisions.values()];
 }
 
 /**
@@ -927,7 +926,8 @@ export class LocalOrchestrator {
         : (this.project.api ?? this.api);
       const path = `repos/${pullRepository}/pulls/${pr.number}`;
       const reviews = await pullApi.list(`${path}/reviews`);
-      if (!hasEffectiveApproval(reviews, pr.headRefOid)) return false;
+      const verdicts = effectiveReviewVerdicts(reviews, pr.headRefOid);
+      if (!verdicts.includes("APPROVED") || verdicts.includes("CHANGES_REQUESTED")) return false;
       // Check for a push or state change while reading the paginated review evidence.
       const current = await pullApi.request(path);
       return (
@@ -1094,38 +1094,38 @@ export class LocalOrchestrator {
   }
 
   /**
-   * Confirms a failed required check permits a tester-first correction.
+   * Requires an open ready PR to match the current claimed issue and exact Green head.
    * @param {object} pr Current pull request.
    * @param {{prNumber: number, issue: number, branch: string, head: string}} context Accepted PR and issue identity.
-   * @returns {Promise<void>}
-   * @throws {Error} If the PR, claim, review state, or required check does not authorize correction.
+   * @param {string} source Name of the correction source for errors.
+   * @returns {void}
    */
-  async authorizeCiFix(pr, { prNumber, issue, branch, head }) {
-    /**
-     * Requires the open, ready pull request to match the accepted issue, branch, and commit.
-     * @param {object} candidate Current GitHub pull request record.
-     * @returns {void}
-     */
-    const assertClaimedHead = (candidate) => {
-      const issues = closingIssues(candidate);
-      this.checkControlLabels(candidate);
-      if (
-        candidate.number !== prNumber ||
-        candidate.state !== "open" ||
-        candidate.draft ||
-        candidate.head?.sha !== head ||
-        candidate.head.ref !== branch ||
-        !sameLogin(candidate.head.repo?.full_name, this.repo) ||
-        issues.length !== 1 ||
-        issues[0] !== issue
-      )
-        throw new Error("CI correction requires the open ready claimed PR at its exact Green head");
-    };
-    assertClaimedHead(pr);
+  assertClaimedFixHead(pr, { prNumber, issue, branch, head }, source) {
+    const issues = closingIssues(pr);
+    this.checkControlLabels(pr);
+    if (
+      pr.number !== prNumber ||
+      pr.state !== "open" ||
+      pr.draft !== false ||
+      pr.head?.sha !== head ||
+      pr.head.ref !== branch ||
+      !sameLogin(pr.head.repo?.full_name, this.repo) ||
+      issues.length !== 1 ||
+      issues[0] !== issue
+    )
+      throw new Error(
+        `${source} correction requires the open ready claimed PR at its exact Green head`,
+      );
     if (this.project.find(this.repo, issue)?.status !== this.config.statuses.review)
-      throw new Error("CI correction requires the claimed issue to be in Review");
+      throw new Error(`${source} correction requires the claimed issue to be in Review`);
+  }
 
-    const { state } = await this.ledger.load(prNumber);
+  /**
+   * Checks that review history permits another correction without rewriting the ledger.
+   * @param {object} state Pull request ledger state.
+   * @returns {object[]} Accepted review history.
+   */
+  correctionHistory(state) {
     this.checkState(state);
     if (state.pendingReview)
       throw new Error("An earlier review has an uncertain result; inspect GitHub before resuming");
@@ -1140,7 +1140,43 @@ export class LocalOrchestrator {
       throw new Error("Ten review rounds exhausted");
     const decision = loopDecision(history, this.config);
     if (decision.action === "pause") throw new Error(decision.reason);
-    if (history.at(-1)?.head === head && decision.action === "rethink")
+    return history;
+  }
+
+  /**
+   * Checks whether GitHub records an effective changes request on the exact Green head.
+   * @param {object} pr Current pull request.
+   * @param {{prNumber: number, issue: number, branch: string, head: string}} context Accepted PR and issue identity.
+   * @param {object} reviewState Pull request ledger state.
+   * @returns {Promise<boolean>} Whether a GitHub changes request permits an incremental fix.
+   */
+  async githubReviewAllowsFix(pr, context, reviewState) {
+    const source = "GitHub review";
+    this.assertClaimedFixHead(pr, context, source);
+    this.correctionHistory(reviewState);
+    const path = `repos/${this.repo}/pulls/${context.prNumber}`;
+    const reviews = await this.api.list(`${path}/reviews`);
+    if (!effectiveReviewVerdicts(reviews, context.head).includes("CHANGES_REQUESTED")) return false;
+    const current = await this.api.request(path);
+    if (current.head?.sha !== context.head)
+      throw new Error("PR head changed while reading GitHub reviews; rerun for the current head");
+    this.assertClaimedFixHead(current, context, source);
+    return true;
+  }
+
+  /**
+   * Confirms a failed required check permits a tester-first correction.
+   * @param {object} pr Current pull request.
+   * @param {{prNumber: number, issue: number, branch: string, head: string}} context Accepted PR and issue identity.
+   * @returns {Promise<void>}
+   * @throws {Error} If the PR, claim, review state, or required check does not authorize correction.
+   */
+  async authorizeCiFix(pr, context) {
+    this.assertClaimedFixHead(pr, context, "CI");
+    const { prNumber, head } = context;
+    const { state } = await this.ledger.load(prNumber);
+    const history = this.correctionHistory(state);
+    if (history.at(-1)?.head === head && loopDecision(history, this.config).action === "rethink")
       throw new Error("Current review requires redesign; use the review-driven correction path");
 
     const checks = await this.checksForHead(head);
@@ -1152,7 +1188,8 @@ export class LocalOrchestrator {
       throw new Error(
         "CI correction requires a completed failed required check on the exact PR head",
       );
-    assertClaimedHead(await this.api.request(`repos/${this.repo}/pulls/${prNumber}`));
+    const current = await this.api.request(`repos/${this.repo}/pulls/${prNumber}`);
+    this.assertClaimedFixHead(current, context, "CI");
   }
 
   /**
