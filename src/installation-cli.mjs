@@ -6,6 +6,7 @@ import { sameLogin } from "../scripts/lib/policy.mjs";
 import { targetRoot } from "./runtime.mjs";
 import { activateMain } from "../scripts/activate.mjs";
 import { installWorkflow, planInstallation } from "./installer.mjs";
+import { renderInstallationPlan } from "./installation-plan.mjs";
 import { assertIntegrationBranch, initContext } from "./init-context.mjs";
 import { preflightInstallation, privateStagingDirectory } from "./installer-services.mjs";
 import {
@@ -21,36 +22,6 @@ import {
 } from "./installation-revision.mjs";
 import { setupWarning } from "../scripts/lib/bootstrap.mjs";
 import { confirmSetup } from "./setup-terminal.mjs";
-
-/**
- * Renders the planned installation changes for operator review.
- * @param {object} plan - Installation plan containing the changed artifact paths and contents.
- * @returns {string} A unified-diff representation of the plan.
- */
-export function renderInstallationPlan(plan) {
-  return (
-    plan.changes
-      .map(
-        ({ path, before, after }) =>
-          `--- ${before === null ? "/dev/null" : `a/${path}`}\n+++ ${after === null ? "/dev/null" : `b/${path}`}\n@@\n${
-            before === null
-              ? ""
-              : before
-                  .split("\n")
-                  .map((line) => `-${line}`)
-                  .join("\n") + "\n"
-          }${
-            after === null
-              ? ""
-              : after
-                  .split("\n")
-                  .map((line) => `+${line}`)
-                  .join("\n")
-          }`,
-      )
-      .join("\n\n") || "No artifact changes."
-  );
-}
 
 /**
  * Builds Git arguments for fetching the requested revision.
@@ -141,6 +112,7 @@ export async function runInstallation({ command: operation, args, cwd, version }
   const initOptions = {
     plan: { type: "boolean" },
     yes: { type: "boolean" },
+    "show-diff": { type: "boolean" },
     repo: { type: "string" },
     harness: { type: "string" },
     revision: { type: "string" },
@@ -164,7 +136,7 @@ export async function runInstallation({ command: operation, args, cwd, version }
   if (values.help) {
     console.log(
       operation === "init"
-        ? "grait init [--plan|--yes] [--repo OWNER/REPO] [--revision SHA|vX.X.X] [--harness codex|claude|copilot]\nUses the verified installed Git revision by default. A 12-character SHA prefix is also accepted.\nOptional: --maintainers LOGIN,LOGIN --project-owner LOGIN --project-number N\n          --project-name TEXT --project-context TEXT --no-browser\n          --writer-key PATH --reviewer-key PATH --acknowledge-unenforced-rules"
+        ? "grait init [--plan|--yes] [--show-diff] [--repo OWNER/REPO] [--revision SHA|vX.X.X] [--harness codex|claude|copilot]\nUses the verified installed Git revision by default. A 12-character SHA prefix is also accepted.\nPlans show a summary by default. Add --show-diff to include the full artifact patch when previewing or applying.\nOptional: --maintainers LOGIN,LOGIN --project-owner LOGIN --project-number N\n          --project-name TEXT --project-context TEXT --no-browser\n          --writer-key PATH --reviewer-key PATH --acknowledge-unenforced-rules"
         : operation === "activate"
           ? "grait activate [--acknowledge-unenforced-rules]\nRequires human merge of the installed artifacts, successful default-branch CI, and the configured administrator and App identities."
           : "grait validate\nCheck the installed workflow configuration and durable artifact ownership metadata. Run application tests separately.",
@@ -249,13 +221,19 @@ export async function runInstallation({ command: operation, args, cwd, version }
     await assertIntegrationBranch(root, options.defaultBranch);
   if (!values.plan && canApprove && !unchanged) options = await preflightInstallation(options);
   const plan = unchanged ? existingPlan : await planInstallation(options);
+  const display = {
+    operation,
+    version,
+    revision: provenance.revision,
+    showDiff: values["show-diff"],
+  };
   summarizeInputs(options);
   if (plan.pendingRecovery) {
     setupWarning(
       "An interrupted installation needs recovery. A confirmed retry will recover its journal before previewing the remaining artifact changes.",
     );
   } else {
-    console.log("\n" + renderInstallationPlan(plan));
+    console.log("\n" + renderInstallationPlan(plan, display));
   }
   if (values.plan || unchanged) return 0;
   const additions = options.maintainers.filter(
@@ -282,12 +260,12 @@ export async function runInstallation({ command: operation, args, cwd, version }
     preview: plan.changes,
     pendingRecovery: plan.pendingRecovery,
     onRecoveredPlan: async (recoveredPlan) => {
-      console.log("\n" + renderInstallationPlan(recoveredPlan));
+      console.log("\n" + renderInstallationPlan(recoveredPlan, display));
       if (recoveredPlan.changes.length)
         await confirmSetup("Apply this plan and provision the local workflow?", values.yes);
     },
     onPlan: async (finalPlan) => {
-      console.log("\n" + renderInstallationPlan(finalPlan));
+      console.log("\n" + renderInstallationPlan(finalPlan, display));
       await confirmSetup("Apply this complete configuration to the worktree?", values.yes);
     },
   });

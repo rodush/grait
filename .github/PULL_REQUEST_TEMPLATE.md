@@ -16,11 +16,10 @@ Attach screenshots for visual changes. -->
 
 ## Package release
 
-<!-- Keep one option and fill in the reason or version. -->
+<!-- Keep one option. The primary contributor chooses the version and explains the bump when releasing. -->
 
-- No release needed — reason
-- Include in the next release — reason
-- Release with this PR — version. Follow the [package release procedure](https://github.com/rodush/grait/blob/main/docs/grait-development.md#publish-the-prebuilt-package-to-github-packages) to bump both manifests and run `npm run bundle`.
+- **No release needed** for source-only changes. Explain why the shipped package and installed artifacts are unaffected.
+- **Release with this PR** for changes to the shipped CLI, its public behavior, or its installed artifacts. Give the version and your reason for choosing patch, minor, or major. Follow the [package release procedure](https://github.com/rodush/grait/blob/main/docs/grait-development.md#decide-and-prepare-a-package-release) to update both manifests, regenerate the bundle, and verify the packed files.
 
 ## Checklist
 
