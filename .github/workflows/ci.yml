@@ -32,11 +32,30 @@ jobs:
           cache: npm
       - run: npm install --global npm@12.2.2 --ignore-scripts --min-release-age=3
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: npm run bundle:check
-      - run: npm run check
-      - run: npm test
-      - run: npm run format:check
-      - run: npm run lint:md
+      - name: Run validation checks
+        shell: bash
+        run: |
+          declare -A checks=()
+          start_check() {
+            npm "$@" &
+            checks[$!]="$*"
+          }
+
+          start_check run bundle:check
+          start_check run check
+          start_check run test:ci
+          start_check run format:check
+          start_check run lint:md
+
+          # A bare wait can succeed even when a background check fails.
+          status=0
+          for pid in "${!checks[@]}"; do
+            if ! wait "$pid"; then
+              echo "::error::npm ${checks[$pid]} failed"
+              status=1
+            fi
+          done
+          exit "$status"
   publish:
     name: Publish to GitHub Packages
     needs: validate
