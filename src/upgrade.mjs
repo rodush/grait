@@ -20,6 +20,7 @@ import {
 import {
   canonicalPackage,
   installedRevision,
+  provenanceError,
   revisionPin,
   verifyFetchedGitPackage,
 } from "./installation-revision.mjs";
@@ -163,16 +164,19 @@ export async function runUpgrade({ args, cwd, version }) {
   });
   if (values.help) {
     console.log(
-      "grait upgrade [--plan|--yes] [--show-diff] --revision GIT_PIN\nGRAIT fetches and verifies the requested Git revision when needed. Plans show a summary by default. Add --show-diff to include the full artifact patch when previewing or applying. Inspect the plan, then rerun without --plan to confirm or use --yes to apply it.",
+      "grait upgrade [--plan|--yes] [--show-diff] [--revision GIT_PIN]\nGRAIT upgrades to the running package's verified Git revision and version by default. Use --revision to select a full Git commit SHA or its 12-character prefix. GRAIT fetches and verifies the requested revision when needed. Plans show a summary by default. Add --show-diff to include the full artifact patch. Inspect the plan, then rerun without --plan to confirm or use --yes to apply it.",
     );
     return 0;
   }
   if (values.plan && values.yes) throw new Error("Choose either --plan or --yes");
-  const pin = revisionPin(values.revision);
+  const pin = values.revision === undefined ? undefined : revisionPin(values.revision);
   const root = await realpath(await targetRoot(cwd));
-  // An unverified local package can fetch the target, but only a verified one can upgrade.
   const revision = await installedRevision().catch(() => undefined);
-  if (!revision?.startsWith(pin)) return runFetchedUpgrade({ root, pin, args });
+  if (pin && !revision?.startsWith(pin)) return runFetchedUpgrade({ root, pin, args });
+  if (!revision)
+    throw provenanceError(
+      "Cannot verify the running GRAIT package's Git revision. Reinstall the desired package version or use --revision with a full Git commit SHA or its 12-character prefix.",
+    );
   const config = await readArtifact(root, configPath);
   const repo = config && JSON.parse(config).controllerRepository;
   if (typeof repo !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(repo))

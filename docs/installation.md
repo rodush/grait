@@ -37,7 +37,7 @@ node -p 'require(process.argv[1]).graitSourceRevision' "$(npm root --global)/@ro
 
 Replace `VERSION` with the selected release and confirm that `grait --version` reports it. Compare the manifest's full source SHA with the source commit shown under Provenance on the npm release page. If you previously configured the `@rodush` scope for GitHub Packages, start with a clean npm user config for the public install.
 
-In the target checkout, create an integration branch and run `grait init --plan`. GRAIT checks the exact published registry version and source SHA, and compares the executable with the committed CLI at that SHA. Compare the preview's revision and validation workflow pin with the same SHA. GitHub authentication for configuring the target repository is separate. Continue with the [guided configuration](#guided-configuration).
+In the target checkout, create an integration branch and run `grait init --plan` for a new installation or `grait upgrade --plan` for an existing packaged installation. GRAIT checks the exact published registry version and source SHA, and compares the executable with the committed CLI at that SHA. Compare the preview's revision and validation workflow pin with the same SHA. GitHub authentication for configuring the target repository is separate. Continue with [guided configuration](#guided-configuration) or [upgrade the existing installation](#upgrade-an-existing-grait-installation).
 
 ## Install from GitHub Packages
 
@@ -88,11 +88,7 @@ grait init --plan
 
 Keep npm authenticated to GitHub Packages when previewing and applying setup. `grait init` fetches a fresh copy of the exact package version with lifecycle scripts disabled to verify its provenance. It checks the installed version and executable against the public source files at the verified commit. Compare the target revision and validation workflow pin in the plan with `GRAIT_PACKAGE_REVISION`. Add `--show-diff` to inspect the proposed file contents. Continue with the [guided configuration](#guided-configuration) to review and apply the plan.
 
-To use the installed package's source revision as the target for an existing GRAIT installation, preview the upgrade in that repository's integration branch.
-
-```sh
-grait upgrade --plan --revision "$GRAIT_PACKAGE_REVISION"
-```
+To [upgrade an existing installation](#upgrade-an-existing-grait-installation), run `grait upgrade --plan` in that repository's integration branch. Keep npm authenticated so GRAIT can verify the running package.
 
 ### Replace an older global install
 
@@ -341,22 +337,25 @@ Each invocation attempts automatic ruleset configuration again. The repository v
 
 ## Upgrade an existing GRAIT installation
 
-From a packaged installation, create an integration branch and define [the pinned CLI](#choose-and-run-a-pinned-cli) with the current installation's SHA. Select a reviewed target SHA and replace `FULL_TARGET_SHA` below.
+Install the desired GRAIT version from the [public npm registry](#install-from-the-public-npm-registry) or [GitHub Packages](#install-from-github-packages), or set [the pinned CLI](#choose-and-run-a-pinned-cli) to the reviewed target Git revision. In the target repository, create an integration branch and run the interactive upgrade.
 
 ```sh
-GRAIT_UPGRADE_REVISION=FULL_TARGET_SHA
-grait upgrade --plan --revision "$GRAIT_UPGRADE_REVISION"
+grait upgrade
 ```
 
-The upgrade plan lists the current and target versions and revisions, the validation workflow pin, and the paths to add, change, or remove. Add `--show-diff` to include the full patch.
+When there are changes to apply, `grait upgrade` displays the plan and asks `Apply this upgrade plan? [y/N]` before writing any changes. Enter `y` to apply the plan. Press Enter to cancel. A separate `grait upgrade --plan` run is optional. Use it to display the plan and exit without applying it.
+
+The plan reads the current version and revision from `.grait/installation.json`. The running package's version and verified Git revision are the target. The plan also shows the validation workflow pin and the paths to add, change, or remove. Add `--show-diff` to see the full patch.
+
+For scripts, `grait upgrade --yes` displays and applies the plan without prompting. The transaction updates managed instructions, the validation workflow pin, and the installation record. It preserves the project-owned workflow configuration, CODEOWNERS, and text outside GRAIT-managed blocks. If a managed edit conflicts, restore the recorded managed content and move the customization outside its block before retrying.
+
+To select a different revision or recover from unverifiable package provenance, pass `--revision` with a full Git SHA or its 12-character prefix. GRAIT fetches and verifies the selected package when needed. Add `--plan` if you only want a preview. Use the same pin if you preview and then apply.
 
 ```sh
-grait upgrade --plan --show-diff --revision "$GRAIT_UPGRADE_REVISION"
+grait upgrade --revision FULL_TARGET_SHA
 ```
 
-A running package with automatic upgrade fetching, introduced in GRAIT PR #58, fetches and verifies the requested revision when necessary. With an older running package, first set `GRAIT_REVISION` to the target SHA and use that package to preview and apply the upgrade. [Automatic revision fetching](https://github.com/rodush/grait/pull/58)
-
-Review the plan and repeat without `--plan`, or use `--yes` after `upgrade` for scripted application. The transaction updates managed instructions, the validation workflow pin, and the installation record. It preserves the project-owned workflow configuration, CODEOWNERS, and text outside GRAIT-managed blocks. If a managed edit conflicts, restore the recorded managed content and move the customization outside its block before retrying.
+If an upgrade was interrupted, retry with the package verified at the recorded target revision or pass that revision with `--revision`.
 
 Commit the complete upgrade in one PR. After human merge and CI, update `GRAIT_REVISION` to the SHA recorded in `.grait/installation.json` before running day-to-day commands. For a template installation, [migrate first](#existing-template-based-repository).
 
