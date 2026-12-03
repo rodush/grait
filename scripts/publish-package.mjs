@@ -1,12 +1,13 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parseArgs } from "node:util";
 import { command } from "./lib/setup-process.mjs";
 
 const repository = "rodush/grait";
 const packageName = "@rodush/grait";
-const registry = "https://npm.pkg.github.com";
-const registryOption = `--registry=${registry}`;
+const githubPackages = "https://npm.pkg.github.com";
+const publicNpm = "https://registry.npmjs.org";
 
 /** Read the package metadata committed at an exact revision. */
 async function manifestAt(revision) {
@@ -31,26 +32,39 @@ function npmErrorCode({ stdout, stderr }) {
   return stderr.match(/^npm (?:error|ERR!) code ([A-Z][A-Z0-9_]+)$/m)?.[1];
 }
 
-/** Check the exact release version and distinguish absence from lookup errors. */
-async function versionPublished(spec, version) {
+/**
+ * Checks the exact release version and distinguishes absence from lookup errors.
+ * @param {string} spec - Exact package specification.
+ * @param {string} version - Expected version.
+ * @param {string} registry - Selected publication registry.
+ * @returns {Promise<boolean>} Whether this exact version is already present.
+ */
+async function versionPublished(spec, version, registry) {
   const result = await command(
     "npm",
-    ["view", spec, "version", "--json", registryOption, "--prefer-online"],
+    ["view", spec, "version", "--json", `--registry=${registry}`, "--prefer-online"],
     { allowFailure: true },
   );
   if (result.code !== 0) {
     const errorCode = npmErrorCode(result);
     if (errorCode === "E404") return false;
-    throw new Error(`Could not check ${spec} on GitHub Packages (${errorCode ?? result.code})`);
+    throw new Error(`Could not check ${spec} on ${registry} (${errorCode ?? result.code})`);
   }
   const value = JSON.parse(result.stdout);
   if (value !== version && (!Array.isArray(value) || value.length !== 1 || value[0] !== version))
-    throw new Error(`Unexpected GitHub Packages response for ${spec}`);
+    throw new Error(`Unexpected ${registry} response for ${spec}`);
   return true;
 }
 
-/** Publish the committed package from a temporary directory with bound source metadata. */
-async function publishRevision(revision, manifest, spec) {
+/**
+ * Publishes the committed package from a temporary directory with bound source metadata.
+ * @param {string} revision - Validated source commit SHA.
+ * @param {object} manifest - Committed package manifest.
+ * @param {string} spec - Exact package specification.
+ * @param {string} registry - Selected publication registry.
+ * @returns {Promise<void>}
+ */
+async function publishRevision(revision, manifest, spec, registry) {
   const temporary = await mkdtemp(join(tmpdir(), "grait-npm-publish-"));
   try {
     const stage = join(temporary, "package");
@@ -69,11 +83,26 @@ async function publishRevision(revision, manifest, spec) {
     await command("tar", ["-xf", archive, "-C", stage]);
     await writeFile(
       join(stage, "package.json"),
-      JSON.stringify({ ...manifest, graitSourceRevision: revision }, null, 2) + "\n",
+      JSON.stringify(
+        {
+          ...manifest,
+          publishConfig: { ...manifest.publishConfig, registry },
+          graitSourceRevision: revision,
+        },
+        null,
+        2,
+      ) + "\n",
     );
     const result = await command(
       "npm",
-      ["publish", stage, registryOption, "--ignore-scripts", `--tag=release-${manifest.version}`],
+      [
+        "publish",
+        stage,
+        `--registry=${registry}`,
+        "--ignore-scripts",
+        `--tag=release-${manifest.version}`,
+        ...(registry === publicNpm ? ["--access=public", "--provenance"] : []),
+      ],
       { cwd: stage, allowFailure: true },
     );
     if (result.code !== 0)
@@ -84,8 +113,17 @@ async function publishRevision(revision, manifest, spec) {
   }
 }
 
-/** Release only a canonical main push that introduces a reviewed package version. */
+/**
+ * Releases only a canonical main push that introduces a reviewed package version.
+ * @returns {Promise<void>}
+ */
 async function publish() {
+  const { values } = parseArgs({
+    options: { registry: { type: "string", default: githubPackages } },
+  });
+  const { registry } = values;
+  if (registry !== githubPackages && registry !== publicNpm)
+    throw new Error("Unrecognized GRAIT publication registry");
   const { GITHUB_REPOSITORY, GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_SHA, NODE_AUTH_TOKEN } =
     process.env;
   if (
@@ -104,7 +142,7 @@ async function publish() {
     name !== packageName ||
     typeof version !== "string" ||
     !/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/.test(version) ||
-    manifest.publishConfig?.registry !== registry ||
+    manifest.publishConfig?.registry !== githubPackages ||
     manifest.private
   )
     throw new Error("Invalid GRAIT release package metadata");
@@ -116,13 +154,13 @@ async function publish() {
     console.log(`Skipping unchanged package version ${spec}`);
     return;
   }
-  if (!NODE_AUTH_TOKEN?.trim())
+  if (registry === githubPackages && !NODE_AUTH_TOKEN?.trim())
     throw new Error("GitHub Packages publishing requires NODE_AUTH_TOKEN");
-  if (await versionPublished(spec, version)) {
-    console.log(`Skipping already published package version ${spec}`);
+  if (await versionPublished(spec, version, registry)) {
+    console.log(`Skipping already published package version ${spec} on ${registry}`);
     return;
   }
-  await publishRevision(GITHUB_SHA, manifest, spec);
+  await publishRevision(GITHUB_SHA, manifest, spec, registry);
 }
 
 try {
