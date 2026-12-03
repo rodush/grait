@@ -337,22 +337,22 @@ Each invocation attempts automatic ruleset configuration again. The repository v
 
 ## Upgrade an existing GRAIT installation
 
-Install the desired GRAIT version from the [public npm registry](#install-from-the-public-npm-registry) or [GitHub Packages](#install-from-github-packages), or set [the pinned CLI](#choose-and-run-a-pinned-cli) to the reviewed target Git revision. In the target repository, create an integration branch and preview the upgrade.
+Install the desired GRAIT version from the [public npm registry](#install-from-the-public-npm-registry) or [GitHub Packages](#install-from-github-packages), or set [the pinned CLI](#choose-and-run-a-pinned-cli) to the reviewed target Git revision. In the target repository, create an integration branch and run the interactive upgrade.
 
 ```sh
-grait upgrade --plan
+grait upgrade
 ```
 
-The preview reads the current version and revision from `.grait/installation.json`. The running package's version and verified Git revision are the target. The plan also shows the validation workflow pin and the paths to add, change, or remove. Add `--show-diff` to see the full patch.
+When there are changes to apply, `grait upgrade` displays the plan and asks `Apply this upgrade plan? [y/N]` before writing any changes. Enter `y` to apply the plan. Press Enter to cancel. A separate `grait upgrade --plan` run is optional. Use it to display the plan and exit without applying it.
 
-Review the plan, then run `grait upgrade` to confirm and apply it. Use `grait upgrade --yes` for scripted application. The transaction updates managed instructions, the validation workflow pin, and the installation record. It preserves the project-owned workflow configuration, CODEOWNERS, and text outside GRAIT-managed blocks. If a managed edit conflicts, restore the recorded managed content and move the customization outside its block before retrying.
+The plan reads the current version and revision from `.grait/installation.json`. The running package's version and verified Git revision are the target. The plan also shows the validation workflow pin and the paths to add, change, or remove. Add `--show-diff` to see the full patch.
 
-To select a different revision or recover from unverifiable package provenance, pass `--revision` with a full Git SHA or its 12-character prefix. GRAIT fetches and verifies the selected package when needed. Use the same pin for preview and apply.
+For scripts, `grait upgrade --yes` displays and applies the plan without prompting. The transaction updates managed instructions, the validation workflow pin, and the installation record. It preserves the project-owned workflow configuration, CODEOWNERS, and text outside GRAIT-managed blocks. If a managed edit conflicts, restore the recorded managed content and move the customization outside its block before retrying.
+
+To select a different revision or recover from unverifiable package provenance, pass `--revision` with a full Git SHA or its 12-character prefix. GRAIT fetches and verifies the selected package when needed. Add `--plan` if you only want a preview. Use the same pin if you preview and then apply.
 
 ```sh
-GRAIT_UPGRADE_REVISION=FULL_TARGET_SHA
-grait upgrade --plan --revision "$GRAIT_UPGRADE_REVISION"
-grait upgrade --revision "$GRAIT_UPGRADE_REVISION"
+grait upgrade --revision FULL_TARGET_SHA
 ```
 
 If an upgrade was interrupted, retry with the package verified at the recorded target revision or pass that revision with `--revision`.
