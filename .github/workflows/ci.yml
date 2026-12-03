@@ -37,7 +37,7 @@ jobs:
           - run: npm run check
           - run: npm run format:check
           - run: npm run lint:md
-      - run: npm test
+          - run: npm test
   publish:
     name: Publish to GitHub Packages
     needs: validate
