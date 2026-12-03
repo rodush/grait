@@ -41,7 +41,7 @@ jobs:
   publish:
     name: Publish to GitHub Packages
     needs: validate
-    if: github.repository == 'rodush/grait' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.repository == 'rodush/grait' && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.validate.result == 'success'
     permissions:
       contents: read
       packages: write
@@ -65,7 +65,7 @@ jobs:
   publish-npm:
     name: Publish to npm
     needs: validate
-    if: github.repository == 'rodush/grait' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.repository == 'rodush/grait' && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.validate.result == 'success'
     permissions:
       contents: read
       id-token: write
