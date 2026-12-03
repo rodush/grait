@@ -125,7 +125,7 @@ test("source CI exposes stock npm script invocations to legacy migration", () =>
   );
   const invoked = new Set(
     Array.from(
-      commands.matchAll(/\bnpm[ \t]+run(?:-script)?[ \t]+([\w:.-]+)/g),
+      commands.join("\n").matchAll(/\bnpm[ \t]+run(?:-script)?[ \t]+([\w:.-]+)/g),
       ([, name]) => name,
     ),
   );
