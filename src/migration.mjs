@@ -252,14 +252,13 @@ async function migrationPlan({
   const candidates = [...removable.keys()];
   const references = await findReferences(candidates, [...replaced, ...candidates]);
   if (references.length && removable.has(legacyValidationWorkflow)) {
-    // The pinned validation workflow publishes the same required check name.
     const workflowReferences = await findReferences(
       [legacyValidationWorkflow],
       [...replaced, legacyValidationWorkflow],
     );
     if (workflowReferences.length)
       throw new Error(
-        `Update references to ${legacyValidationWorkflow} before migrating (${workflowReferences.join(", ")}). The pinned workflow replaces its required validation check.`,
+        `Update references to ${legacyValidationWorkflow} before migrating (${workflowReferences.join(", ")}). See the installation guide for the required-check transition.`,
       );
   }
   // Keep the whole tooling group when retained project code uses an entry point.

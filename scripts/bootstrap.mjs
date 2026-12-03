@@ -5,6 +5,7 @@ import { GitHub } from "./lib/github.mjs";
 import {
   repositoryRules,
   askSetupRules,
+  configurationValidationCheckName,
   repositorySettings,
   resolveActionsAppId,
   rulesetSetupLog,
@@ -364,8 +365,15 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
       const { enforcement } = await configureRepositoryRules({
         api,
         repo,
-        rules: repositoryRules(actors, statusAppId, values["release-app-id"], actionsAppId),
+        rules: repositoryRules(
+          actors,
+          statusAppId,
+          values["release-app-id"],
+          actionsAppId,
+          values["setup-root"] ? configurationValidationCheckName : undefined,
+        ),
         phase: "stage",
+        preserveActiveBranchRules: Boolean(values["setup-root"]),
         acknowledgeUnenforced: Boolean(values["acknowledge-unenforced-rules"]),
         ...(values["setup-root"]
           ? {
