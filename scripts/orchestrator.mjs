@@ -161,10 +161,11 @@ export async function orchestratorMain() {
         if (!/^[1-9]\d*$/.test(values.pr || "") || !Number.isSafeInteger(prNumber))
           throw new Error("Provide a positive --pr number for the correction");
         const pr = await context.api.request(`repos/${context.repo}/pulls/${prNumber}`);
+        const fixContext = { prNumber, issue: number, branch, head };
         if (values.ci) {
-          if (tdd.phase !== "review" || tdd.head !== head || state.fixPR)
+          if (!hasCurrentGreen(state, head) || state.fixPR)
             throw new Error("CI correction requires the previous Green handoff at this exact head");
-          await orchestrator.authorizeCiFix(pr, { prNumber, issue: number, branch, head });
+          await orchestrator.authorizeCiFix(pr, fixContext);
         } else {
           const { state: reviewState } = await orchestrator.ledger.load(pr.number);
           const decision = (await import("./lib/policy.mjs")).loopDecision(
@@ -179,10 +180,11 @@ export async function orchestratorMain() {
             !(pr.body || "").match(
               new RegExp(`\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\\s+#${number}\\b`, "i"),
             ) ||
-            !["fix", "rethink"].includes(decision.action) ||
             reviewState.paused ||
-            tdd.phase !== "review" ||
-            tdd.head !== head
+            !hasCurrentGreen(state, head) ||
+            state.fixPR ||
+            (!["fix", "rethink"].includes(decision.action) &&
+              !(await orchestrator.githubReviewAllowsFix(pr, fixContext, reviewState)))
           )
             throw new Error(
               "A new fix cycle needs an accepted current-head review and the previous Green handoff",
