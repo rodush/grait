@@ -81,38 +81,43 @@ export async function configureRepositoryRules({
   log = console.log,
 }) {
   if (!["stage", "activate"].includes(phase)) throw new Error("Invalid ruleset setup phase");
-  let expected = rules.map((rule) => ({
-    ...rule,
-    enforcement: phase === "stage" && rule.target === "branch" ? "disabled" : "active",
-  }));
-  let failure;
-  try {
-    const existingRules = await api.list(`repos/${repo}/rulesets`);
-    expected = expected.flatMap((rule) => {
-      const existing = existingRules.find(
-        (item) => item.name === rule.name && sameLogin(item.source, repo),
-      );
-      if (
-        preserveActiveBranchRules &&
-        phase === "stage" &&
-        rule.target === "branch" &&
-        existing?.enforcement === "active"
-      )
-        return [];
+  const staging = phase === "stage";
+  const preserveActive = staging && preserveActiveBranchRules;
+
+  /**
+   * Finds the named ruleset owned by this repository.
+   * @param {{name: string}} rule Desired ruleset.
+   * @param {Array<object>} existingRules Rulesets visible to this repository.
+   * @returns {object|undefined} Matching repository-owned ruleset.
+   */
+  const findRuleset = (rule, existingRules) =>
+    existingRules.find((item) => item.name === rule.name && sameLogin(item.source, repo));
+
+  /**
+   * Selects the rules to configure or verify and their expected enforcement.
+   * @param {Array<object>} existingRules Rulesets visible to this repository.
+   * @returns {Array<object>} Rules to reconcile for this phase.
+   */
+  const selectRules = (existingRules) =>
+    rules.flatMap((rule) => {
+      const existing = findRuleset(rule, existingRules);
+      const stagingBranch = staging && rule.target === "branch";
+      if (preserveActive && stagingBranch && existing?.enforcement === "active") return [];
       return [
         {
           ...rule,
-          enforcement:
-            phase === "stage" && rule.target === "branch"
-              ? existing?.enforcement || "disabled"
-              : "active",
+          enforcement: stagingBranch ? existing?.enforcement || "disabled" : "active",
         },
       ];
     });
+
+  let expected = selectRules([]);
+  let failure;
+  try {
+    const existingRules = await api.list(`repos/${repo}/rulesets`);
+    expected = selectRules(existingRules);
     for (const rule of expected) {
-      const existing = existingRules.find(
-        (item) => item.name === rule.name && sameLogin(item.source, repo),
-      );
+      const existing = findRuleset(rule, existingRules);
       if (!existing && phase === "activate") throw new Error("Missing staged ruleset");
       await api.request(
         existing ? `repos/${repo}/rulesets/${existing.id}` : `repos/${repo}/rulesets`,
@@ -138,10 +143,10 @@ export async function configureRepositoryRules({
     );
     log(`Manual configuration: https://github.com/${repo}/settings/rules`);
     log(
-      "Create or update each named ruleset using the exact JSON configuration below (import each object separately), including its enforcement setting. Branch rules remain staged until activation.",
+      preserveActive
+        ? "Keep existing active branch rulesets in place during staging. Use the branch ruleset JSON below only if that ruleset is missing or inactive. Create or update each tag ruleset using its JSON below."
+        : "Create or update each named ruleset using the exact JSON configuration below (import each object separately), including its enforcement setting. Branch rules remain staged until activation.",
     );
-    if (preserveActiveBranchRules && phase === "stage")
-      log("Keep existing active branch rules in place until the configuration PR is merged.");
     for (const rule of expected) log(JSON.stringify(rule, null, 2));
     log(
       "GitHub Free private repositories do not support rulesets through the API or settings UI. If unavailable, you may explicitly continue without verified GitHub enforcement; rulesets can be configured later on a supported plan. Other errors may require correcting permissions, configuration, or connectivity before retrying.",
@@ -161,10 +166,9 @@ export async function configureRepositoryRules({
       if (answer === "completed") {
         try {
           const existingRules = await api.list(`repos/${repo}/rulesets`);
+          if (preserveActive) expected = selectRules(existingRules);
           for (const rule of expected) {
-            const existing = existingRules.find(
-              (item) => item.name === rule.name && sameLogin(item.source, repo),
-            );
+            const existing = findRuleset(rule, existingRules);
             if (!existing) throw new Error("Missing manually configured ruleset");
             const actual = await api.request(`repos/${repo}/rulesets/${existing.id}`);
             if (!matches(actual, rule)) throw new Error("Manual ruleset configuration differs");
