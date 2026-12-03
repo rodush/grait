@@ -32,29 +32,11 @@ jobs:
           cache: npm
       - run: npm install --global npm@12.2.2 --ignore-scripts --min-release-age=3
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Run validation checks
-        shell: bash
-        run: |
-          # Keep npm invocations literal so legacy migration can identify the scripts.
-          declare -A checks=()
-          npm run bundle:check &
-          checks[$!]=bundle:check
-          npm run check &
-          checks[$!]=check
-          npm run format:check &
-          checks[$!]=format:check
-          npm run lint:md &
-          checks[$!]=lint:md
-
-          # A bare wait can succeed even when a background check fails.
-          status=0
-          for pid in "${!checks[@]}"; do
-            if ! wait "$pid"; then
-              echo "::error::npm run ${checks[$pid]} failed"
-              status=1
-            fi
-          done
-          exit "$status"
+      - parallel:
+          - run: npm run bundle:check
+          - run: npm run check
+          - run: npm run format:check
+          - run: npm run lint:md
       - run: npm test
   publish:
     name: Publish to GitHub Packages
