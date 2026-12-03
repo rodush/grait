@@ -23,6 +23,10 @@ To add a new source path outside the development scope, update `developmentWrite
 
 For a source PR that changes `.github/workflows/`, run independent Green for the exact commit before pushing. `grait github push` uses the configured `GH_TOKEN` with workflow write access for that claimed branch. The Writer App opens the PR and handles other branch pushes. The orchestrator reads `sourceCi.requiredChecks` from the trusted default branch when the controller is `rodush/grait` and that config declares `developmentWriteScope`. Other repositories opt in using their own `ci.requiredChecks`. The separate Reviewer App publishes the review after GitHub Actions reports both `Template validation` and `Candidate validation` on the current PR head. `Template validation` validates GitHub's PR merge commit. `Candidate validation` validates the exact PR head. Pushes and manual runs use `Branch validation`. All three run the full suite and repository checks. See [publishing operations](operations.md#tester-first-implementation-and-publishing).
 
+Each source validation job installs dependencies once on one runner. GitHub Actions runs bundle freshness, repository policy, formatting, Markdown lint, and `npm test` in a native `parallel` group and waits for all five steps to succeed. The test suite runs up to three test files in isolated processes to limit CPU contention. Literal npm commands let legacy migration identify the scripts invoked by source CI. On canonical `main` pushes, both registry jobs wait for all validation to succeed.
+
+The installed GRAIT workflow uses one validation command after checkout and runtime setup. Application CI remains configured in the adopting repository.
+
 ## Runtime and commands
 
 GRAIT tooling uses Node.js 24 and the npm version recorded in its tooling `package.json`. This runtime supports the automation; the application may use any language. `.npmrc` keeps dependency install scripts disabled and requires package maturity.

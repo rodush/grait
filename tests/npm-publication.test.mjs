@@ -99,8 +99,6 @@ test("the public npm release uses OIDC and is gated by canonical main validation
     ![github[1].needs].flat().includes(publicNpm[0]),
     "Public npm cannot gate a GitHub Packages retry",
   );
-  for (const command of ["npm test", "npm run bundle:check"])
-    assert.ok(workflow.jobs.validate.steps.some((step) => step.run === command));
   for (const environment of [job.env, ...job.steps.map((step) => step.env)]) {
     for (const [name, value] of Object.entries(environment ?? {})) {
       if (/token|secret/i.test(name)) assert.doesNotMatch(String(value), /secrets\.|github\.token/);

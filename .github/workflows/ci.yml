@@ -32,15 +32,16 @@ jobs:
           cache: npm
       - run: npm install --global npm@12.2.2 --ignore-scripts --min-release-age=3
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: npm run bundle:check
-      - run: npm run check
-      - run: npm test
-      - run: npm run format:check
-      - run: npm run lint:md
+      - parallel:
+          - run: npm run bundle:check
+          - run: npm run check
+          - run: npm run format:check
+          - run: npm run lint:md
+          - run: npm test
   publish:
     name: Publish to GitHub Packages
     needs: validate
-    if: github.repository == 'rodush/grait' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.repository == 'rodush/grait' && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.validate.result == 'success'
     permissions:
       contents: read
       packages: write
@@ -64,7 +65,7 @@ jobs:
   publish-npm:
     name: Publish to npm
     needs: validate
-    if: github.repository == 'rodush/grait' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.repository == 'rodush/grait' && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.validate.result == 'success'
     permissions:
       contents: read
       id-token: write
