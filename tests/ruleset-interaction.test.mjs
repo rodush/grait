@@ -78,6 +78,30 @@ test("completed manually verifies complete canonical rules read-only in staging 
   }
 });
 
+test("packaged staging verifies manual setup while preserving a previously active delivery ruleset", async () => {
+  const f = scenario({
+    phase: "stage",
+    mutate: (actual) => {
+      actual[0].enforcement = "active";
+    },
+  });
+
+  const result = await f.run({ preserveActiveBranchRules: true }).catch((error) => {
+    if (error.code !== "RULESET_SETUP_PENDING") throw error;
+    return { enforcement: "pending" };
+  });
+
+  assert.deepEqual(result, { enforcement: "staged" });
+  assert.equal(f.questions.length, 1);
+  assert.equal(f.writes(), 0);
+  for (let id = 2; id <= rules.length; id++)
+    assert.ok(
+      f.calls.some(
+        ({ path, method }) => method === "GET" && path === `repos/${repo}/rulesets/${id}`,
+      ),
+    );
+});
+
 test("manual verification after a partial write never performs additional rule writes", async () => {
   const f = scenario({ failedWrite: true });
   assert.deepEqual(await f.run(), { enforcement: "active" });
