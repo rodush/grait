@@ -7,6 +7,8 @@ description: Implement an orchestrator-claimed GitHub issue in its assigned loca
 
 Read AGENTS.md, docs/coding-guidelines.md, docs/workflow.md, and docs/tdd.md. Verify the orchestrator's accepted claim, exact committed handoff SHA, and exclusive ownership of the assigned issue worktree. A delegated subtask inherits its parent claim; it never acquires another story slot. Do not move Project Status manually.
 
+Use the assignment as your starting context in a fresh session. Read the relevant sections and production paths with targeted searches and bounded excerpts. Apply both repository policy and the inherited worktree permissions. Use direct patches for ordinary edits and scripts for repeatable bulk transformations.
+
 Implement the acceptance criteria within allowed production paths. Tester and implementer share the SAME issue worktree and branch sequentially; never branch from default during handoff or write concurrently. Return committed changes, changed paths, and actual validation evidence. Publish only through the configured writer identity. Humans merge and release.
 
 ## Completion and publication

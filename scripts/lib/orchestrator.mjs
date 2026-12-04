@@ -1058,9 +1058,10 @@ export class LocalOrchestrator {
   /**
    * Reserves the issue as In Progress after checking readiness and capacity.
    * @param {number} number - The issue number.
-   * @returns {Promise<object>} The recorded claim.
+   * @param {{includeIssue: boolean}} [options] Include the verified issue snapshot in the result.
+   * @returns {Promise<object>} The recorded claim or the claim and issue snapshot.
    */
-  async claim(number) {
+  async claim(number, { includeIssue = false } = {}) {
     const issue = await this.issue(number);
     const { state } = await this.ledger.load(number);
     this.checkState(state);
@@ -1071,7 +1072,7 @@ export class LocalOrchestrator {
       if (![this.config.statuses.inProgress, this.config.statuses.review].includes(item.status))
         throw new Error("Recorded claim and Project status disagree; reconcile before retrying");
       await this.store?.prepareIssueArtifacts?.(number);
-      return state.claim;
+      return includeIssue ? { claim: state.claim, issue } : state.claim;
     }
     if (item.status !== this.config.statuses.ready)
       throw new Error("Only Ready issues can be claimed");
@@ -1093,7 +1094,7 @@ export class LocalOrchestrator {
     };
     delete state.pendingClaim;
     await this.ledger.save(number);
-    return state.claim;
+    return includeIssue ? { claim: state.claim, issue } : state.claim;
   }
 
   /**

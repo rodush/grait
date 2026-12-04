@@ -1,6 +1,6 @@
 {
   "name": "@rodush/grait",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -17,6 +17,7 @@
   },
   "scripts": {
     "check": "node scripts/check.mjs && node scripts/harnesses.mjs --check",
+    "validate:local": "node scripts/validate-local.mjs",
     "harness:generate": "node scripts/harnesses.mjs",
     "harness:check": "node scripts/harnesses.mjs --check",
     "test": "node --test --test-isolation=process --test-concurrency=3 tests/*.test.mjs",
