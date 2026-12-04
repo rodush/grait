@@ -51,12 +51,13 @@ export async function orchestratorMain() {
       reason: { type: "string" },
       "setup-review": { type: "boolean" },
       ci: { type: "boolean" },
+      "release-assignment": { type: "string" },
     },
   });
   const task = positionals[0] || "start";
   if (values.help) {
     console.log(
-      "Local GRAIT orchestrator\n\nstart                         Launch the native subscription-backed harness\nready --issue N --file JSON    Accept current triage against native blockers\nrescope --issue N --file JSON  Accept changed scope for an In Progress claim\nclaim --issue N                Reserve one of five Project story slots\nworktree --issue N             Prepare/reuse the claimed issue branch\nworker --issue N --role test|implement|fix  Launch a native session at that worktree\nverify --issue N --phase red|green [--expected FILE]  Verify committed snapshots and hand off\nhandoff --issue N --reason TEXT   Return test ownership for a correction\nnext --issue N --pr N [--ci]   Start a review-driven fix or recover from required CI failure\nready-pr --pr N                Mark the exact Green head ready for review\nreview --pr N --file JSON      Publish exact-head review using the reviewer App\nsync --pr N                   Update Project status; Done requires a merged PR\nstatus                        Show the Project queue\n\nUse one orchestrator host per Project. See docs/operations.md.",
+      "Local GRAIT orchestrator\n\nstart                         Launch the native subscription-backed harness\nready --issue N --file JSON    Accept current triage against native blockers\nrescope --issue N --file JSON  Accept changed scope for an In Progress claim\nclaim --issue N                Reserve one of five Project story slots\nworktree --issue N             Prepare/reuse the claimed issue branch\nworker --issue N --role test|implement|fix  Launch a native session at that worktree\nverify --issue N --phase red|green [--expected FILE]  Verify committed snapshots and hand off\nhandoff --issue N --reason TEXT   Return test ownership for a correction\nnext --issue N --pr N [--ci]   Start a review-driven fix or recover from required CI failure\nready-pr --pr N                Mark the exact Green head ready for review\nresume-review --pr N [--release-assignment ID]  Refresh stale Green and reserve a review\nreview --pr N --file JSON      Publish exact-head review using the reviewer App\nsync --pr N                   Update Project status; Done requires a merged PR\nstatus                        Show the Project queue\n\nUse one orchestrator host per Project. See docs/operations.md.",
     );
     return;
   }
@@ -73,6 +74,7 @@ export async function orchestratorMain() {
       "next",
       "ready-pr",
       "review",
+      "resume-review",
       "sync",
       "status",
     ].includes(task)
@@ -80,6 +82,8 @@ export async function orchestratorMain() {
     throw new Error("Unknown orchestrator operation; use --help");
   if (values.ci && (task !== "next" || !values.issue))
     throw new Error("Use --ci only with next --issue N --pr N");
+  if (values["release-assignment"] !== undefined && task !== "resume-review")
+    throw new Error("Use --release-assignment only with resume-review --pr N");
   if (task === "start") {
     const context = await localContext();
     try {
@@ -118,7 +122,12 @@ export async function orchestratorMain() {
     );
   if (task === "rescope" && (!values.issue || values.pr || !values.file))
     throw new Error("Use rescope --issue N --file with the current ready triage JSON");
+  if (task === "resume-review" && (!values.pr || values.issue))
+    throw new Error("Use resume-review --pr N");
+  const review =
+    task === "review" && values.file ? JSON.parse(await readFile(values.file, "utf8")) : undefined;
   const context = await localContext({
+    trustedConfig: task === "resume-review" || review?.assignment !== undefined,
     reviewer: task === "review",
     setupReview: values["setup-review"],
   });
@@ -126,16 +135,36 @@ export async function orchestratorMain() {
   try {
     const orchestrator = new LocalOrchestrator(context);
     let result;
-    if (task === "status")
-      result = context.project.items.map((item) => ({
-        repository: item.content?.repository?.nameWithOwner,
-        issue: item.content?.number,
-        title: item.content?.title,
-        status: item.status,
-      }));
-    else if (["ready", "rescope", "review"].includes(task)) {
+    if (task === "status") {
+      const recoveries = await orchestrator.reviewRecoveries();
+      result = context.project.items.map((item) => {
+        const repository = item.content?.repository?.nameWithOwner;
+        const issue = item.content?.number;
+        const reviewRecovery =
+          !item.isArchived &&
+          item.status === context.config.statuses.review &&
+          item.content?.__typename === "Issue" &&
+          repository?.toLowerCase() === context.repo.toLowerCase() &&
+          recoveries.get(issue);
+        return {
+          repository,
+          issue,
+          title: item.content?.title,
+          status: item.status,
+          ...(reviewRecovery && { reviewRecovery }),
+        };
+      });
+    } else if (task === "resume-review") {
+      result =
+        values["release-assignment"] === undefined
+          ? await orchestrator.resumeReview(number)
+          : await orchestrator.releaseReview(number, values["release-assignment"]);
+    } else if (["ready", "rescope", "review"].includes(task)) {
       if (!values.file) throw new Error("Provide --file with the triage assessment or review JSON");
-      result = await orchestrator[task](number, JSON.parse(await readFile(values.file, "utf8")));
+      result = await orchestrator[task](
+        number,
+        task === "review" ? review : JSON.parse(await readFile(values.file, "utf8")),
+      );
     } else if (["verify", "handoff", "next"].includes(task)) {
       await orchestrator.claim(number);
       const { state } = await orchestrator.ledger.load(number);

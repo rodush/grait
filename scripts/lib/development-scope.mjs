@@ -8,26 +8,29 @@ const configPath = "workflow.config.json";
  * Loads the trusted source-repository development configuration.
  * @param {object} config Local repository configuration.
  * @param {{request: function(string):Promise.<object>}} api GitHub API client.
+ * @param {{trustedConfig: boolean=}} [options] Load adopter policy from its default branch as well.
  * @returns {Promise<{config: object, development: boolean}>} Validated configuration and source-development mode.
  */
-export async function repositoryDevelopmentConfig(config, api) {
-  if (!sameLogin(config.controllerRepository, sourceRepository))
-    return { config, development: false };
+export async function repositoryDevelopmentConfig(config, api, { trustedConfig = false } = {}) {
+  const { controllerRepository: repository } = config;
+  const source = sameLogin(repository, sourceRepository);
+  if (!source && !trustedConfig) return { config, development: false };
+  const trustedBranch = source ? "the GRAIT default branch" : "the repository default branch";
 
   // The Contents API uses the repository's default branch when no ref is supplied.
   let file;
   try {
-    file = await api.request(`repos/${sourceRepository}/contents/${configPath}`);
+    file = await api.request(`repos/${repository}/contents/${configPath}`);
   } catch (error) {
     if (error?.status === 404)
-      throw new Error(`Missing trusted ${configPath} on the GRAIT default branch`, {
+      throw new Error(`Missing trusted ${configPath} on ${trustedBranch}`, {
         cause: error,
       });
     throw error;
   }
 
   if (file?.type !== "file" || file.encoding !== "base64" || typeof file.content !== "string")
-    throw new Error(`Cannot read ${configPath} from the GRAIT default branch`);
+    throw new Error(`Cannot read ${configPath} from ${trustedBranch}`);
 
   try {
     const content = file.content.replace(/\r?\n/g, "");
@@ -36,11 +39,13 @@ export async function repositoryDevelopmentConfig(config, api) {
     const trusted = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     if (!trusted || typeof trusted !== "object" || Array.isArray(trusted))
       throw new Error("Expected repository configuration");
-    if (!sameLogin(trusted.controllerRepository, sourceRepository))
-      throw new Error("Trusted configuration must identify the GRAIT source repository");
+    if (!sameLogin(trusted.controllerRepository, repository))
+      throw new Error(
+        `Trusted configuration must identify ${source ? "the GRAIT source repository" : "the controller repository"}`,
+      );
     validateConfig(trusted);
-    assertApplicationRunner(trusted.tdd?.runner);
-    if (!Object.hasOwn(trusted, "developmentWriteScope"))
+    if (source) assertApplicationRunner(trusted.tdd?.runner);
+    if (!source || !Object.hasOwn(trusted, "developmentWriteScope"))
       return { config: trusted, development: false };
 
     const { allowedWritePaths, protectedPaths } = trusted.developmentWriteScope ?? {};
@@ -68,6 +73,6 @@ export async function repositoryDevelopmentConfig(config, api) {
       development: true,
     };
   } catch (cause) {
-    throw new Error(`Invalid trusted ${configPath} on the GRAIT default branch`, { cause });
+    throw new Error(`Invalid trusted ${configPath} on ${trustedBranch}`, { cause });
   }
 }

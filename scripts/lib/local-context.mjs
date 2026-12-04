@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { repositoryDevelopmentConfig } from "./development-scope.mjs";
 import { GitHub } from "./github.mjs";
 import { Project } from "./project.mjs";
-import { validateConfig } from "./policy.mjs";
+import { sameLogin, validateConfig } from "./policy.mjs";
 import {
   assertPublishingBindings,
   humanToken,
@@ -13,10 +13,14 @@ import { SetupState } from "./setup-state.mjs";
 
 /**
  * Loads the local repository and workflow context.
- * @param {{reviewer: boolean=, setupReview: boolean=}} [options] Select reviewer identity or staged setup review.
+ * @param {{reviewer: boolean=, setupReview: boolean=, trustedConfig: boolean=}} [options] Select reviewer identity or staged setup review.
  * @returns {Promise<{config: object, development: boolean, repo: string, api: GitHub, humanApi: GitHub, project: Project, writer: string, reviewer: string|undefined, writerId: number, reviewerId: number, reviewerApi: GitHub|undefined, store: SetupState}>} Validated local repository and workflow context.
  */
-export async function localContext({ reviewer = false, setupReview = false } = {}) {
+export async function localContext({
+  reviewer = false,
+  setupReview = false,
+  trustedConfig = false,
+} = {}) {
   const repositoryConfig = validateConfig(
     JSON.parse(await readFile("workflow.config.json", "utf8")),
   );
@@ -29,7 +33,9 @@ export async function localContext({ reviewer = false, setupReview = false } = {
   await store.acquire();
   try {
     const humanApi = new GitHub(await humanToken());
-    const { config, development } = await repositoryDevelopmentConfig(repositoryConfig, humanApi);
+    const { config, development } = await repositoryDevelopmentConfig(repositoryConfig, humanApi, {
+      trustedConfig,
+    });
     if (setupReview) {
       const actor = await humanApi.request("user");
       if (
@@ -62,6 +68,17 @@ export async function localContext({ reviewer = false, setupReview = false } = {
           role: "reviewer",
         })
       : undefined;
+    /**
+     * Refreshes the live repository and Project gates during a long review recovery.
+     * @returns {Promise<void>} Resolves while local automation remains enabled and bound.
+     */
+    const refreshReviewControls = async () => {
+      const variable = await humanApi.request(`repos/${repo}/actions/variables/AUTOMATION_ENABLED`);
+      if (variable.value !== "true") throw new Error("Repository automation is paused");
+      await project.load();
+      if (!sameLogin(project.controller, repo))
+        throw new Error("Repository and Project must remain bound to this orchestrator");
+    };
     return {
       config,
       development,
@@ -75,6 +92,7 @@ export async function localContext({ reviewer = false, setupReview = false } = {
       reviewerId: state.apps.reviewer.botUserId,
       reviewerApi: reviewerIdentity ? new GitHub(reviewerIdentity.token) : undefined,
       store,
+      refreshReviewControls,
     };
   } catch (error) {
     await store.release();

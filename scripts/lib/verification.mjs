@@ -2,7 +2,7 @@ import { lstat, mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, matchesGlob } from "node:path";
 import { packageResource, bundledRuntime, runtimeFile } from "./runtime-resources.mjs";
-import { command } from "./setup-process.mjs";
+import { command, withoutCredentials } from "./setup-process.mjs";
 import { isTestPath, validateEvidence } from "./tdd.mjs";
 
 /**
@@ -50,11 +50,11 @@ export function assertApplicationRunner(runner) {
  * @returns {Promise<string[]>} Changed test files selected for focused verification.
  * @throws {Error} If no accepted test files were changed at the Red head.
  */
-export async function selectTestFiles({ root, baseline, redHead, config }) {
-  const { stdout } = await command(
+export async function selectTestFiles({ root, baseline, redHead, config, git = command }) {
+  const { stdout } = await git(
     "git",
     ["diff", "--no-renames", "--diff-filter=ACMT", "--name-only", "-z", baseline, redHead],
-    { cwd: root },
+    { cwd: root, env: { ...withoutCredentials(), GIT_NO_REPLACE_OBJECTS: "1" } },
   );
   const patterns = config.tdd.runner.filePatterns;
   const files = stdout
@@ -131,7 +131,10 @@ export async function verifyCommits({
       const cwd = join(temporary, name);
       await mkdir(cwd);
       const archive = join(temporary, `${name}.tar`);
-      await command("git", ["archive", "--format=tar", `--output=${archive}`, sha], { cwd: root });
+      await command("git", ["archive", "--format=tar", `--output=${archive}`, sha], {
+        cwd: root,
+        env: { ...withoutCredentials(), GIT_NO_REPLACE_OBJECTS: "1" },
+      });
       await command("tar", ["-xf", archive, "-C", cwd]);
       const selected = focused
         ? await snapshotTestFiles(cwd, testFiles, phase === "red" && name === "baseline")

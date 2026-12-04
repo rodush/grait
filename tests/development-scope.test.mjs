@@ -112,6 +112,47 @@ test("an adopting repository keeps its own write scope even with a copied develo
   );
 });
 
+test("trusted adopter policy loads with only write scopes for a TDD exemption", async () => {
+  const trusted = {
+    ...baseConfig,
+    controllerRepository: "example/project",
+    allowedWritePaths: ["docs/public/**"],
+    protectedPaths: ["docs/policy.md"],
+    tdd: {
+      implementationPaths: ["docs/public/**"],
+      profiles: baseConfig.tdd.profiles,
+    },
+  };
+  const local = {
+    ...trusted,
+    protectedPaths: [],
+    tdd: { ...trusted.tdd, runner: { command: ["local-test-runner"] } },
+  };
+  let requestedPath;
+  let resolved;
+  await assert.doesNotReject(async () => {
+    resolved = await repositoryDevelopmentConfig(
+      local,
+      {
+        request(path) {
+          requestedPath = path;
+          return repositoryFile(trusted);
+        },
+      },
+      { trustedConfig: true },
+    );
+  });
+
+  assert.equal(requestedPath, "repos/example/project/contents/workflow.config.json");
+  assert.deepEqual(resolved, { config: trusted, development: false });
+  assert.doesNotThrow(() =>
+    assertRoleChanges([{ filename: "docs/public/guide.md" }], "implementer", resolved.config),
+  );
+  assert.throws(() =>
+    assertRoleChanges([{ filename: "docs/policy.md" }], "implementer", resolved.config),
+  );
+});
+
 test("a missing canonical default branch configuration stops policy resolution", async () => {
   await assert.rejects(
     repositoryDevelopmentConfig(baseConfig, {
@@ -171,6 +212,7 @@ test("invalid source development policies do not grant write scope", async () =>
     repositoryFile("{"),
     repositoryFile(invalidConfig),
     repositoryFile({ ...baseConfig, schemaVersion: 1 }),
+    repositoryFile({ ...baseConfig, tdd: { ...baseConfig.tdd, runner: undefined } }),
   ])
     await assert.rejects(repositoryDevelopmentConfig(baseConfig, { request: () => response }), {
       name: /Error$/,
