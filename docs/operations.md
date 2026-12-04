@@ -155,6 +155,8 @@ If the head advances during review, the old report cannot approve the new head. 
 
 ### Follow-up conversation and resolution
 
+Use the [decision handoff protocol](worktrees.md#record-decisions-before-handoff) to carry material decisions from parent chat and role conversations into the linked GitHub issue or PR. Include links to that record in the next assignment.
+
 Read reviews and inline comments from GitHub, for example:
 
 ```sh

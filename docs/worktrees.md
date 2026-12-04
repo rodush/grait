@@ -18,6 +18,14 @@ The tester starts from the accepted base and changes only configured test paths.
 
 Each handoff records issue, role, shared worktree path, branch, base SHA, resulting commit SHA, changed files, acceptance-criteria digest, validation evidence, and next owner. The coordinator checks scope, ancestry, evidence, and that the branch still matches the recorded head before authorizing the next role. If it advanced unexpectedly, stop and reconcile rather than force-pushing. Neither role may bypass its file boundary to complete the other’s work.
 
+## Record decisions before handoff
+
+The role handing over work records decisions that affect scope, implementation, validation, or the next action before releasing ownership. Summarize relevant decisions from parent chat or conversations between roles in a comment on the linked GitHub issue. Use the PR conversation for decisions about an open PR, and reply in the original thread for an inline finding. If a decision supersedes an earlier one, link to it and explain what changed.
+
+Keep each update concise. Record the decision and its reason, the relevant commit and verification evidence, and any open question or next action. Use the configured publishing identity and share only information appropriate for the repository audience. Respect the TDD boundary when sharing evidence.
+
+The coordinator includes links to the relevant issue comments and PR threads in the next assignment. Before acting, the receiving role reads those links and checks the latest discussion for superseding decisions. If a material decision is missing or unclear, ask the coordinator or maintainer to clarify it before acting on it.
+
 ## Native harness execution
 
 All roles run on the user host. Native triage/review may use temporary independent worktrees. Tester and implementer instead use the existing shared issue worktree at its recorded head; a fresh default-branch worktree is not an implementation handoff. `npm run orchestrator -- worktree --issue N` prepares/reuses the branch; `npm run orchestrator -- worker --issue N --role test|implement|fix` launches an official native session there. The orchestrator may delegate natively with the same explicit absolute path and ownership contract.
