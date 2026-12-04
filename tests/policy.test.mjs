@@ -239,11 +239,8 @@ test("repository rules let humans squash-merge when the delivery gates pass", ()
     assert.equal(rule.enforcement, "active");
   }
   assert.deepEqual(
-    releaseRules.map(({ name, rules }) => [name, rules.map(({ type }) => type)]),
-    [
-      ["Release tag creation", ["creation"]],
-      ["Immutable release tags", ["update", "deletion"]],
-    ],
+    releaseRules.map(({ name, rules }) => [name, rules.map(({ type }) => type).sort()]),
+    [["Release tag protections", ["creation", "deletion", "update"]]],
   );
 });
 

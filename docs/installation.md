@@ -305,7 +305,11 @@ The legacy setup can publish its own configuration commit through the writer App
 
 ## Ruleset configuration fallback
 
-Setup and activation manage **Required delivery gates**, **Release tag creation**, and **Immutable release tags**. The delivery gates require agent review, CI, CODEOWNERS approval, conversation resolution, and squash merges. The reviewer App posts the agent review. Human code owners approve and maintainers merge.
+Setup and activation manage **Required delivery gates** and **Release tag protections**. The delivery gates require agent review, CI, CODEOWNERS approval, conversation resolution, and squash merges. The reviewer App posts the agent review. Human code owners approve and maintainers merge.
+
+**Release tag protections** actively restricts creation, updates, and deletion of `v*` tags during setup and after activation. All three restrictions share one bypass for the configured release App or, if no release App is configured, the designated human operators.
+
+On an existing installation, setup or activation applies and verifies the consolidated release ruleset before removing the legacy **Release tag creation** and **Immutable release tags** rulesets with the original GRAIT policies. If you configure a migration manually, make **Release tag protections** active and confirm its target, rules, and bypass actors before removing the two legacy rulesets.
 
 Packaged setup stages **Required delivery gates** with the installed configuration check for fresh repositories. When this ruleset already enforces checks, packaged setup leaves it active for the configuration PR. Activation uses the job name from the installed workflow verified on the default branch. For older check names, follow the [required-check transition](#switch-to-the-grait-configuration-validation-check).
 

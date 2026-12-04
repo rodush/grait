@@ -34,12 +34,9 @@ const variables = [
   { name: "REVIEW_APP_ID", value: "200" },
   { name: "REVIEW_BOT_USER_ID", value: "20001" },
 ];
-const rules = [
-  "Required delivery gates",
-  "Human merge authority",
-  "Release tag creation",
-  "Immutable release tags",
-].map((name, index) => ({ id: index + 1, name, source: "acme/service", enforcement: "disabled" }));
+const rules = ["Required delivery gates", "Human merge authority", "Release tag protections"].map(
+  (name, index) => ({ id: index + 1, name, source: "acme/service", enforcement: "disabled" }),
+);
 const args = ["--repo", "acme/service", "--yes", "--no-browser"];
 
 async function fixture(t, changes = {}) {

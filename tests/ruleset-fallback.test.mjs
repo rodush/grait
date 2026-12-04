@@ -34,12 +34,9 @@ const variables = [
   { name: "REVIEW_APP_ID", value: "200" },
   { name: "REVIEW_BOT_USER_ID", value: "20001" },
 ];
-const rules = [
-  "Required delivery gates",
-  "Human merge authority",
-  "Release tag creation",
-  "Immutable release tags",
-].map((name, index) => ({ id: index + 1, name, source: "acme/service", enforcement: "disabled" }));
+const rules = ["Required delivery gates", "Human merge authority", "Release tag protections"].map(
+  (name, index) => ({ id: index + 1, name, source: "acme/service", enforcement: "disabled" }),
+);
 
 async function fixture(t, overrides = {}) {
   const f = await setupFixture({
@@ -88,7 +85,7 @@ function assertGuidance(output) {
   assert.match(output, /--acknowledge-unenforced-rules/);
   assert.match(output, /human/i);
   assert.match(output, /approv|merge/i);
-  for (const name of ["Required delivery gates", "Release tag creation", "Immutable release tags"])
+  for (const name of ["Required delivery gates", "Release tag protections"])
     assert.ok(output.includes(`"name": "${name}"`));
   for (const expected of [
     '"required_approving_review_count": 1',
