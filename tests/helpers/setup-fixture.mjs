@@ -471,8 +471,9 @@ if (command === "npm") {
     const prefix = prefixArg ? prefixArg.slice("--prefix=".length)
       : prefixIndex === -1 ? process.cwd() : args[prefixIndex + 1];
     const packageRoot = join(prefix, "node_modules", "@rodush", "grait");
-    mkdirSync(packageRoot, { recursive: true });
+    mkdirSync(join(packageRoot, "dist"), { recursive: true });
     writeFileSync(join(packageRoot, "package.json"), JSON.stringify({ ...installedManifest, graitSourceRevision: state.installedRevision }));
+    writeFileSync(join(packageRoot, "dist/cli.mjs"), readFileSync(state.runningCLI));
   }
   process.stdout.write("Local tooling check completed\\n");
   process.exit(0);
