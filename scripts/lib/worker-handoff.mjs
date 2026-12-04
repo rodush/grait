@@ -61,7 +61,7 @@ export function workerHandoff({ assignment, config, issue, state, skill }) {
     `Apply the grait-${role} skill at ${skill}.`,
     roleTasks[role],
     `Repository: ${repo}`,
-    `Issue: #${number} https://github.com/${repo}/issues/${number}`,
+    `Assignment for claimed issue #${number} https://github.com/${repo}/issues/${number}`,
     `Role: ${role} (exclusive ${owner} ownership)`,
     `Worktree: ${worktree}`,
     `Branch: ${branch}`,
