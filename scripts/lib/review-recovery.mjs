@@ -86,22 +86,43 @@ async function reviewChangedPaths(run, from, to) {
 /**
  * Extracts all paths involved in replay conflicts, including directory conflicts
  * that Git reports only in its structured messages.
- * @param {string[]} fields NUL-terminated fields after the replay tree ID.
+ * @param {string[]} fields Fields after the replay tree ID, split on NUL.
  * @returns {Set<string>} Paths involved in a conflict.
  */
 function replayConflictPaths(fields) {
   const separator = fields.indexOf("");
-  if (separator === -1 || fields.at(-1) !== "") throw new Error("Missing Git conflict records");
+  if (separator === -1) throw new Error("Missing Git conflict records");
   const paths = new Set(fields.slice(0, separator));
-  for (let index = separator + 1; index < fields.length - 1;) {
-    const pathCount = Number(fields[index++]);
+  const trailerIndex = fields.length - 1;
+  let submoduleConflict = false;
+  for (let index = separator + 1; index < trailerIndex;) {
+    const countField = fields[index++];
+    const pathCount = Number(countField);
     const typeIndex = index + pathCount;
-    if (!Number.isSafeInteger(pathCount) || pathCount < 1 || typeIndex + 2 >= fields.length)
+    if (
+      !/^[1-9][0-9]*$/.test(countField) ||
+      !Number.isSafeInteger(pathCount) ||
+      typeIndex + 1 >= trailerIndex
+    )
       throw new Error("Invalid Git conflict record");
-    if (fields[typeIndex] !== "Auto-merging")
-      for (const path of fields.slice(index, typeIndex)) paths.add(path);
+    const type = fields[typeIndex];
+    const recordPaths = fields.slice(index, typeIndex);
+    if (!type || recordPaths.includes("")) throw new Error("Invalid Git conflict record");
+    if (type !== "Auto-merging") for (const path of recordPaths) paths.add(path);
+    if (/^CONFLICT \(submodule[ )]/.test(type)) submoduleConflict = true;
     index = typeIndex + 2;
   }
+  // Older Git appends an unframed submodule advisory after all structured records.
+  const trailer = fields[trailerIndex];
+  if (
+    trailer &&
+    (!submoduleConflict ||
+      !/^Recursive merging with submodules currently only supports trivial cases\.\r?\n/.test(
+        trailer,
+      ) ||
+      !/ - commit the resulting index in the superproject\r?\n$/.test(trailer))
+  )
+    throw new Error("Unexpected output after Git conflict records");
   if (!paths.size) throw new Error("Git did not identify the conflicted paths");
   return paths;
 }
@@ -176,6 +197,7 @@ async function assertMergedTestProvenance({ git, run, merges, config, protectedT
     ...(process.env.SystemRoot && { SystemRoot: process.env.SystemRoot }),
     HOME: scratch,
     XDG_CONFIG_HOME: scratch,
+    LC_ALL: "C",
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_ATTR_NOSYSTEM: "1",
     GIT_NO_REPLACE_OBJECTS: "1",
