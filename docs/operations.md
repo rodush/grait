@@ -141,7 +141,13 @@ The publisher uses the reviewer App, verifies the actual GitHub review identity/
 grait orchestrator resume-review --pr 456
 ```
 
-Recovery uses the repository's trusted default-branch policy. It compares the PR-specific delta with the trusted base and checks the current issue scope against the accepted triage. The previous Green head must be on the candidate's first-parent history. Other merge parents must come from the trusted default branch. The candidate must preserve the accepted tests and stay within the previous PR's implementation paths and current write scope. In-scope Markdown, reStructuredText, AsciiDoc, and Org documentation paths may be added. If ancestry is ambiguous, tests change, scope is unclear, or verification fails, recovery reports the blocker. Reconcile it with the maintainer or arrange a fresh tester handoff before resuming.
+Recovery uses the repository's trusted default-branch policy. It compares the PR-specific delta with the trusted base and checks the current issue scope against the accepted triage.
+
+For TDD claims, the previous Green head must be on the candidate's first-parent history. Recovery checks each later commit on that history. Each merge must have exactly two parents, with the second parent reachable from the verified default branch and a unique merge base. Recovery accepts changes inherited through a trusted merge when the test and fixture paths merge cleanly and their committed contents, modes, and presence match Git's replay.
+
+Replay needs Git 2.41 or newer and uses the first parent's attributes with Git's built-in drivers. When the parents differ in tracked `.gitattributes` files, the test paths must also merge cleanly and match the committed result under the trusted upstream parent's attributes. A direct test edit, a new PR-specific test path, a test conflict, or a mismatch under either replay requires reconciliation with a fresh tester handoff. If Git cannot prove the merge or its ancestry, reconcile the reported commit with the maintainer before resuming.
+
+The candidate for a TDD claim must stay within the previous PR's implementation paths and current write scope. In-scope Markdown, reStructuredText, AsciiDoc, and Org documentation paths may be added. Resolutions on other paths still go through scope checks, verification, and review.
 
 For a TDD claim, the command reruns the accepted Red and candidate snapshots and records fresh Green only for the verified revision. For a TDD exemption, recovery checks the exact PR-specific paths against the implementation write boundaries before the CI gate. Required checks are rechecked after reserving a reviewer. `wait-ci` leaves the claim in Review and releases any unused reservation. Rerun after CI changes. If a required check fails on fresh Green, the existing `next --ci` correction path applies.
 
