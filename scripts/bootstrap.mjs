@@ -74,7 +74,7 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
     repositorySettings,
     rulesets: [
       "Required delivery gates (staged disabled until activation)",
-      "Release tag protections (active immediately)",
+      "Release tag protections (active immediately, with creation and immutability rules for writers without bypass)",
     ],
     releaseEnvironment:
       "Selected human maintainers approve releases; the requesting human may approve",
