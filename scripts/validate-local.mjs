@@ -20,6 +20,7 @@ async function failureDetails(logPath) {
   const recent = [];
   const errors = [];
   const environmentErrors = [];
+  let npmWarning;
   let partial = "";
   /**
    * Retains a small excerpt for the given class of output.
@@ -41,9 +42,12 @@ async function failureDetails(logPath) {
       .replace(/[\x00-\x1f\x7f]/g, " ")
       .trim();
     if (!line) return;
-    keep(recent, line);
     if (environmentFailure.test(line)) keep(environmentErrors, line);
-    else if (checkFailure.test(line)) keep(errors, line);
+    else if (/^npm warn\b/i.test(line)) {
+      npmWarning = line;
+      return;
+    } else if (checkFailure.test(line)) keep(errors, line);
+    keep(recent, line);
   };
   for await (const chunk of createReadStream(logPath, { encoding: "utf8" })) {
     const lines = chunk.split("\n");
@@ -52,9 +56,10 @@ async function failureDetails(logPath) {
     for (const line of lines) scan(line.slice(0, diagnosticLineLimit));
   }
   scan(partial);
+  const cause = environmentErrors.length ? environmentErrors : [...new Set([...errors, ...recent])];
   return {
     environment: environmentErrors.length > 0,
-    details: environmentErrors.length ? environmentErrors : errors.length ? errors : recent,
+    details: npmWarning ? [npmWarning, ...cause] : cause,
   };
 }
 

@@ -8,7 +8,7 @@ import { hasCurrentGreen, LocalOrchestrator } from "./lib/orchestrator.mjs";
 import { localContext } from "./lib/local-context.mjs";
 import { harnessArguments } from "./lib/harness-runtime.mjs";
 import { resolveRoleProfile } from "./lib/role-profiles.mjs";
-import { assertWorkerCheckout, workerHandoff } from "./lib/worker-handoff.mjs";
+import { assertWorkerCheckout, withWorkerHandoff } from "./lib/worker-handoff.mjs";
 import {
   createHandoff,
   assertRoleChanges,
@@ -408,18 +408,13 @@ export async function orchestratorMain() {
       }
       if (worker) {
         const assignment = { ...result, repo: context.repo, role };
-        const prompt = workerHandoff({
+        await assertWorkerCheckout(assignment);
+        launch = {
           assignment,
           config: context.config,
           issue,
           state,
           skill: skillPath(context.config.engine, role),
-        });
-        await assertWorkerCheckout(assignment);
-        launch = {
-          cwd: target,
-          assignment,
-          prompt,
         };
       }
     } else result = await orchestrator[task](number);
@@ -428,23 +423,25 @@ export async function orchestratorMain() {
     await context.store.release();
   }
   if (launch) {
-    await requireSubscription(context.config.engine);
-    await assertWorkerCheckout(launch.assignment);
-    const profile = resolveRoleProfile(context.config, context.config.engine, values.role);
-    const args = harnessArguments(context.config.engine, {
-      prompt: launch.prompt,
-      role: values.role,
-      profile,
-    });
-    await command(context.config.engine, args, {
-      cwd: launch.cwd,
-      interactive: true,
-      env: {
-        ...withoutCredentials(),
-        ...(context.config.engine === "copilot"
-          ? { COPILOT_SUBAGENT_MAX_CONCURRENT: String(context.config.maxConcurrentWorkers) }
-          : {}),
-      },
+    await withWorkerHandoff(launch, async (prompt) => {
+      await requireSubscription(context.config.engine);
+      const profile = resolveRoleProfile(context.config, context.config.engine, values.role);
+      await assertWorkerCheckout(launch.assignment);
+      const args = harnessArguments(context.config.engine, {
+        prompt,
+        role: values.role,
+        profile,
+      });
+      await command(context.config.engine, args, {
+        cwd: launch.assignment.worktree,
+        interactive: true,
+        env: {
+          ...withoutCredentials(),
+          ...(context.config.engine === "copilot"
+            ? { COPILOT_SUBAGENT_MAX_CONCURRENT: String(context.config.maxConcurrentWorkers) }
+            : {}),
+        },
+      });
     });
   }
 }
