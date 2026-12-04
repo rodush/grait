@@ -1,5 +1,10 @@
 import { createInterface } from "node:readline";
-import { sameLogin } from "./policy.mjs";
+import {
+  findLegacyReleaseRules,
+  findRepositoryRuleset,
+  matchesRuleValue,
+  releaseTagRulesetName,
+} from "./rulesets.mjs";
 
 /**
  * Creates the error for a paused or incomplete ruleset setup.
@@ -34,29 +39,6 @@ async function ask() {
   }
 }
 
-// GitHub adds response metadata and may return rule arrays in a different order.
-/**
- * Compares GitHub ruleset data against the expected values, ignoring extra object fields and array order.
- * @param {*} actual Ruleset response or nested value.
- * @param {*} expected Expected ruleset definition or nested value.
- * @returns {boolean|number|0n|""|null|undefined} True when matched, or a falsy value when unmatched.
- */
-function matches(actual, expected) {
-  if (Array.isArray(expected))
-    return (
-      Array.isArray(actual) &&
-      actual.length === expected.length &&
-      expected.every((value) => actual.some((item) => matches(item, value)))
-    );
-  if (expected && typeof expected === "object")
-    return (
-      actual &&
-      typeof actual === "object" &&
-      Object.entries(expected).every(([key, value]) => matches(actual[key], value))
-    );
-  return actual === expected;
-}
-
 /**
  * Configures branch and tag rulesets, with a manual verification or acknowledgement path after an API failure.
  * @param {object} options Ruleset configuration and setup controls.
@@ -85,22 +67,13 @@ export async function configureRepositoryRules({
   const preserveActive = staging && preserveActiveBranchRules;
 
   /**
-   * Finds the named ruleset owned by this repository.
-   * @param {{name: string}} rule Desired ruleset.
-   * @param {Array<object>} existingRules Rulesets visible to this repository.
-   * @returns {object|undefined} Matching repository-owned ruleset.
-   */
-  const findRuleset = (rule, existingRules) =>
-    existingRules.find((item) => item.name === rule.name && sameLogin(item.source, repo));
-
-  /**
    * Selects the rules to configure or verify and their expected enforcement.
    * @param {Array<object>} existingRules Rulesets visible to this repository.
    * @returns {Array<object>} Rules to reconcile for this phase.
    */
   const selectRules = (existingRules) =>
     rules.flatMap((rule) => {
-      const existing = findRuleset(rule, existingRules);
+      const existing = findRepositoryRuleset(existingRules, repo, rule);
       const stagingBranch = staging && rule.target === "branch";
       if (preserveActive && stagingBranch && existing?.enforcement === "active") return [];
       return [
@@ -111,18 +84,34 @@ export async function configureRepositoryRules({
       ];
     });
 
+  const rulesetsPath = `repos/${repo}/rulesets`;
+  const managesReleaseTags = rules.some((rule) => rule.name === releaseTagRulesetName);
   let expected = selectRules([]);
   let failure;
   try {
-    const existingRules = await api.list(`repos/${repo}/rulesets`);
+    const existingRules = await api.list(rulesetsPath);
     expected = selectRules(existingRules);
+    const legacy = managesReleaseTags ? await findLegacyReleaseRules(api, repo, existingRules) : [];
     for (const rule of expected) {
-      const existing = findRuleset(rule, existingRules);
-      if (!existing && phase === "activate") throw new Error("Missing staged ruleset");
-      await api.request(
-        existing ? `repos/${repo}/rulesets/${existing.id}` : `repos/${repo}/rulesets`,
-        { method: existing ? "PUT" : "POST", body: rule },
-      );
+      const existing = findRepositoryRuleset(existingRules, repo, rule);
+      const migratingReleaseTags = rule.name === releaseTagRulesetName && legacy.length > 0;
+      if (!existing && !staging && !migratingReleaseTags) throw new Error("Missing staged ruleset");
+      const saved = await api.request(existing ? `${rulesetsPath}/${existing.id}` : rulesetsPath, {
+        method: existing ? "PUT" : "POST",
+        body: rule,
+      });
+      // Keep both legacy restrictions in place until the replacement is verified.
+      if (migratingReleaseTags) {
+        const id = (existing ?? saved)?.id;
+        if (!Number.isSafeInteger(id) || id < 1)
+          throw new Error("Missing consolidated release tag ruleset ID");
+        const actual = await api.request(`${rulesetsPath}/${id}`);
+        if (!matchesRuleValue(actual, rule))
+          throw new Error("Consolidated release tag ruleset could not be verified");
+        for (const retired of legacy) {
+          await api.request(`${rulesetsPath}/${retired.id}`, { method: "DELETE" });
+        }
+      }
     }
     return { enforcement: phase === "stage" ? "staged" : "active" };
   } catch (error) {
@@ -148,6 +137,10 @@ export async function configureRepositoryRules({
         : "Create or update each named ruleset using the exact JSON configuration below (import each object separately), including its enforcement setting. Branch rules remain staged until activation.",
     );
     for (const rule of expected) log(JSON.stringify(rule, null, 2));
+    if (managesReleaseTags)
+      log(
+        "For a release tag migration, verify Release tag protections is active with the configured bypass and all three rules before removing the legacy Release tag creation and Immutable release tags rulesets that match the original GRAIT definitions.",
+      );
     log(
       "GitHub Free private repositories do not support rulesets through the API or settings UI. If unavailable, you may explicitly continue without verified GitHub enforcement; rulesets can be configured later on a supported plan. Other errors may require correcting permissions, configuration, or connectivity before retrying.",
     );
@@ -165,14 +158,17 @@ export async function configureRepositoryRules({
       if (answer === "continue") break;
       if (answer === "completed") {
         try {
-          const existingRules = await api.list(`repos/${repo}/rulesets`);
+          const existingRules = await api.list(rulesetsPath);
           if (preserveActive) expected = selectRules(existingRules);
           for (const rule of expected) {
-            const existing = findRuleset(rule, existingRules);
+            const existing = findRepositoryRuleset(existingRules, repo, rule);
             if (!existing) throw new Error("Missing manually configured ruleset");
-            const actual = await api.request(`repos/${repo}/rulesets/${existing.id}`);
-            if (!matches(actual, rule)) throw new Error("Manual ruleset configuration differs");
+            const actual = await api.request(`${rulesetsPath}/${existing.id}`);
+            if (!matchesRuleValue(actual, rule))
+              throw new Error("Manual ruleset configuration differs");
           }
+          if (managesReleaseTags && (await findLegacyReleaseRules(api, repo, existingRules)).length)
+            throw new Error("Legacy release tag rulesets remain configured");
           log("Manual ruleset configuration verified.");
           return { enforcement: phase === "stage" ? "staged" : "active" };
         } catch (error) {

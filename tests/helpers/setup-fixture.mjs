@@ -86,6 +86,11 @@ export async function setupFixture(overrides = {}) {
     commands: [],
     createdProjects: 0,
     ...overrides,
+    rules: (overrides.rules || []).map((rule) => ({
+      target: /release tags?/i.test(rule.name) ? "tag" : "branch",
+      source_type: "Repository",
+      ...rule,
+    })),
     projectStatusNames: Object.values(config.statuses),
   };
   await writeFile(statePath, JSON.stringify(state));
@@ -344,7 +349,30 @@ globalThis.fetch = async (url, options = {}) => {
     else if (query.includes("node(id:")) value = { data: { node: project } };
     else value = { data: { ok: true } };
   }
-  else if (method === "GET" && path === "repos/acme/service/rulesets") value = state.rules || [];
+  else if (path === "repos/acme/service/rulesets" || path.startsWith("repos/acme/service/rulesets/")) {
+    state.rules ||= [];
+    const detail = path !== "repos/acme/service/rulesets";
+    const id = detail ? Number(path.split("/").at(-1)) : null;
+    const index = state.rules.findIndex(rule => rule.id === id);
+    if (!detail && method === "GET") value = state.rules;
+    else if (!detail && method === "POST") {
+      const next = Math.max(0, ...state.rules.map(rule => rule.id)) + 1;
+      value = { ...body, id: next, source: "acme/service", source_type: "Repository" };
+      state.rules.push(value);
+      status = 201;
+    } else if (index >= 0 && method === "PUT") {
+      value = { ...state.rules[index], ...body };
+      state.rules[index] = value;
+    } else if (index >= 0 && method === "GET") value = state.rules[index];
+    else if (index >= 0 && method === "DELETE") {
+      state.rules.splice(index, 1);
+      save(state);
+      return new Response(null, { status: 204 });
+    } else {
+      status = 404;
+      value = { message: "Synthetic ruleset not found" };
+    }
+  }
   else if (method === "GET" && path === "repos/acme/service/labels") value = [];
   else if (method === "GET" && path.startsWith("apps/")) {
     const slug = path.slice(5);

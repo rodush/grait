@@ -35,17 +35,14 @@ const variables = [
   { name: "REVIEW_APP_ID", value: "200" },
   { name: "REVIEW_BOT_USER_ID", value: "20001" },
 ];
-const rules = [
-  "Required delivery gates",
-  "Human merge authority",
-  "Release tag creation",
-  "Immutable release tags",
-].map((name, index) => ({
-  id: index + 1,
-  name,
-  source: "acme/service",
-  enforcement: name.toLowerCase().includes("release") ? "active" : "disabled",
-}));
+const rules = ["Required delivery gates", "Human merge authority", "Release tag protections"].map(
+  (name, index) => ({
+    id: index + 1,
+    name,
+    source: "acme/service",
+    enforcement: name.toLowerCase().includes("release") ? "active" : "disabled",
+  }),
+);
 
 async function fixture(t, overrides = {}) {
   const f = await setupFixture({
@@ -156,8 +153,7 @@ test("fresh setup provisions delivery and release rules only", async (t) => {
     .map(({ body }) => [body.name, body.enforcement]);
   assert.deepEqual(created, [
     ["Required delivery gates", "disabled"],
-    ["Release tag creation", "active"],
-    ["Immutable release tags", "active"],
+    ["Release tag protections", "active"],
   ]);
 });
 
@@ -184,8 +180,7 @@ test("repeating provisioning and activation leaves an operator-disabled legacy r
       writes.map(({ body }) => [body.name, body.enforcement]),
       [
         ["Required delivery gates", enforcement],
-        ["Release tag creation", "active"],
-        ["Immutable release tags", "active"],
+        ["Release tag protections", "active"],
       ],
     );
   }
