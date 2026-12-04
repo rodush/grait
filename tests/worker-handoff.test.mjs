@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { issueDigest } from "../scripts/lib/policy.mjs";
@@ -28,7 +28,8 @@ const expectedFailures = ["acceptance/delivery.test.mjs::retries preserve acknow
 const privateFixturePath = "acceptance/private-fixture.test.mjs";
 const unrelatedComment = "Unrelated issue conversation from another worker";
 
-async function workerFixture(t) {
+async function workerFixture(t, acceptedIssue = issue) {
+  const acceptanceDigest = issueDigest(acceptedIssue);
   const directory = await realpath(await mkdtemp(join(tmpdir(), "grait-worker-handoff-")));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const coordinator = join(directory, "coordinator");
@@ -38,6 +39,7 @@ async function workerFixture(t) {
   const env = {
     PATH: [bin, process.env.PATH].join(delimiter),
     HOME: directory,
+    TMPDIR: directory,
     GH_TOKEN: "test-writer-credential",
     OPENAI_API_KEY: "test-provider-credential",
   };
@@ -94,9 +96,15 @@ async function workerFixture(t) {
     `#!${process.execPath}
 const fs = require("node:fs");
 const args = process.argv.slice(2);
+const location = args.join("\\n").match(/^(?:Accepted )?issue snapshot(?: path)?:[ \\t]*(.+)$/im)?.[1]?.trim();
+const snapshot = location && (() => {
+  const path = location.startsWith('"') ? JSON.parse(location) : location;
+  return { path, mode: fs.statSync(path).mode, issue: JSON.parse(fs.readFileSync(path, "utf8")) };
+})();
 fs.appendFileSync(${JSON.stringify(capture)}, JSON.stringify({
   args,
   cwd: process.cwd(),
+  snapshot,
   hasExplicitCredentials: Boolean(process.env.GH_TOKEN || process.env.OPENAI_API_KEY),
 }) + "\\n");
 if (args.join(" ") === "login status") console.log("Logged in using ChatGPT");
@@ -179,7 +187,7 @@ registerHooks({
       JSON.stringify({
         config,
         repo,
-        issue,
+        issue: acceptedIssue,
         comments: [
           { id: 1, user: { id: 101 }, body: ledger },
           { id: 2, user: { id: 300 }, body: unrelatedComment.repeat(1000) },
@@ -280,4 +288,43 @@ test("the implementation prompt identifies the claimed issue", async (t) => {
   assert.equal(result.status, 0, result.stderr);
   const prompt = result.calls.at(-1).args.find((arg) => arg.includes(issue.title));
   assert.match(prompt, new RegExp(`claimed issue #${issue.number}\\b`));
+});
+
+test("a fresh worker can read the complete accepted snapshot of a long issue", async (t) => {
+  const acceptedIssue = {
+    ...issue,
+    body: [
+      "## Diagnostics",
+      "Cached delivery trace contains redundant lines.\n".repeat(900),
+      "**aCCeptance Criteria**",
+      "- A retried delivery returns the original acknowledgement.",
+      "## Constraints",
+      "- Acknowledgements expire only after the configured retention window.",
+    ].join("\n\n"),
+  };
+  const fixture = await workerFixture(t, acceptedIssue);
+  const result = await fixture.launch("test");
+  assert.equal(result.status, 0, result.stderr);
+  const worker = result.calls.at(-1);
+  const prompt = worker.args.find((arg) => arg.includes(acceptedIssue.title));
+  assert.ok(
+    prompt?.includes(issueDigest(acceptedIssue)),
+    "binds the digest of the accepted snapshot",
+  );
+  assert.ok(Buffer.byteLength(prompt) < 20_000, "a long issue keeps the native handoff compact");
+  const { snapshot } = worker;
+  assert.ok(snapshot, "advertises a local issue snapshot readable during the native worker launch");
+  assert.ok(isAbsolute(snapshot.path));
+  assert.ok(
+    relative(fixture.worktree, snapshot.path).startsWith("../"),
+    "keeps the snapshot outside the assigned worktree",
+  );
+  assert.equal(
+    snapshot.mode & 0o077,
+    0,
+    "prevents other users from accessing the accepted issue file",
+  );
+  assert.equal(snapshot.issue.title, acceptedIssue.title);
+  assert.equal(snapshot.issue.body, acceptedIssue.body);
+  assert.equal(issueDigest(snapshot.issue), issueDigest(acceptedIssue));
 });

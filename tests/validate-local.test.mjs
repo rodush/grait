@@ -57,6 +57,11 @@ async function diagnosticText(path) {
   return "";
 }
 
+async function advertisedDiagnostics(output) {
+  const paths = [...new Set(output.match(/\/[^\s`"'<>()[\],;]+/g) || [])].filter(isOutsideWorktree);
+  return (await Promise.all(paths.map(diagnosticText))).join("\n");
+}
+
 test("local validation reports concurrent mixed results and keeps full diagnostics", async (t) => {
   const fixture = await validationFixture(t);
   fixture.env.GRAIT_VALIDATION_SCENARIO = "mixed";
@@ -92,8 +97,7 @@ test("local validation reports concurrent mixed results and keeps full diagnosti
   }
   assert.match(output, /npm run bundle|generated bundles differ/i);
   assert.match(output, /EACCES|permission denied/i);
-  const paths = [...new Set(output.match(/\/[^\s`"'<>()[\],;]+/g) || [])].filter(isOutsideWorktree);
-  const diagnostics = (await Promise.all(paths.map(diagnosticText))).join("\n");
+  const diagnostics = await advertisedDiagnostics(output);
   for (const check of checks) {
     assert.ok(diagnostics.includes(`FULL STDOUT ${check}`), `retains stdout for ${check}`);
     assert.ok(diagnostics.includes(`FULL STDERR ${check}`), `retains stderr for ${check}`);
@@ -132,4 +136,23 @@ test("opt-in dry-run packaging works with an unusable caller npm cache and log p
       .sort(),
     [...checks].sort(),
   );
+});
+
+test("local validation reports the check cause after an incidental npm warning", async (t) => {
+  const fixture = await validationFixture(t);
+  fixture.env.GRAIT_VALIDATION_SCENARIO = "warning-before-check-failure";
+  const result = spawnSync(
+    process.execPath,
+    [join(sourceRoot, "scripts/validate-local.mjs")],
+    fixture.options,
+  );
+  assert.ifError(result.error);
+  assert.notEqual(result.status, 0);
+  const output = result.stdout + result.stderr;
+  assert.ok(output.length < 5000, "keeps terminal output bounded");
+  const diagnostics = await advertisedDiagnostics(output);
+  assert.match(diagnostics, /npm warn Unknown env config/);
+  assert.match(diagnostics, /Complete link audit trace begins/);
+  assert.match(diagnostics, /Broken local link: docs\/missing-guide\.md/);
+  assert.match(output, /Broken local link: docs\/missing-guide\.md/);
 });

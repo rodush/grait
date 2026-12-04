@@ -65,6 +65,16 @@ if (args.includes("pack")) {
     } else {
       await setTimeout(150);
     }
+  } else if (
+    process.env.GRAIT_VALIDATION_SCENARIO === "warning-before-check-failure" &&
+    command === "check"
+  ) {
+    console.error(
+      'npm warn Unknown env config "link-audit-profile". This will stop working in the next major version of npm.',
+    );
+    console.log("Complete link audit trace begins\n" + "Examining repository links\n".repeat(1500));
+    console.error("Broken local link: docs/missing-guide.md");
+    process.exitCode = 1;
   }
   await record("finish", command);
 } else {
