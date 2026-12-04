@@ -2057,9 +2057,18 @@ test("outcome satisfies the issue", () => assert.equal(outcome, true));\n`;
     linkedPull.headRefOid = advanced;
     return advanced;
   };
+  const comparison = () => runGit("diff", `${f.pull.base.sha}...${candidate}`);
+  const advanceBase = async () => {
+    runGit("switch", "main");
+    const advanced = await commitFile("config/after-review.json", "{}\n");
+    runGit("switch", branch);
+    f.pull.base.sha = advanced;
+  };
   const ledger = async (number) => (await f.newOrchestrator().ledger.load(number)).state;
   return {
     ...f,
+    advanceBase,
+    comparison,
     claim,
     previousTdd,
     priorReview,
@@ -2191,4 +2200,97 @@ test("review recovery rejects review publication after the assigned head advance
   assert.ok(
     !f.requests.some(({ path, method }) => method === "POST" && path.includes("/statuses/")),
   );
+});
+
+test("review recovery completes an interrupted status after the trusted base advances with the same comparison", async (t) => {
+  const f = await reviewRecoveryFixture(t, "docs");
+  const result = await f.resume();
+  assert.equal(result.action, "review");
+
+  const statusPath = `repos/${repo}/statuses/${f.candidate}`;
+  const existingStatusesPath = `repos/${repo}/commits/${f.candidate}/statuses`;
+  const committedStatuses = [];
+  const request = f.api.request;
+  const list = f.api.list.bind(f.api);
+  let interrupt = true;
+  f.api.request = async (path, options) => {
+    if (path === statusPath && options?.method === "POST") {
+      if (interrupt) throw new Error("Simulated interruption before the status reached GitHub");
+      const response = await request(path, options);
+      committedStatuses.unshift({ ...options.body, creator: { id: 10101 } });
+      return response;
+    }
+    return request(path, options);
+  };
+  f.api.list = async (path, key) =>
+    path === existingStatusesPath ? committedStatuses : list(path, key);
+  const review = f.review({ round: 2, assignment: result.assignment });
+  await assert.rejects(() => f.newOrchestrator().review(7, review), /simulated interruption/i);
+  assert.equal(f.publishedReviews.filter(({ commit_id }) => commit_id === f.candidate).length, 1);
+  assert.equal(committedStatuses.length, 0);
+
+  const previousBase = f.pull.base.sha;
+  const reviewedComparison = f.comparison();
+  await f.advanceBase();
+  assert.notEqual(f.pull.base.sha, previousBase);
+  assert.equal(f.pull.head.sha, f.candidate);
+  assert.equal(f.comparison(), reviewedComparison);
+  interrupt = false;
+
+  const statusRetry = await f.resume().catch((error) => ({ error: error.message }));
+  assert.equal(statusRetry.action, "human-merge", statusRetry.error);
+  assert.equal((await f.resume()).action, "already-reviewed");
+  assert.equal(f.publishedReviews.filter(({ commit_id }) => commit_id === f.candidate).length, 1);
+  assert.deepEqual(
+    committedStatuses.map(({ context, state }) => ({ context, state })),
+    [{ context: "Agent review", state: "success" }],
+  );
+});
+
+test("review recovery releases an unused reservation when newer CI starts during its write", async (t) => {
+  const f = await reviewRecoveryFixture(t, "docs");
+  const reservationPath = `repos/${repo}/issues/comments/${f.comments.get(7)[0].id}`;
+  const request = f.api.request;
+  let rerunStarted = false;
+  f.api.request = async (path, options) => {
+    const response = await request(path, options);
+    if (!rerunStarted && path === reservationPath && options?.method === "PATCH") {
+      const runs = f.checkRuns.get(f.candidate);
+      runs.unshift({ ...runs[0], id: runs[0].id + 1, status: "queued", conclusion: null });
+      rerunStarted = true;
+    }
+    return response;
+  };
+
+  const waiting = await f.resume();
+  assert.equal(rerunStarted, true);
+  assert.equal(waiting.action, "wait-ci");
+  assert.equal(waiting.head, f.candidate);
+  assert.equal(f.publishedReviews.length, 1);
+  assert.equal((await f.resume()).action, "wait-ci");
+  Object.assign(f.checkRuns.get(f.candidate)[0], { status: "completed", conclusion: "success" });
+  const result = await f.resume();
+  assert.equal(result.action, "review");
+  assert.equal(result.head, f.candidate);
+  assert.equal(result.round, 2);
+});
+
+test("review recovery status detects an approved exempt claim whose PR head advances", async () => {
+  const f = fixture();
+  const exemption = { required: false, reason: "The accepted change contains documentation only" };
+  await f.orchestrator.ready(1, f.assessment({ tdd: exemption }));
+  await f.orchestrator.claim(1);
+  await f.orchestrator.sync(7);
+  await f.orchestrator.review(7, f.review());
+  f.openClaimPulls.push(f.pull);
+  assert.equal((await f.newOrchestrator().reviewRecoveries()).has(1), false);
+
+  const newer = "b".repeat(40);
+  f.pull.head.sha = newer;
+  const recovery = (await f.newOrchestrator().reviewRecoveries()).get(1);
+  assert.ok(recovery, "An accepted exemption still needs a fresh review when the PR head changes");
+  assert.equal(recovery.pr, 7);
+  assert.equal(recovery.head, newer);
+  assert.equal(recovery.reviewedHead, head);
+  if (recovery.action === "blocked") assert.match(recovery.reason, /exempt/i);
 });
