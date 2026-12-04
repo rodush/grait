@@ -23,7 +23,7 @@ To add a new source path outside the development scope, update `developmentWrite
 
 For a source PR that changes `.github/workflows/`, run independent Green for the exact commit before pushing. `grait github push` uses the configured `GH_TOKEN` with workflow write access for that claimed branch. The Writer App opens the PR and handles other branch pushes. The orchestrator reads `sourceCi.requiredChecks` from the trusted default branch when the controller is `rodush/grait` and that config declares `developmentWriteScope`. Other repositories opt in using their own `ci.requiredChecks`. The separate Reviewer App publishes the review after GitHub Actions reports both `Template validation` and `Candidate validation` on the current PR head. `Template validation` validates GitHub's PR merge commit. `Candidate validation` validates the exact PR head. Pushes and manual runs use `Branch validation`. All three run the full suite and repository checks. See [publishing operations](operations.md#tester-first-implementation-and-publishing).
 
-Each source validation job installs dependencies once on one runner. GitHub Actions runs bundle freshness, repository policy, formatting, Markdown lint, and `npm test` in a native `parallel` group and waits for all five steps to succeed. The test suite runs up to three test files in isolated processes to limit CPU contention. Literal npm commands let legacy migration identify the scripts invoked by source CI. On canonical `main` pushes, both registry jobs wait for all validation to succeed.
+Each source validation job installs locked dependencies, builds the CLI once, and installs the resulting archive in an isolated npm prefix to exercise the packaged CLI. GitHub Actions runs repository policy, formatting, Markdown lint, and `npm test` in a native `parallel` group and waits for all four steps to succeed. The test suite runs up to three test files in isolated processes. Literal npm commands let legacy migration identify the scripts invoked by source CI. On canonical `main` pushes, both registry jobs wait for validation and consume its tested archive.
 
 The installed GRAIT workflow uses one validation command after checkout and runtime setup. Application CI remains configured in the adopting repository.
 
@@ -41,38 +41,21 @@ Run commands from the tooling package directory, which is the repository root in
 | `npm run format:check`     | Check repository formatting                                                  |
 | `npm run lint:md`          | Check Markdown                                                               |
 | `npm run harness:generate` | Regenerate native adapters after canonical source changes                    |
-| `npm run bundle`           | Compile the CLI/runtime entries and regenerate committed `dist/`             |
-| `npm run bundle:check`     | Verify committed distribution matches source without modifying files         |
+| `npm run bundle`           | Compile the CLI into local `dist/` output                                    |
+| `npm run bundle:check`     | Verify the local distribution matches source without modifying files         |
 | `npm run validate:local`   | Run repository, bundle, formatting, and Markdown checks concurrently         |
 
 Edit canonical sources first. Regenerate adapters after changing `automation/skills/`, `automation/agents.json`, or role profiles; edit `config/codex.toml` rather than its installed `.codex/config.toml` copy. Configure worker capacity through `maxConcurrentWorkers` in `workflow.config.json`; generation applies that value to the installed Codex agent limit. Run the relevant checks above and report the commands actually run and any missing validation. Follow [the coding guidelines](coding-guidelines.md) for testing expectations.
 
-For GRAIT source changes, use `npm run validate:local` for repository checks. Add `-- --pack` when the package contents or distribution change. This also runs `npm pack --dry-run --ignore-scripts`. For direct invocation from the source directory, run `node scripts/validate-local.mjs` with the same optional `--pack` flag. Each check reports its result and a private log path. The diagnostics directory also holds a writable npm cache and npm logs. Remove the directory when finished with those logs. Focused test verification and full CI run separately as required by the workflow.
+After `npm ci` and `npm run bundle`, use `npm run validate:local` for repository checks. Add `-- --pack` when the package contents or distribution change. This also runs `npm pack --dry-run --ignore-scripts`. For direct invocation from the source directory, run `node scripts/validate-local.mjs` with the same optional `--pack` flag. Each check reports its result and a private log path. The diagnostics directory also holds a writable npm cache and npm logs. Remove the directory when finished with those logs. Focused test verification and full CI run separately as required by the workflow.
 
-## Git distribution policy (Milestone 1)
+## Package distribution
 
-[Milestone 1: Deliver workflow setup CLI](https://github.com/rodush/grait/milestone/1) establishes the move from a copied repository template to a versioned installer and runtime package. The package exposes a prebuilt `grait` executable under `dist/cli.mjs`. Its initial interface provides `--help` and `--version`; installation and ongoing workflow subcommands are delivered by the remaining scoped milestone issues.
+Each published version contains a prebuilt `grait` executable at `dist/cli.mjs`. Consumers install an [exact registry version](installation.md#choose-and-run-a-pinned-cli) with lifecycle scripts disabled. The installer records the full canonical source SHA. For CI-built releases, selecting a SHA or release tag requires a matching published version. Source revisions without a release can be built from their locked dependencies for local development.
 
-### Install directly from Git
+Historical Git revisions containing `dist/cli.mjs` remain directly installable from Git. Use the full 40-character SHA to identify a specific revision. See the [historical Git pin command](installation.md#choose-and-run-a-pinned-cli).
 
-Support installation and execution from a remote Git revision without publishing to the npm registry. A development branch may be used to explore bleeding-edge changes; document full commit SHAs for reproducible trials and record the resolved revision in installation metadata. A branch name alone is not an immutable version. npm supports a commit suffix in [Git package references](https://docs.npmjs.com/cli/v11/configuring-npm/package-json/#git-urls-as-dependencies).
-
-Install and inspect a selected revision from any working directory:
-
-```sh
-npm exec --yes --allow-git=all --ignore-scripts \
-  --package='git+https://github.com/rodush/grait.git#COMMIT_SHA' -- grait --help
-```
-
-Replace `COMMIT_SHA` with the selected full 40-character revision. The package requires Node.js 24 or newer and npm 11.10.0 or newer. Its initial executable uses only Node built-ins and requires no runtime npm dependencies. The installer and ongoing runtime must resolve their implementation and bundled templates from the installed package, independently of the target repository's directory layout. The application must not need GRAIT's source checkout, npm manifest, lockfile, development dependencies, or copied implementation scripts.
-
-### Commit the runnable distribution
-
-Run `npm run bundle` to generate ready-to-run CLI code under `dist/` and commit it alongside its source changes in GRAIT's own repository. The committed distribution is intentional executable output, similar to the distribution model of JavaScript GitHub Actions. Consumers must not need a local compiler, bundler, or GRAIT development dependencies.
-
-Edit source and canonical templates first, then regenerate distribution output. Do not patch generated runtime files independently. The package explicitly allowlists `dist/` and `LICENSE`; npm also includes its standard package metadata and README. Source, tooling tests, development configuration, and private state are excluded. The development-only esbuild tool compiles one minified Node.js ESM executable, `dist/cli.mjs`, embedding the runtime helpers, policy text, and package version. The same executable dispatches subprocess adapters and exports the committed-snapshot verifier without running CLI commands when imported. It runs without sibling files or package metadata. Development tests, fixtures, and build dependencies are excluded. Generated minified output is excluded from formatting and verified by `bundle:check`. Make runtime dependencies explicit; do not rely on dependencies available only in the developer's checkout. Node.js and any other runtime prerequisites remain requirements and must be documented separately.
-
-Distribute the committed `dist/` files through remote Git revisions and the canonical registry publication jobs. Keep credentials, setup journals, and target-project configuration out of `dist/`. npm packages the staged directory during registry publication. Keep any local pack checks in dry-run mode and keep archives out of Git.
+The package allows the built CLI and license. npm also adds the manifest and README. The esbuild bundle embeds runtime helpers, policy text, and the package version in a single executable that runs independently of the source checkout. Keep development files and private state outside the shipped package.
 
 ### Decide and prepare a package release
 
@@ -88,7 +71,7 @@ The primary contributor chooses the version and explains the bump in the PR’s 
 
 [Semantic Versioning 2.0.0](https://semver.org/)
 
-In the same PR, update `package.json` and `package-lock.json`, regenerate the committed bundle, and verify the version and package contents. The commands below show a minor release. Use the bump you selected instead.
+In the same PR, update `package.json` and `package-lock.json`, build the local bundle, and verify the version and package contents. The commands below show a minor release. Use the bump you selected instead.
 
 ```sh
 npm version minor --no-git-tag-version --ignore-scripts
@@ -98,13 +81,11 @@ node dist/cli.mjs --version
 npm pack --dry-run --ignore-scripts
 ```
 
-Check that the two manifests and the executable report the chosen version. Review the packed file list and include the manifest and bundle changes in the PR. The existing publication workflow publishes the new version after a maintainer merges and validation passes on `main`.
+Check that the two manifests and the executable report the chosen version. Review the packed file list and include the manifest changes in the PR. The existing publication workflow publishes the new version after a maintainer merges and validation passes on `main`.
 
 ### Publish the prebuilt package to GitHub Packages
 
-Once a maintainer merges the PR, the canonical `rodush/grait` `main` push runs the full validation job on the merge commit. The publishing job then checks out that SHA, uses its `GITHUB_TOKEN` with `packages: write`, and publishes `@rodush/grait` with the reviewed manifest version and full source SHA. Each release gets its own npm dist-tag, such as `release-0.2.0`, so validation for different versions can finish in any order. Consumers select an exact version. Unchanged versions and already-published releases skip cleanly. If publishing fails, inspect the job and rerun it on the release commit.
-
-After the first successful publish, confirm Public visibility in the package settings and change it to Public if GitHub initialized the package as Private. Record the publish run URL, version, and source SHA. [GRAIT package](https://github.com/rodush/grait/pkgs/npm/grait) · [GitHub package visibility](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
+After a maintainer merges the PR, the canonical `rodush/grait` `main` push validates the merge commit. The validation job builds once from locked dependencies, packs the executable with the full source SHA as `graitSourceRevision`, smoke-tests the tarball, and uploads it. The GitHub Packages job downloads that immutable artifact from the same run and publishes with its `GITHUB_TOKEN` and `packages: write`. Each release receives a version-specific registry tag such as `release-0.10.0`. Unchanged and already-published versions skip. To retry a distribution failure, rerun the failed job on the original release run while its build artifact is retained.
 
 Use a fresh npm prefix to smoke-test the published version with lifecycle scripts disabled. Follow the [registry sign-in instructions](installation.md#install-from-github-packages) first.
 
@@ -114,11 +95,11 @@ npm install --global --prefix "$GRAIT_PREFIX" --ignore-scripts @rodush/grait@VER
 "$GRAIT_PREFIX/bin/grait" --version
 ```
 
-Confirm the reported version and compare the installed manifest’s source SHA with the SHA in the publication run. Keep npm signed in and run `"$GRAIT_PREFIX/bin/grait" init --plan` from an integration branch in a disposable target repository. Check the preview against the same SHA. Apply setup in that repository using the [guided configuration](installation.md#guided-configuration), then confirm that `.grait/installation.json` and `.github/workflows/grait.yml` pin the same full SHA. Smoke-test [installation directly from Git](#install-directly-from-git) at the release SHA too.
+Confirm the reported version and compare the installed manifest’s source SHA with the SHA in the publication run. Keep npm signed in and run `"$GRAIT_PREFIX/bin/grait" init --plan` from an integration branch in a disposable target repository. Check the preview against the same SHA. Apply setup in that repository using the [guided configuration](installation.md#guided-configuration), then confirm that `.grait/installation.json` and `.github/workflows/grait.yml` pin the same full SHA. Confirm that neither the installation nor its generated workflow needs the source checkout.
 
 ### Publish the prebuilt package to the public npm registry
 
-The **Publish to npm** job in `ci.yml` runs independently of **Publish to GitHub Packages** after successful validation of the same canonical `main` push. It archives the committed package and records that commit SHA as `graitSourceRevision`. It publishes publicly with npm Trusted Publishing and package provenance. Both jobs check the exact version on their own registry. On failure, rerun the failed job on the original release commit. A successful publish to either registry leaves the other job eligible to publish its copy.
+The **Publish to npm** job in `ci.yml` consumes the same tested archive independently of **Publish to GitHub Packages**. It uses npm Trusted Publishing with package provenance. Each job checks its own registry and can retry from the original run's archive if the other registry has already published.
 
 For the first npm release, a maintainer who controls the `@rodush` npm scope must set up Trusted Publishing:
 
@@ -135,7 +116,7 @@ For the first npm release, a maintainer who controls the `@rodush` npm scope mus
    Remove the temporary npm configuration when done and close the shell if you exported these settings there.
 
 2. In the package settings on npmjs.com, add a GitHub Actions trusted publisher. Enter `rodush` for the owner, `grait` for the repository, and `ci.yml` for the workflow file. Leave the environment field empty and enable the `npm publish` action. npm recommends staged publishing for an additional approval with 2FA. This workflow publishes directly after validation of the maintainer-approved merge, so it requires the direct publish permission. The workflow uses OIDC without a stored npm token. npm requires the first successful Trusted Publishing run within two days of configuration. [Configure npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/#configuring-trusted-publishing)
-3. After configuring the trusted publisher, merge the validated PR that includes the version bump and rebuilt CLI. Follow the [package release procedure](#decide-and-prepare-a-package-release). If the first attempt ran before npm was configured, rerun that commit's failed **Publish to npm** job. After a successful publish, reject the unused bootstrap submission in npm's Staged Packages view.
+3. After configuring the trusted publisher, merge the validated PR that includes the version bump. Follow the [package release procedure](#decide-and-prepare-a-package-release). If the first attempt ran before npm was configured, rerun that commit's failed **Publish to npm** job. After a successful publish, reject the unused bootstrap submission in npm's Staged Packages view.
 
 Confirm the exact version on npmjs.com, open its provenance information, and compare the build and source commit with the successful workflow run. Then run the public npm smoke test with a disposable prefix and clean npm configs from an integration branch in a disposable target repository:
 
@@ -151,23 +132,20 @@ npm install --global --prefix "$GRAIT_NPM_SMOKE/prefix" --ignore-scripts @rodush
 
 Replace `VERSION` with the published version. Confirm the preview's source SHA and workflow pin and verify that the target checkout remains clean. [Public npm installation](installation.md#install-from-the-public-npm-registry)
 
-### Bundle explicitly; do not build on the user's machine
-
-Use the explicit developer command `npm run bundle`; CI runs `npm run bundle:check` to reject changed, missing, or unexpected distribution files without modifying them. Preserve `ignore-scripts=true` and support Git installation with scripts disabled. Do not rely on `prepare`, `prepack`, or installation lifecycle hooks to build the consumer's package.
-
-There is an additional npm Git-installation constraint: a root script named `build` can trigger package preparation even when artifacts are already committed. The [npm Git dependency documentation](https://docs.npmjs.com/cli/v11/configuring-npm/package-json/#git-urls-as-dependencies) lists `build`, `prepare`, `prepack`, `preinstall`, `install`, `postinstall`, and `workspaces` as preparation triggers. Keep these out of the Git-installable package manifest for the prebuilt distribution approach. If introducing a workspace layout or changing packaging, re-evaluate and test the no-consumer-build guarantee explicitly.
-
 ### Validate the artifact boundary
 
-The CLI distribution acceptance tests inspect the package allowlist with `npm pack --dry-run` (without creating an archive), run the allowlisted artifact from an isolated directory without development dependencies, and check deterministic generation and stale-output rejection. CI also checks distribution freshness. The complete migration additionally requires:
+Run `npm run bundle` explicitly before local package checks. The command writes ignored build output to `dist/`. Keep lifecycle scripts disabled for consumers. CI packs and tests the selected commit on both the PR merge and candidate checks, then publishes only from the canonical `main` push.
 
-- Regenerate `dist/` using locked development dependencies and deterministic output. Fail on tracked differences, missing files, or unexpected untracked generated files. Source and committed artifacts must agree.
-- Inspect the files included by Git installation to verify the executable, policy templates, and runtime assets are included while development scaffolding, temporary state, and secrets are excluded.
-- Install from a remote Git revision and smoke-test with scripts disabled in an isolated environment without access to the development checkout or its `node_modules`.
-- Verify that the selected commit's committed artifacts run without consumer-side preparation and that installation metadata records the resolved revision.
-- Test both installation and ongoing runtime commands from another working directory. Verify that only intended durable workflow artifacts enter the target repository and that application manifests, existing instructions, and application CI are preserved.
+To inspect the archive locally from a clean source checkout, use:
 
-Installation metadata and application adoption checks belong to the remaining milestone issues. A release candidate also needs a remote Git SHA smoke test of its exact pushed head with scripts disabled. Keep quick source-based development separate from distribution acceptance: a successful linked or source-checkout run is insufficient evidence that a Git-installed package works.
+```sh
+npm ci
+npm run bundle
+node scripts/pack-package.mjs --revision="$(git rev-parse HEAD)" --output=/tmp/grait.tgz
+tar -tzf /tmp/grait.tgz
+```
+
+The packaging script installs the tarball with lifecycle scripts disabled in a disposable prefix and checks `grait --version`. The installation and upgrade acceptance checks exercise verified source SHA previews, reject missing or inconsistent release evidence, and cover the historical Git transport.
 
 ## Application development in adopting projects
 

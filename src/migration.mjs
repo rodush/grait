@@ -1,3 +1,4 @@
+import { ciTarball } from "../scripts/lib/package-distribution.mjs";
 import { glob, realpath, rm } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { preserveCodeowners } from "../scripts/lib/bootstrap.mjs";
@@ -18,7 +19,7 @@ import {
   validateInstallation,
   validateTarget,
 } from "./installation-record.mjs";
-import { resolveInstallRevision } from "./installation-revision.mjs";
+import { resolveInstallProvenance } from "./installation-revision.mjs";
 import { installerStore, privateStagingDirectory } from "./installer-services.mjs";
 import { pinnedValidationWorkflow } from "./installer.mjs";
 import {
@@ -126,6 +127,7 @@ async function assertStockCiRunsOnlyTemplateChecks({
  * @param {object} options.runner - Configured application test runner.
  * @param {string} options.version - Running package version.
  * @param {string} options.revision - New pinned GRAIT revision.
+ * @param {string|undefined} options.registryVersion - Exact CI-built registry release.
  * @param {object} options.template - Fetched legacy template.
  * @returns {Promise<object>} Planned artifacts, changes, and retained-file findings.
  */
@@ -138,6 +140,7 @@ async function migrationPlan({
   runner,
   version,
   revision,
+  registryVersion,
   template,
 }) {
   if (await readInstallation(root)) {
@@ -184,7 +187,7 @@ async function migrationPlan({
   }
 
   before[workflowPath] = await readArtifact(root, workflowPath);
-  const workflow = pinnedValidationWorkflow(revision);
+  const workflow = pinnedValidationWorkflow(revision, registryVersion);
   if (before[workflowPath] !== null && before[workflowPath] !== workflow)
     throw new Error("The existing .github/workflows/grait.yml conflicts with the pinned workflow");
 
@@ -394,15 +397,16 @@ export async function runMigration({ args, cwd, version }) {
   });
   if (values.help) {
     console.log(
-      "grait migrate [--plan|--yes] [--show-diff] --revision GIT_PIN --legacy-revision TEMPLATE_SHA\nPreview migration of a configured template repository. Run the Git-pinned npm package at GIT_PIN and use the full SHA of the original GRAIT template commit. Plans show a summary by default. Add --show-diff to include the full artifact patch when previewing or applying. Review the plan, then rerun without --plan or use --yes to apply it.",
+      "grait migrate [--plan|--yes] [--show-diff] --revision GIT_PIN --legacy-revision TEMPLATE_SHA\nPreview migration of a configured template repository. Run the prebuilt package for GIT_PIN and use the full SHA of the original GRAIT template commit. Plans show a summary by default. Add --show-diff to include the full artifact patch when previewing or applying. Review the plan, then rerun without --plan or use --yes to apply it.",
     );
     return 0;
   }
   if (values.plan && values.yes) throw new Error("Choose either --plan or --yes");
   const legacyRevision = validateLegacyRevision(values["legacy-revision"]);
-  const revision = await resolveInstallRevision(values.revision, {
+  const provenance = await resolveInstallProvenance(values.revision, {
     requireInstalled: true,
   });
+  const { revision } = provenance;
   const root = await realpath(await targetRoot(cwd));
   const config = await readArtifact(root, configPath);
   if (config === null)
@@ -445,6 +449,7 @@ export async function runMigration({ args, cwd, version }) {
     runner: tdd?.runner,
     version,
     revision,
+    registryVersion: provenance.distribution === ciTarball ? provenance.version : undefined,
     template,
   };
   const preview = transaction ? null : await migrationPlan(inputs);

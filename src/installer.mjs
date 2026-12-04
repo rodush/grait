@@ -19,7 +19,8 @@ import {
 import { installerStore, provision } from "./installer-services.mjs";
 import { assertIntegrationBranch } from "./init-context.mjs";
 import { generateProjectArtifacts } from "./project-policy.mjs";
-import { resolveInstallRevision } from "./installation-revision.mjs";
+import { resolveInstallProvenance } from "./installation-revision.mjs";
+import { ciTarball, publicNpm } from "../scripts/lib/package-distribution.mjs";
 
 const configPath = "workflow.config.json";
 const ownersPath = ".github/CODEOWNERS";
@@ -84,9 +85,13 @@ function defaultConfig() {
 /**
  * Builds the validation workflow pinned to the selected revision.
  * @param {string} revision - Immutable GRAIT Git revision.
+ * @param {string|undefined} version - Exact registry release for CI-built packages.
  * @returns {string} GitHub Actions workflow source.
  */
-export function pinnedValidationWorkflow(revision) {
+export function pinnedValidationWorkflow(revision, version) {
+  const validate = version
+    ? `npm exec --yes --ignore-scripts --registry=${publicNpm} --@rodush:registry=${publicNpm} --package='@rodush/grait@${version}' -- grait validate --revision ${revision}`
+    : `npm exec --yes --allow-git=root --ignore-scripts --package='git+https://github.com/rodush/grait.git#${revision}' -- grait validate`;
   return `name: GRAIT validation
 on:
   push:
@@ -105,7 +110,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
-      - run: npm exec --yes --allow-git=root --ignore-scripts --package='git+https://github.com/rodush/grait.git#${revision}' -- grait validate
+      - run: ${validate}
 `;
 }
 
@@ -198,7 +203,7 @@ async function prepareArtifacts(options) {
   }
   if (options.prior) verifyOwnership(options.prior, before);
   const currentWorkflow = before[workflowPath];
-  const generatedWorkflow = pinnedValidationWorkflow(options.revision);
+  const generatedWorkflow = pinnedValidationWorkflow(options.revision, options.registryVersion);
   if (currentWorkflow !== null && currentWorkflow !== generatedWorkflow)
     throw new Error("The existing grait.yml conflicts with the pinned installation workflow");
   const owners =
@@ -297,7 +302,8 @@ export async function planInstallation(input) {
 export async function installWorkflow(input) {
   const root = await realpath(input.root);
   const repo = input.repo;
-  const revision = await resolveInstallRevision(input.revision, { requireInstalled: true });
+  const provenance = await resolveInstallProvenance(input.revision, { requireInstalled: true });
+  const { revision } = provenance;
   const store = await installerStore({ root, repo });
   const transaction = pendingArtifactTransaction(store, "init");
   if (Boolean(transaction) !== Boolean(input.pendingRecovery))
@@ -308,7 +314,12 @@ export async function installWorkflow(input) {
   await store.acquire();
   try {
     if (transaction) await recoverArtifactTransaction({ root, store, transaction });
-    const options = await installationInputs({ ...input, root, verifiedRevision: revision });
+    const options = await installationInputs({
+      ...input,
+      root,
+      verifiedRevision: revision,
+      registryVersion: provenance.distribution === ciTarball ? provenance.version : undefined,
+    });
     if (!sameLogin(options.repo, repo))
       throw new Error("The installation repository changed; review the preview and retry");
     const prepared = await prepareArtifacts(options);

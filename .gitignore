@@ -159,5 +159,5 @@ coverage/
 *.key
 .DS_Store
 
-# GRAIT intentionally commits its runnable Git distribution.
-!/dist/
+# Locally generated GRAIT distribution.
+/dist/

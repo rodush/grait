@@ -84,10 +84,8 @@ if (args.includes("--check")) {
         !expected.has(path) || !actual.has(path) || !expected.get(path).equals(actual.get(path)),
     );
   if (changed.length)
-    throw new Error(
-      `Committed distribution is stale: ${changed.join(", ")}. Run npm run bundle and commit dist/.`,
-    );
-  console.log("Committed distribution matches source.");
+    throw new Error(`Local distribution is stale: ${changed.join(", ")}. Run npm run bundle.`);
+  console.log("Local distribution matches source.");
 } else {
   await rm(output, { recursive: true, force: true });
   for (const [path, contents] of expected) {

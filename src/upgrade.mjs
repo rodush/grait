@@ -1,3 +1,4 @@
+import { ciTarball } from "../scripts/lib/package-distribution.mjs";
 import { realpath, rm } from "node:fs/promises";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { sameLogin } from "../scripts/lib/policy.mjs";
@@ -18,11 +19,10 @@ import {
   validateTarget,
 } from "./installation-record.mjs";
 import {
-  canonicalPackage,
-  installedRevision,
+  fetchInitRevision,
+  installedProvenance,
   provenanceError,
   revisionPin,
-  verifyFetchedGitPackage,
 } from "./installation-revision.mjs";
 import { installerStore, privateStagingDirectory } from "./installer-services.mjs";
 import { pinnedValidationWorkflow } from "./installer.mjs";
@@ -42,39 +42,16 @@ const configPath = "workflow.config.json";
 async function runFetchedUpgrade({ root, pin, args }) {
   const stage = await privateStagingDirectory(root, "grait-upgrade-");
   const env = withoutCredentials();
-  let cliPath;
   try {
+    let selected;
     try {
-      await command(
-        "npm",
-        [
-          "install",
-          "--prefix",
-          stage,
-          "--no-global",
-          "--ignore-scripts",
-          "--allow-git=root",
-          "--package-lock",
-          "--no-audit",
-          "--no-fund",
-          `${canonicalPackage}#${pin}`,
-        ],
-        { cwd: stage, env },
-      );
-    } catch {
+      selected = await fetchInitRevision({ stage, selector: pin });
+    } catch (error) {
       throw new Error(
-        `Could not fetch GRAIT at Git revision ${pin}. Check the pin, npm installation, and GitHub connectivity, then retry.`,
+        `Cannot verify the fetched GRAIT package matches the requested Git revision ${pin}. ${error.message}`,
       );
     }
-
-    try {
-      ({ cliPath } = await verifyFetchedGitPackage({ stage, selector: pin }));
-    } catch {
-      throw new Error(
-        `Cannot verify the fetched GRAIT package matches the requested Git revision ${pin}. Check the pin and retry.`,
-      );
-    }
-
+    const { cliPath } = selected;
     const { code } = await command(process.execPath, [cliPath, "upgrade", ...args], {
       cwd: root,
       env,
@@ -94,9 +71,10 @@ async function runFetchedUpgrade({ root, pin, args }) {
  * @param {string} options.repo - Bound owner/repository name.
  * @param {string} options.revision - Resolved full Git revision.
  * @param {string} options.version - Running package version.
+ * @param {string|undefined} options.registryVersion - Exact CI-built registry release.
  * @returns {Promise<{artifacts: Object.<string, (string|null)>, changes: object[], current: object}>} Generated updates and the current installation record.
  */
-async function buildUpgrade({ root, repo, revision, version }) {
+async function buildUpgrade({ root, repo, revision, version, registryVersion }) {
   const { record, config, artifacts: before } = await validateInstallation(root);
   if (!sameLogin(record.repository, repo))
     throw new Error("Installation repository changed. Review the plan and retry.");
@@ -119,7 +97,7 @@ async function buildUpgrade({ root, repo, revision, version }) {
   const artifacts = {
     ...Object.fromEntries(Object.keys(record.artifacts).map((path) => [path, before[path]])),
     ...managed,
-    [`.github/workflows/${installerWorkflow}`]: pinnedValidationWorkflow(revision),
+    [`.github/workflows/${installerWorkflow}`]: pinnedValidationWorkflow(revision, registryVersion),
   };
   const upgraded = {
     ...record,
@@ -171,7 +149,8 @@ export async function runUpgrade({ args, cwd, version }) {
   if (values.plan && values.yes) throw new Error("Choose either --plan or --yes");
   const pin = values.revision === undefined ? undefined : revisionPin(values.revision);
   const root = await realpath(await targetRoot(cwd));
-  const revision = await installedRevision().catch(() => undefined);
+  const provenance = await installedProvenance().catch(() => undefined);
+  const revision = provenance?.revision;
   if (pin && !revision?.startsWith(pin)) return runFetchedUpgrade({ root, pin, args });
   if (!revision)
     throw provenanceError(
@@ -181,7 +160,13 @@ export async function runUpgrade({ args, cwd, version }) {
   const repo = config && JSON.parse(config).controllerRepository;
   if (typeof repo !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(repo))
     throw new Error("Install GRAIT with a bound repository before upgrading");
-  const input = { root, repo, revision, version };
+  const input = {
+    root,
+    repo,
+    revision,
+    version,
+    registryVersion: provenance.distribution === ciTarball ? provenance.version : undefined,
+  };
   const store = await installerStore(input);
   const transaction = pendingArtifactTransaction(store, "upgrade");
   if (transaction && transaction.revision !== revision)
