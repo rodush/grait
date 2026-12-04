@@ -56,6 +56,39 @@ async function reviewMergeBase(run, base, head) {
 }
 
 /**
+ * Lists paths changed between exact snapshots without rename detection.
+ * @param {function(string[], boolean=):Promise<object>} run Credential-free Git command runner.
+ * @param {string} from Starting commit SHA.
+ * @param {string} to Ending commit SHA.
+ * @returns {Promise<string[]>} Repository-relative paths on both sides of any rename.
+ */
+async function reviewChangedPaths(run, from, to) {
+  const result = await run(["diff", "--no-renames", "--name-only", "-z", from, to]);
+  return result.stdout.split("\0").filter(Boolean);
+}
+
+/**
+ * Enforces the previous claim's implementation write boundaries for an exempt candidate.
+ * @param {object} options Repository, exact comparison commits, and trusted workflow configuration.
+ * @returns {Promise<void>} Resolves when all PR-specific paths are within the implementation scope.
+ */
+export async function assertExemptReviewScope({ root, git, repo, token, config, head, base }) {
+  const run = await reviewGit({ root, git, repo, token }, [base, head]);
+  const paths = await reviewChangedPaths(run, await reviewMergeBase(run, base, head), head);
+  try {
+    assertRoleChanges(
+      paths.map((filename) => ({ filename })),
+      "implementer",
+      config,
+    );
+  } catch (error) {
+    throw new Error(
+      `TDD-exempt PR-specific changes are outside the authorized scope: ${error.message}`,
+    );
+  }
+}
+
+/**
  * Proves an advancing default branch preserves the comparison covered by a formal review.
  * @param {object} options Git runner, repository credentials, and exact comparison commits.
  * @returns {Promise<boolean>} Whether the base fast-forward leaves the unique merge base unchanged.
@@ -117,22 +150,16 @@ export async function verifyReviewCandidate({
   if ((await run(["merge-base", "--is-ancestor", tdd.redHead, tdd.head], true)).code !== 0)
     throw new Error("Review recovery cannot establish the accepted Red ancestry");
 
-  /**
-   * Lists paths changed between exact snapshots without rename detection.
-   * @param {string} from Starting commit SHA.
-   * @param {string} to Ending commit SHA.
-   * @returns {Promise<string[]>} Repository-relative paths on both sides of any rename.
-   */
-  const changedPaths = async (from, to) => {
-    const result = await run(["diff", "--no-renames", "--name-only", "-z", from, to]);
-    return result.stdout.split("\0").filter(Boolean);
-  };
   const previousPaths = new Set(
-    await changedPaths(await reviewMergeBase(run, base, tdd.head), tdd.head),
+    await reviewChangedPaths(run, await reviewMergeBase(run, base, tdd.head), tdd.head),
   );
-  const candidatePaths = await changedPaths(await reviewMergeBase(run, base, head), head);
-  const snapshotChanges = new Set(await changedPaths(tdd.head, head));
-  const acceptedTestPaths = await changedPaths(tdd.baseline, tdd.redHead);
+  const candidatePaths = await reviewChangedPaths(
+    run,
+    await reviewMergeBase(run, base, head),
+    head,
+  );
+  const snapshotChanges = new Set(await reviewChangedPaths(run, tdd.head, head));
+  const acceptedTestPaths = await reviewChangedPaths(run, tdd.baseline, tdd.redHead);
   const previouslyChangedTests = new Set(
     [...previousPaths].filter((path) => isTestPath(path, config)),
   );

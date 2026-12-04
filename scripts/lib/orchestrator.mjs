@@ -3,7 +3,11 @@ import { constants } from "node:fs";
 import { lstat, open, readdir, realpath, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Ledger } from "./ledger.mjs";
-import { preservesReviewComparison, verifyReviewCandidate } from "./review-recovery.mjs";
+import {
+  assertExemptReviewScope,
+  preservesReviewComparison,
+  verifyReviewCandidate,
+} from "./review-recovery.mjs";
 import { verifyCommits } from "./verification.mjs";
 import { command, withoutCredentials } from "./setup-process.mjs";
 import {
@@ -1440,6 +1444,16 @@ export class LocalOrchestrator {
         "Review recovery requires a completed Green handoff with accepted Red evidence",
       );
 
+    if (exempt)
+      await assertExemptReviewScope({
+        root,
+        git,
+        repo: this.repo,
+        token: this.api.token,
+        config: this.config,
+        head,
+        base,
+      });
     const previousRecovery = state.reviewRecovery;
     if (
       !exempt &&
