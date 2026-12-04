@@ -8,6 +8,7 @@ import { hasCurrentGreen, LocalOrchestrator } from "./lib/orchestrator.mjs";
 import { localContext } from "./lib/local-context.mjs";
 import { harnessArguments } from "./lib/harness-runtime.mjs";
 import { resolveRoleProfile } from "./lib/role-profiles.mjs";
+import { assertWorkerCheckout, workerHandoff } from "./lib/worker-handoff.mjs";
 import {
   createHandoff,
   assertRoleChanges,
@@ -314,7 +315,13 @@ export async function orchestratorMain() {
         );
       result = await orchestrator.sync(number);
     } else if (["worktree", "worker"].includes(task)) {
-      const claim = await orchestrator.claim(number);
+      const worker = task === "worker";
+      const role = values.role;
+      if (worker && !["test", "implement", "fix"].includes(role))
+        throw new Error("Choose test, implement, or fix");
+      const { claim, issue } = worker
+        ? await orchestrator.claim(number, { includeIssue: true })
+        : { claim: await orchestrator.claim(number) };
       const { state } = await orchestrator.ledger.load(number);
       if (state.tdd || state.triage?.tdd?.required !== false) {
         assertApplicationRunner(context.config.tdd?.runner);
@@ -370,7 +377,13 @@ export async function orchestratorMain() {
         head: (await command("git", ["rev-parse", "HEAD"], { cwd: target })).stdout.trim(),
       };
       if (!state.tdd && state.triage?.tdd?.required !== false) {
-        if ((await command("git", ["status", "--porcelain"], { cwd: target })).stdout.trim())
+        if (
+          (
+            await command("git", ["status", "--porcelain", "--untracked-files=normal"], {
+              cwd: target,
+            })
+          ).stdout.trim()
+        )
           throw new Error("Commit the previous owner's changes before starting a tester handoff");
         const handoff = createHandoff({
           issue: number,
@@ -393,17 +406,20 @@ export async function orchestratorMain() {
         delete state.scopeRecoveryBaseline;
         await orchestrator.ledger.save(number);
       }
-      if (task === "worker") {
-        if (!["test", "implement", "fix"].includes(values.role))
-          throw new Error("Choose test, implement, or fix");
-        if ((await command("git", ["status", "--porcelain"], { cwd: target })).stdout.trim())
-          throw new Error("Commit the previous owner's changes before handing over this worktree");
-        const expectedOwner = values.role === "test" ? "tester" : "implementer";
-        if (state.tdd && state.tdd.owner !== expectedOwner)
-          throw new Error("This role does not own the accepted TDD handoff");
+      if (worker) {
+        const assignment = { ...result, repo: context.repo, role };
+        const prompt = workerHandoff({
+          assignment,
+          config: context.config,
+          issue,
+          state,
+          skill: skillPath(context.config.engine, role),
+        });
+        await assertWorkerCheckout(assignment);
         launch = {
           cwd: target,
-          prompt: `Apply the grait-${values.role} skill at ${skillPath(context.config.engine, values.role)} for claimed issue #${number}. This is the assigned shared issue worktree. Verify the exact committed handoff and next owner in the issue ledger before writing. Use this branch and worktree for every command. Return committed changes and validation evidence to the orchestrator. Do not create another worktree or edit the other role's files.`,
+          assignment,
+          prompt,
         };
       }
     } else result = await orchestrator[task](number);
@@ -413,6 +429,7 @@ export async function orchestratorMain() {
   }
   if (launch) {
     await requireSubscription(context.config.engine);
+    await assertWorkerCheckout(launch.assignment);
     const profile = resolveRoleProfile(context.config, context.config.engine, values.role);
     const args = harnessArguments(context.config.engine, {
       prompt: launch.prompt,
