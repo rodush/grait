@@ -24,7 +24,7 @@ The coordinator and unrelated sub-agents must use separate worktrees. The tester
 - Use the repository's formatter and linter. `.editorconfig` supplies whitespace defaults; language tooling takes precedence for syntax formatting.
 - Keep configuration explicit, validate it at boundaries, and supply useful errors. Avoid hidden environment assumptions.
 - Never swallow errors or add silent success fallbacks. Preserve enough context for diagnosis without exposing credentials or private data.
-- Keep agent output concise. Summarize decisions, results, blockers, and next actions. Include the evidence needed to verify them.
+- Minimize amount of tokens which LLM produces. Prefer more concise syntax over extremely long and verbose.
 - Use targeted searches, bounded excerpts and production-only diffs when working from an agent handoff. Read full output when needed to resolve a specific question.
 - Use direct patches for ordinary edits and scripts for repeatable bulk transformations.
 
