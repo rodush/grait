@@ -1945,10 +1945,12 @@ async function reviewRecoveryFixture(t, update) {
   runGit("config", "commit.gpgsign", "false");
   runGit("remote", "add", "origin", `https://github.com/${repo}.git`);
   const fixtureMerge = update.startsWith("fixture-merge");
+  const changedAttributes = update === "fixture-merge-attributes";
+  const fixtureNote = "// Fixture note.";
   const fixtureSource = [
     "export const upstream = 'before';",
     "",
-    "// Keep the branch and upstream changes on separate lines.",
+    fixtureNote,
     "",
     "export const branch = 'before';",
     "",
@@ -1957,7 +1959,9 @@ async function reviewRecoveryFixture(t, update) {
   const baseline = await commitFile("src/outcome.mjs", "export default false;\n");
   const branch = f.pull.head.ref;
   runGit("switch", "-c", branch);
-  const branchFixture = fixtureSource.replace("branch = 'before'", "branch = 'accepted'");
+  const branchFixture = (
+    changedAttributes ? fixtureSource.replace(fixtureNote, "// PR fixture note.") : fixtureSource
+  ).replace("branch = 'before'", "branch = 'accepted'");
   if (fixtureMerge) await commitFile(recoveryFixtureFile, branchFixture);
   const fixtureImport = fixtureMerge
     ? 'import { branch } from "./helpers/outcome-fixture.mjs";'
@@ -1980,10 +1984,14 @@ test("outcome satisfies the issue", () => {
     const changedExport = update === "fixture-merge-conflict" ? "branch" : "upstream";
     await commitFile(
       recoveryFixtureFile,
-      fixtureSource.replace(`${changedExport} = 'before'`, `${changedExport} = 'upstream'`),
+      changedAttributes
+        ? fixtureSource.replace(fixtureNote, "// Upstream fixture note.")
+        : fixtureSource.replace(`${changedExport} = 'before'`, `${changedExport} = 'upstream'`),
     );
     trustedBase = await commitFile("src/outcome.mjs", "export default null;\n");
     runGit("switch", branch);
+    if (changedAttributes)
+      await commitFile(".gitattributes", `${recoveryFixtureFile} merge=union\n`);
     assert.throws(() => runGit("merge", "--no-edit", "main"), { status: 1 });
     const conflictPaths = ["src/outcome.mjs"];
     if (update === "fixture-merge-conflict") conflictPaths.push(recoveryFixtureFile);
@@ -2000,6 +2008,10 @@ test("outcome satisfies the issue", () => {
     }
     if (update === "fixture-merge-mode") runGit("update-index", "--chmod=+x", recoveryFixtureFile);
     runGit("commit", "-m", "Merge trusted main");
+    if (changedAttributes) {
+      runGit("rm", ".gitattributes");
+      runGit("commit", "-m", "Remove temporary merge attributes");
+    }
     if (update === "fixture-merge-later-edit") {
       await commitFile(recoveryFixtureFile, branchFixture);
     }
@@ -2227,6 +2239,13 @@ test("review recovery accepts a clean fixture merge with a separate source confl
 test("review recovery blocks a protected fixture conflict even if the PR version is kept", async (t) => {
   const f = await reviewRecoveryFixture(t, "fixture-merge-conflict");
   await assert.rejects(f.resume, /conflict.*(?:fixture|test)|(?:fixture|test).*conflict/i);
+  assert.equal(f.verification.length, 0);
+  assert.deepEqual((await f.ledger(1)).tdd, f.previousTdd);
+});
+
+test("review recovery blocks candidate merge rules that hide a protected fixture conflict", async (t) => {
+  const f = await reviewRecoveryFixture(t, "fixture-merge-attributes");
+  await assert.rejects(f.resume, /reconcil|handoff/i);
   assert.equal(f.verification.length, 0);
   assert.deepEqual((await f.ledger(1)).tdd, f.previousTdd);
 });
