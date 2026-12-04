@@ -192,11 +192,7 @@ const localApps = Object.fromEntries(
   ]),
 );
 
-const stagedRules = [
-  "Required delivery gates",
-  "Release tag creation",
-  "Immutable release tags",
-].map((name, index) => ({
+const stagedRules = ["Required delivery gates", "Release tag protections"].map((name, index) => ({
   id: index + 1,
   source: repository,
   name,
