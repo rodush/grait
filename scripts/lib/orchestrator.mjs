@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import { lstat, open, readdir, realpath, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Ledger } from "./ledger.mjs";
-import { verifyReviewCandidate } from "./review-recovery.mjs";
+import { preservesReviewComparison, verifyReviewCandidate } from "./review-recovery.mjs";
 import { verifyCommits } from "./verification.mjs";
 import { command, withoutCredentials } from "./setup-process.mjs";
 import {
@@ -92,6 +92,20 @@ function effectiveReviewVerdicts(reviews, head) {
     else decisions.set(reviewer, review.state);
   }
   return [...decisions.values()];
+}
+
+/**
+ * Identifies a claim that entered Review under an accepted TDD exemption.
+ * @param {object} state Issue ledger state.
+ * @returns {boolean} Whether the claim has an accepted exemption and no active handoff.
+ */
+function hasReviewExemption(state) {
+  return (
+    !state.tdd &&
+    !state.fixPR &&
+    state.triage?.ready === true &&
+    state.triage.tdd?.required === false
+  );
 }
 
 /**
@@ -1258,7 +1272,8 @@ export class LocalOrchestrator {
     for (const { content } of candidates) {
       const issue = content.number;
       const { state } = await this.ledger.load(issue);
-      if (!state.claim || state.tdd?.phase !== "review") continue;
+      const exempt = hasReviewExemption(state);
+      if (!state.claim || (state.tdd?.phase !== "review" && !exempt)) continue;
       const matching = pulls.filter(
         (pr) =>
           pr.state === "open" &&
@@ -1281,7 +1296,8 @@ export class LocalOrchestrator {
       const { state: reviewState } = await this.ledger.load(pr.number);
       const head = pr.head.sha;
       const history = reviewState.reviews || reviewState.history || [];
-      const stale = state.tdd.head !== head;
+      const greenHead = state.tdd?.head ?? null;
+      const stale = greenHead !== null && greenHead !== head;
       const awaitingReview =
         state.reviewRecovery?.head === head || history.some((review) => review.head !== head);
       const pendingStatus = reviewState.pendingReviewStatus?.head === head;
@@ -1294,7 +1310,7 @@ export class LocalOrchestrator {
       recoveries.set(issue, {
         pr: pr.number,
         head,
-        greenHead: state.tdd.head,
+        greenHead,
         reviewedHead: history.at(-1)?.head ?? null,
         action: pendingStatus
           ? "complete-status"
@@ -1373,7 +1389,18 @@ export class LocalOrchestrator {
         return { action: "already-reviewed", pr: number, head, round: recorded.round };
       if (
         pendingStatus.round !== recorded.round ||
-        !matchesReviewBase(pr, pendingStatus, this.repo)
+        pendingStatus.baseRef !== baseRef ||
+        !exactHead(pendingStatus.base) ||
+        (pendingStatus.base !== base &&
+          !(await preservesReviewComparison({
+            root,
+            git,
+            repo: this.repo,
+            token: this.api.token,
+            head,
+            base,
+            reviewedBase: pendingStatus.base,
+          })))
       )
         throw new Error(
           "Review status needs reconciliation for the recorded head and trusted base",
@@ -1381,7 +1408,7 @@ export class LocalOrchestrator {
       const checks = await this.checksForHead(head);
       await recheck();
       if (!checks.ready) return { action: "wait-ci", pr: number, head, checks: checks.required };
-      return this.finishRecoveredReview(number, reviewState, { retry: true });
+      return this.finishRecoveredReview(number, reviewState, { retry: true, trustedBase });
     }
     const history = this.correctionHistory(reviewState);
     const assignment = reviewState.reviewAssignment;
@@ -1395,24 +1422,29 @@ export class LocalOrchestrator {
         round: assignment.round,
       };
     }
+    const exempt = hasReviewExemption(state);
     if (
-      !tdd ||
-      !hasCurrentGreen(state, tdd.head) ||
-      tdd.owner !== null ||
-      tdd.issue !== issue ||
-      tdd.branch !== branch ||
-      tdd.acceptanceDigest !== state.triagedDigest ||
-      state.fixPR ||
-      ![tdd.head, tdd.baseline, tdd.redHead].every(exactHead) ||
-      !tdd.evidence?.length ||
-      !tdd.expectedFailures?.length
+      !exempt &&
+      (!tdd ||
+        !hasCurrentGreen(state, tdd.head) ||
+        tdd.owner !== null ||
+        tdd.issue !== issue ||
+        tdd.branch !== branch ||
+        tdd.acceptanceDigest !== state.triagedDigest ||
+        state.fixPR ||
+        ![tdd.head, tdd.baseline, tdd.redHead].every(exactHead) ||
+        !tdd.evidence?.length ||
+        !tdd.expectedFailures?.length)
     )
       throw new Error(
         "Review recovery requires a completed Green handoff with accepted Red evidence",
       );
 
     const previousRecovery = state.reviewRecovery;
-    if (tdd.head !== head || (previousRecovery?.head === head && previousRecovery.base !== base)) {
+    if (
+      !exempt &&
+      (tdd.head !== head || (previousRecovery?.head === head && previousRecovery.base !== base))
+    ) {
       const previousHead = tdd.head !== head ? tdd.head : previousRecovery.previousHead;
       if (!exactHead(previousHead) || previousHead === head)
         throw new Error(
@@ -1443,11 +1475,17 @@ export class LocalOrchestrator {
     reviewState.reviewAssignment = { id, head, round, ...trustedBase };
     delete reviewState.pendingReviewStatus;
     await this.ledger.save(number);
+    let latestChecks;
     try {
+      latestChecks = await this.checksForHead(head);
       await recheck();
     } catch (error) {
       await this.releaseReview(number, id);
       throw error;
+    }
+    if (!latestChecks.ready) {
+      await this.releaseReview(number, id);
+      return { action: "wait-ci", pr: number, head, checks: latestChecks.required };
     }
     return { action: "review", pr: number, issue, head, round, assignment: id };
   }
@@ -1478,10 +1516,14 @@ export class LocalOrchestrator {
    * Completes the status for a recorded formal review without publishing another GitHub review.
    * @param {number} number Pull request number.
    * @param {object} state Pull request ledger state containing the pending status.
-   * @param {{retry: boolean=}} [options] Whether to check for a status from a previous attempt.
+   * @param {{retry: boolean=, trustedBase: object=}} [options] Retry and equivalent verified comparison.
    * @returns {Promise<object>} Recorded decision or a changed-head result.
    */
-  async finishRecoveredReview(number, state, { retry = false } = {}) {
+  async finishRecoveredReview(
+    number,
+    state,
+    { retry = false, trustedBase = state.pendingReviewStatus } = {},
+  ) {
     const { head, decision } = state.pendingReviewStatus;
     const body = reviewStatusBody(decision);
     const statuses = retry
@@ -1493,7 +1535,7 @@ export class LocalOrchestrator {
     const pr = await this.api.request(`repos/${this.repo}/pulls/${number}`);
     if (
       pr.head?.sha !== head ||
-      !matchesReviewBase(pr, state.pendingReviewStatus, this.repo) ||
+      !matchesReviewBase(pr, trustedBase, this.repo) ||
       pr.state !== "open" ||
       pr.draft
     )

@@ -3,24 +3,12 @@ import { assertRoleChanges, assertTddWriteScopes, isTestPath, validateEvidence }
 import { assertApplicationRunner, selectTestFiles } from "./verification.mjs";
 
 /**
- * Verifies a descendant of the previously accepted Green revision against the trusted base and Red snapshot.
- * @param {object} options Exact commits, accepted handoff, trusted config, and verification dependencies.
- * @returns {Promise<object>} Refreshed handoff with the original evidence hashes and new Green evidence.
+ * Makes exact GitHub commits available to read in the coordinator checkout.
+ * @param {object} options Git runner, checkout, and repository credentials.
+ * @param {string[]} remoteCommits Exact GitHub object IDs.
+ * @returns {Promise<function(string[], boolean=):Promise<object>>} A credential-free Git command runner.
  */
-export async function verifyReviewCandidate({
-  root,
-  git,
-  verify,
-  repo,
-  token,
-  config,
-  head,
-  base,
-  tdd,
-}) {
-  assertTddWriteScopes(config);
-  const runner = config.tdd.runner;
-  assertApplicationRunner(runner);
+async function reviewGit({ root, git, repo, token }, remoteCommits) {
   const env = { ...withoutCredentials(), GIT_TERMINAL_PROMPT: "0", GIT_NO_REPLACE_OBJECTS: "1" };
   /**
    * Reads objects without credentials and ignores local replacement refs.
@@ -29,7 +17,6 @@ export async function verifyReviewCandidate({
    * @returns {Promise<object>} Git command result.
    */
   const run = (args, allowFailure = false) => git("git", args, { cwd: root, env, allowFailure });
-  const remoteCommits = [base, head];
   const available = await Promise.all(
     remoteCommits.map((sha) => run(["cat-file", "-e", `${sha}^{commit}`], true)),
   );
@@ -50,18 +37,68 @@ export async function verifyReviewCandidate({
       { cwd: root, env: { ...env, GH_TOKEN: token } },
     );
 
-  /**
-   * Finds the unique shared ancestor of a candidate and the default branch.
-   * @param {string} candidate Exact candidate SHA.
-   * @returns {Promise<string>} The unique merge base.
-   */
-  const mergeBase = async (candidate) => {
-    const result = await run(["merge-base", "--all", base, candidate], true);
-    const sha = result.stdout.trim();
-    if (result.code !== 0 || !/^[a-f0-9]{40}$/.test(sha))
-      throw new Error("Review recovery found ambiguous ancestry against the trusted base");
-    return sha;
-  };
+  return run;
+}
+
+/**
+ * Finds the unique shared ancestor of the PR head and a trusted base revision.
+ * @param {function(string[], boolean=):Promise<object>} run Credential-free Git command runner.
+ * @param {string} base Exact base SHA.
+ * @param {string} head Exact PR head SHA.
+ * @returns {Promise<string>} The unique merge base.
+ */
+async function reviewMergeBase(run, base, head) {
+  const result = await run(["merge-base", "--all", base, head], true);
+  const sha = result.stdout.trim();
+  if (result.code !== 0 || !/^[a-f0-9]{40}$/.test(sha))
+    throw new Error("Review recovery found ambiguous ancestry against the trusted base");
+  return sha;
+}
+
+/**
+ * Proves an advancing default branch preserves the comparison covered by a formal review.
+ * @param {object} options Git runner, repository credentials, and exact comparison commits.
+ * @returns {Promise<boolean>} Whether the base fast-forward leaves the unique merge base unchanged.
+ */
+export async function preservesReviewComparison({
+  root,
+  git,
+  repo,
+  token,
+  head,
+  base,
+  reviewedBase,
+}) {
+  const run = await reviewGit({ root, git, repo, token }, [reviewedBase, base, head]);
+  if ((await run(["merge-base", "--is-ancestor", reviewedBase, base], true)).code !== 0)
+    return false;
+  const [reviewedMergeBase, currentMergeBase] = await Promise.all([
+    reviewMergeBase(run, reviewedBase, head),
+    reviewMergeBase(run, base, head),
+  ]);
+  return reviewedMergeBase === currentMergeBase;
+}
+
+/**
+ * Verifies a descendant of the previously accepted Green revision against the trusted base and Red snapshot.
+ * @param {object} options Exact commits, accepted handoff, trusted config, and verification dependencies.
+ * @returns {Promise<object>} Refreshed handoff with the original evidence hashes and new Green evidence.
+ */
+export async function verifyReviewCandidate({
+  root,
+  git,
+  verify,
+  repo,
+  token,
+  config,
+  head,
+  base,
+  tdd,
+}) {
+  assertTddWriteScopes(config);
+  const runner = config.tdd.runner;
+  assertApplicationRunner(runner);
+  const run = await reviewGit({ root, git, repo, token }, [base, head]);
 
   const revisionRange = `${tdd.head}..${head}`;
   const { stdout } = await run(["rev-list", "--first-parent", "--parents", revisionRange]);
@@ -90,8 +127,10 @@ export async function verifyReviewCandidate({
     const result = await run(["diff", "--no-renames", "--name-only", "-z", from, to]);
     return result.stdout.split("\0").filter(Boolean);
   };
-  const previousPaths = new Set(await changedPaths(await mergeBase(tdd.head), tdd.head));
-  const candidatePaths = await changedPaths(await mergeBase(head), head);
+  const previousPaths = new Set(
+    await changedPaths(await reviewMergeBase(run, base, tdd.head), tdd.head),
+  );
+  const candidatePaths = await changedPaths(await reviewMergeBase(run, base, head), head);
   const snapshotChanges = new Set(await changedPaths(tdd.head, head));
   const acceptedTestPaths = await changedPaths(tdd.baseline, tdd.redHead);
   const previouslyChangedTests = new Set(
