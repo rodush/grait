@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { withoutCredentials } from "./setup-process.mjs";
 import { assertRoleChanges, assertTddWriteScopes, isTestPath, validateEvidence } from "./tdd.mjs";
 import { assertApplicationRunner, selectTestFiles } from "./verification.mjs";
@@ -9,7 +12,11 @@ import { assertApplicationRunner, selectTestFiles } from "./verification.mjs";
  * @returns {Promise<function(string[], boolean=):Promise<object>>} A credential-free Git command runner.
  */
 async function reviewGit({ root, git, repo, token }, remoteCommits) {
-  const env = { ...withoutCredentials(), GIT_TERMINAL_PROMPT: "0", GIT_NO_REPLACE_OBJECTS: "1" };
+  const env = {
+    ...withoutCredentials(),
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_NO_REPLACE_OBJECTS: "1",
+  };
   /**
    * Reads objects without credentials and ignores local replacement refs.
    * @param {string[]} args Git command arguments.
@@ -45,13 +52,14 @@ async function reviewGit({ root, git, repo, token }, remoteCommits) {
  * @param {function(string[], boolean=):Promise<object>} run Credential-free Git command runner.
  * @param {string} base Exact base SHA.
  * @param {string} head Exact PR head SHA.
+ * @param {string} [context] Diagnostic context for ambiguous ancestry.
  * @returns {Promise<string>} The unique merge base.
  */
-async function reviewMergeBase(run, base, head) {
+async function reviewMergeBase(run, base, head, context = "against the trusted base") {
   const result = await run(["merge-base", "--all", base, head], true);
   const sha = result.stdout.trim();
   if (result.code !== 0 || !/^[a-f0-9]{40}$/.test(sha))
-    throw new Error("Review recovery found ambiguous ancestry against the trusted base");
+    throw new Error(`Review recovery found ambiguous ancestry ${context}`);
   return sha;
 }
 
@@ -63,8 +71,172 @@ async function reviewMergeBase(run, base, head) {
  * @returns {Promise<string[]>} Repository-relative paths on both sides of any rename.
  */
 async function reviewChangedPaths(run, from, to) {
-  const result = await run(["diff", "--no-renames", "--name-only", "-z", from, to]);
+  const result = await run([
+    "diff",
+    "--no-renames",
+    "--ignore-submodules=none",
+    "--name-only",
+    "-z",
+    from,
+    to,
+  ]);
   return result.stdout.split("\0").filter(Boolean);
+}
+
+/**
+ * Extracts all paths involved in replay conflicts, including directory conflicts
+ * that Git reports only in its structured messages.
+ * @param {string[]} fields NUL-terminated fields after the replay tree ID.
+ * @returns {Set<string>} Paths involved in a conflict.
+ */
+function replayConflictPaths(fields) {
+  const separator = fields.indexOf("");
+  if (separator === -1 || fields.at(-1) !== "") throw new Error("Missing Git conflict records");
+  const paths = new Set(fields.slice(0, separator));
+  for (let index = separator + 1; index < fields.length - 1;) {
+    const pathCount = Number(fields[index++]);
+    const typeIndex = index + pathCount;
+    if (!Number.isSafeInteger(pathCount) || pathCount < 1 || typeIndex + 2 >= fields.length)
+      throw new Error("Invalid Git conflict record");
+    if (fields[typeIndex] !== "Auto-merging")
+      for (const path of fields.slice(index, typeIndex)) paths.add(path);
+    index = typeIndex + 2;
+  }
+  if (!paths.size) throw new Error("Git did not identify the conflicted paths");
+  return paths;
+}
+
+/**
+ * Verifies each two-parent merge without consulting the coordinator's working
+ * tree or invoking local merge drivers. The replay writes only temporary Git objects.
+ * @param {object} options Git runner, merge history, and trusted test scope.
+ * @returns {Promise<void>} Resolves when all test paths match their clean replay.
+ */
+async function assertMergedTestProvenance({ git, run, merges, config, protectedTests }) {
+  const { stdout } = await run(["rev-parse", "--path-format=absolute", "--git-path", "objects"]);
+  const objects = stdout.replace(/\r?\n$/, "");
+  const scratch = await mkdtemp(join(tmpdir(), "grait-review-merge-"));
+  const env = {
+    PATH: process.env.PATH,
+    ...(process.env.SystemRoot && { SystemRoot: process.env.SystemRoot }),
+    HOME: scratch,
+    XDG_CONFIG_HOME: scratch,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_ATTR_NOSYSTEM: "1",
+    GIT_NO_REPLACE_OBJECTS: "1",
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(objects),
+  };
+  /** @type {function(string[], boolean=):Promise<object>} */
+  const replay = (args, allowFailure = false) =>
+    git("git", args, { cwd: scratch, env, allowFailure });
+  try {
+    await replay(["init", "--bare", "--template="]);
+    for (const [commit, parent, upstream] of merges) {
+      const { code, stdout: result } = await replay(
+        [
+          `--attr-source=${parent}`,
+          "merge-tree",
+          "--write-tree",
+          "--name-only",
+          "--messages",
+          "-z",
+          parent,
+          upstream,
+        ],
+        true,
+      );
+      const [tree, ...fields] = result.split("\0");
+      let conflicts;
+      try {
+        if ((code !== 0 && code !== 1) || !/^[a-f0-9]{40}$/.test(tree))
+          throw new Error("Git did not produce a merge tree");
+        conflicts = code === 1 ? replayConflictPaths(fields) : [];
+      } catch (error) {
+        throw new Error(
+          `Review recovery could not replay merge ${commit}: ${error.message}. Use Git 2.41 or newer and reconcile the merge with the maintainer`,
+        );
+      }
+      for (const path of conflicts) {
+        if (isTestPath(path, config) || protectedTests.some((test) => test.startsWith(`${path}/`)))
+          throw new Error(
+            `Acceptance test conflict in trusted merge ${commit} at ${JSON.stringify(path)}. Reconcile this candidate with a fresh tester handoff`,
+          );
+      }
+      const mismatch = (await reviewChangedPaths(replay, tree, commit)).find((path) =>
+        isTestPath(path, config),
+      );
+      if (mismatch)
+        throw new Error(
+          `Acceptance tests changed in merge ${commit} at ${JSON.stringify(mismatch)} relative to Git's replay. Reconcile this candidate with a fresh tester handoff`,
+        );
+    }
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Checks each first-parent step from the previous Green snapshot to the candidate.
+ * @param {object} options Git runner, exact ancestry and trusted test scope.
+ * @returns {Promise<void>} Resolves when the candidate's test changes have trusted provenance.
+ */
+async function assertReviewTestProvenance({
+  git,
+  run,
+  head,
+  previousHead,
+  base,
+  config,
+  protectedTests,
+}) {
+  const { stdout } = await run([
+    "rev-list",
+    "--first-parent",
+    "--parents",
+    `${previousHead}..${head}`,
+  ]);
+  const revisions = stdout
+    .trim()
+    .split("\n")
+    .map((line) => line.split(" "));
+  if (revisions.at(-1)?.[1] !== previousHead)
+    throw new Error("Review recovery requires the previous Green head in the candidate ancestry");
+  const merges = [];
+  for (const [commit, parent, upstream, ...otherParents] of revisions) {
+    if (otherParents.length)
+      throw new Error(
+        `Review recovery found unexpected parents in merge ${commit}. Reconcile the candidate history with the maintainer`,
+      );
+    if (upstream) {
+      if ((await run(["merge-base", "--is-ancestor", upstream, base], true)).code !== 0)
+        throw new Error(
+          `Review recovery found merge ${commit} outside trusted default-branch ancestry. Reconcile the candidate history with the maintainer`,
+        );
+      await reviewMergeBase(
+        run,
+        parent,
+        upstream,
+        `in merge ${commit}. Reconcile the candidate history with the maintainer`,
+      );
+      merges.push([commit, parent, upstream]);
+      continue;
+    }
+    const changedTest = (await reviewChangedPaths(run, parent, commit)).find((path) =>
+      isTestPath(path, config),
+    );
+    if (changedTest)
+      throw new Error(
+        `Acceptance tests changed in commit ${commit} at ${JSON.stringify(changedTest)}. Reconcile this candidate with a fresh tester handoff`,
+      );
+  }
+  if (merges.length)
+    await assertMergedTestProvenance({
+      git,
+      run,
+      merges,
+      config,
+      protectedTests,
+    });
 }
 
 /**
@@ -133,20 +305,6 @@ export async function verifyReviewCandidate({
   assertApplicationRunner(runner);
   const run = await reviewGit({ root, git, repo, token }, [base, head]);
 
-  const revisionRange = `${tdd.head}..${head}`;
-  const { stdout } = await run(["rev-list", "--first-parent", "--parents", revisionRange]);
-  const revisions = stdout
-    .trim()
-    .split("\n")
-    .map((line) => line.split(" "));
-  if (revisions.at(-1)?.[1] !== tdd.head)
-    throw new Error("Review recovery requires the previous Green head in the candidate ancestry");
-  for (const [, , ...merged] of revisions) {
-    for (const parent of merged) {
-      if ((await run(["merge-base", "--is-ancestor", parent, base], true)).code !== 0)
-        throw new Error("Review recovery found a merge outside trusted default-branch ancestry");
-    }
-  }
   if ((await run(["merge-base", "--is-ancestor", tdd.redHead, tdd.head], true)).code !== 0)
     throw new Error("Review recovery cannot establish the accepted Red ancestry");
 
@@ -158,18 +316,29 @@ export async function verifyReviewCandidate({
     await reviewMergeBase(run, base, head),
     head,
   );
-  const snapshotChanges = new Set(await reviewChangedPaths(run, tdd.head, head));
   const acceptedTestPaths = await reviewChangedPaths(run, tdd.baseline, tdd.redHead);
   const previouslyChangedTests = new Set(
     [...previousPaths].filter((path) => isTestPath(path, config)),
   );
-  if (
-    acceptedTestPaths.some((path) => isTestPath(path, config) && snapshotChanges.has(path)) ||
-    [...previouslyChangedTests].some((path) => snapshotChanges.has(path)) ||
-    candidatePaths.some((path) => isTestPath(path, config) && !previouslyChangedTests.has(path))
-  )
+  const protectedTests = [
+    ...previouslyChangedTests,
+    ...acceptedTestPaths.filter((path) => isTestPath(path, config)),
+  ];
+  await assertReviewTestProvenance({
+    git,
+    run,
+    head,
+    previousHead: tdd.head,
+    base,
+    config,
+    protectedTests,
+  });
+  const newTest = candidatePaths.find(
+    (path) => isTestPath(path, config) && !previouslyChangedTests.has(path),
+  );
+  if (newTest)
     throw new Error(
-      "Acceptance tests changed. Reconcile this candidate with a fresh tester handoff",
+      `Acceptance tests changed at new PR-specific path ${JSON.stringify(newTest)}. Reconcile this candidate with a fresh tester handoff`,
     );
   for (const filename of candidatePaths) {
     if (!previousPaths.has(filename) && !/\.(?:md|mdx|rst|adoc|org)$/i.test(filename))
@@ -185,7 +354,13 @@ export async function verifyReviewCandidate({
   }
 
   const testFiles = runner.command.includes("{testFiles}")
-    ? await selectTestFiles({ root, baseline: tdd.baseline, redHead: tdd.redHead, config, git })
+    ? await selectTestFiles({
+        root,
+        baseline: tdd.baseline,
+        redHead: tdd.redHead,
+        config,
+        git,
+      })
     : undefined;
   if (tdd.testFiles && JSON.stringify(tdd.testFiles) !== JSON.stringify(testFiles))
     throw new Error("Focused test selection changed since Red. Reconcile the tester handoff");
