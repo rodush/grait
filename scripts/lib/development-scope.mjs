@@ -44,7 +44,7 @@ export async function repositoryDevelopmentConfig(config, api, { trustedConfig =
         `Trusted configuration must identify ${source ? "the GRAIT source repository" : "the controller repository"}`,
       );
     validateConfig(trusted);
-    assertApplicationRunner(trusted.tdd?.runner);
+    if (source) assertApplicationRunner(trusted.tdd?.runner);
     if (!source || !Object.hasOwn(trusted, "developmentWriteScope"))
       return { config: trusted, development: false };
 
