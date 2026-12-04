@@ -133,6 +133,26 @@ For a setup/migration PR that must satisfy existing active agent-review rules be
 
 The publisher uses the reviewer App, verifies the actual GitHub review identity/head/decision, and records lifetime history. Only a valid approval makes the writer's `Agent review` status succeed for that exact SHA. A new head needs a new review. Humans still approve and squash merge.
 
+### Resume review after a push
+
+`grait orchestrator status` adds `reviewRecovery` to a claimed Review row when its open, ready PR advances beyond recorded Green or needs review on a refreshed head. Read the PR conversation and run recovery from the coordinator checkout when a reviewer slot is available.
+
+```sh
+grait orchestrator resume-review --pr 456
+```
+
+Recovery uses the repository's trusted default-branch policy. It compares the PR-specific delta with the trusted base and checks the current issue scope against the accepted triage. The previous Green head must be on the candidate's first-parent history. Other merge parents must come from the trusted default branch. The candidate must preserve the accepted tests and stay within the previous PR's implementation paths and current write scope. In-scope Markdown, reStructuredText, AsciiDoc, and Org documentation paths may be added. If ancestry is ambiguous, tests change, scope is unclear, or verification fails, recovery reports the blocker. Reconcile it with the maintainer or arrange a fresh tester handoff before resuming.
+
+The command reruns the accepted Red and candidate snapshots and records fresh Green only for the verified revision. `wait-ci` leaves the claim in Review. Rerun after CI changes. If a required check fails on fresh Green, the existing `next --ci` correction path applies.
+
+When `resume-review` returns `review`, delegate one reviewer in a separate worktree at the returned `head`. Include the returned `round` and `assignment` in the review JSON. Repeated calls return `already-assigned` while that reservation is open. After a restart, continue tracking the original specialist. If the harness confirms it stopped or never started, release the recorded assignment and then rerun recovery. An uncertain formal GitHub review requires reconciliation before releasing the assignment. If publication stopped after the formal review was recorded, rerun recovery to finish its `Agent review` status without assigning another reviewer.
+
+```sh
+grait orchestrator resume-review --pr 456 --release-assignment ASSIGNMENT_ID
+```
+
+If the head advances during review, the old report cannot approve the new head. Stop the old specialist, reconcile its reservation, and use the new head. Existing review rounds and the lifetime limit carry forward.
+
 ### Follow-up conversation and resolution
 
 Read reviews and inline comments from GitHub, for example:

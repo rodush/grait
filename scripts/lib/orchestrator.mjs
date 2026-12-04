@@ -3,6 +3,8 @@ import { constants } from "node:fs";
 import { lstat, open, readdir, realpath, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Ledger } from "./ledger.mjs";
+import { verifyReviewCandidate } from "./review-recovery.mjs";
+import { verifyCommits } from "./verification.mjs";
 import { command, withoutCredentials } from "./setup-process.mjs";
 import {
   availableSlots,
@@ -90,6 +92,40 @@ function effectiveReviewVerdicts(reviews, head) {
     else decisions.set(reviewer, review.state);
   }
   return [...decisions.values()];
+}
+
+/**
+ * Matches a pull request to the exact trusted repository, branch, and base commit.
+ * @param {object} pr Pull request snapshot.
+ * @param {{base: string, baseRef: string}} revision Recorded trusted base metadata.
+ * @param {string} repo Canonical repository name.
+ * @returns {boolean} Whether the target still matches.
+ */
+function matchesReviewBase(pr, { base, baseRef }, repo) {
+  return (
+    pr.base?.sha === base && pr.base?.ref === baseRef && sameLogin(pr.base?.repo?.full_name, repo)
+  );
+}
+
+/**
+ * Formats the status written by the writer App for a verified review.
+ * @param {object} decision Accepted review-loop decision.
+ * @returns {object} Commit status payload.
+ */
+function reviewStatusBody(decision) {
+  return {
+    context: "Agent review",
+    state:
+      decision.action === "human-merge"
+        ? "success"
+        : decision.action === "pause"
+          ? "error"
+          : "failure",
+    description:
+      decision.action === "human-merge"
+        ? "Current revision approved; human merge required"
+        : (decision.reason || "Review findings require corrections").slice(0, 140),
+  };
 }
 
 /**
@@ -483,7 +519,18 @@ export class LocalOrchestrator {
    * @param {object} options Verified APIs, Project, repository, identities, configuration, and local state.
    * @returns {LocalOrchestrator} Initialized local workflow orchestrator.
    */
-  constructor({ api, humanApi, reviewerApi, project, repo, writerId, reviewerId, config, store }) {
+  constructor({
+    api,
+    humanApi,
+    reviewerApi,
+    project,
+    repo,
+    writerId,
+    reviewerId,
+    config,
+    store,
+    refreshReviewControls,
+  }) {
     if (!sameLogin(config.controllerRepository, repo) || !sameLogin(project.controller, repo))
       throw new Error("Repository and Project must be bound to this orchestrator");
     if (
@@ -504,6 +551,7 @@ export class LocalOrchestrator {
       reviewerId,
       config,
       store,
+      refreshReviewControls,
     });
     this.ledger = new Ledger(api, repo, writerId);
   }
@@ -1193,6 +1241,272 @@ export class LocalOrchestrator {
   }
 
   /**
+   * Finds stale Green or review evidence for open ready PRs with a local Review claim.
+   * @returns {Promise<Map<number, object>>} Recovery information indexed by issue number.
+   */
+  async reviewRecoveries() {
+    const candidates = this.project.items.filter(
+      (item) =>
+        !item.isArchived &&
+        item.status === this.config.statuses.review &&
+        item.content?.__typename === "Issue" &&
+        sameLogin(item.content.repository?.nameWithOwner, this.repo),
+    );
+    const recoveries = new Map();
+    if (!candidates.length) return recoveries;
+    const pulls = await this.api.list(`repos/${this.repo}/pulls?state=open`);
+    for (const { content } of candidates) {
+      const issue = content.number;
+      const { state } = await this.ledger.load(issue);
+      if (!state.claim || state.tdd?.phase !== "review") continue;
+      const matching = pulls.filter(
+        (pr) =>
+          pr.state === "open" &&
+          pr.draft === false &&
+          exactHead(pr.head?.sha) &&
+          pr.head.ref === state.claim.branch &&
+          sameLogin(pr.head.repo?.full_name, this.repo) &&
+          closingIssues(pr).length === 1 &&
+          closingIssues(pr)[0] === issue,
+      );
+      if (matching.length > 1) {
+        recoveries.set(issue, {
+          action: "blocked",
+          reason: "Multiple open ready PRs match the claim",
+        });
+        continue;
+      }
+      if (!matching.length) continue;
+      const [pr] = matching;
+      const { state: reviewState } = await this.ledger.load(pr.number);
+      const head = pr.head.sha;
+      const history = reviewState.reviews || reviewState.history || [];
+      const stale = state.tdd.head !== head;
+      const awaitingReview =
+        state.reviewRecovery?.head === head || history.some((review) => review.head !== head);
+      const pendingStatus = reviewState.pendingReviewStatus?.head === head;
+      if (
+        !pendingStatus &&
+        !stale &&
+        (!awaitingReview || history.some((review) => review.head === head))
+      )
+        continue;
+      recoveries.set(issue, {
+        pr: pr.number,
+        head,
+        greenHead: state.tdd.head,
+        reviewedHead: history.at(-1)?.head ?? null,
+        action: pendingStatus
+          ? "complete-status"
+          : reviewState.reviewAssignment
+            ? "already-assigned"
+            : "resume-review",
+        ...(reviewState.reviewAssignment && { assignment: reviewState.reviewAssignment }),
+      });
+    }
+    return recoveries;
+  }
+
+  /**
+   * Refreshes accepted Green evidence and reserves a single independent review on the current PR head.
+   * @param {number} number Pull request number.
+   * @param {object} [options] Local snapshot checkout and verifier dependencies.
+   * @returns {Promise<object>} The assignment, CI wait, or previously recorded result.
+   */
+  async resumeReview(number, { root = process.cwd(), git = command, verify = verifyCommits } = {}) {
+    if (!Number.isSafeInteger(number) || number < 1)
+      throw new Error("Review recovery requires a positive PR number");
+    const path = `repos/${this.repo}/pulls/${number}`;
+    const pr = await this.api.request(path);
+    await this.admit(pr);
+    const issues = closingIssues(pr);
+    if (issues.length !== 1) throw new Error("Review recovery requires exactly one claimed issue");
+    const [issue] = issues;
+    const { state } = await this.ledger.load(issue);
+    this.checkState(state);
+    const { claim, tdd } = state;
+    const head = pr.head?.sha;
+    const branch = issueBranch(issue);
+    const claimContext = { prNumber: number, issue, head, branch };
+    if (claim?.issue !== issue || claim.branch !== branch || !exactHead(head))
+      throw new Error("Review recovery requires the exact claimed issue branch and PR head");
+    this.assertClaimedFixHead(pr, claimContext, "Review recovery");
+    if (pr.user?.id === this.reviewerId)
+      throw new Error("Review recovery requires an independent reviewer");
+    const { default_branch: baseRef } = await this.api.request(`repos/${this.repo}`);
+    const base = pr.base?.sha;
+    const trustedBase = { base, baseRef };
+    if (!baseRef || !exactHead(base) || !matchesReviewBase(pr, trustedBase, this.repo))
+      throw new Error("Review recovery requires an exact base on the trusted default branch");
+
+    /**
+     * Rechecks accepted issue scope and the remote PR before recording evidence or dispatching work.
+     * @returns {Promise<void>} Resolves when the exact snapshot and claim still match.
+     */
+    const recheck = async () => {
+      await this.refreshReviewControls?.();
+      await this.checkClaimTriage(
+        await this.issue(issue),
+        state,
+        this.project.find(this.repo, issue),
+      );
+      const current = await this.api.request(path);
+      if (current.head?.sha !== head || !matchesReviewBase(current, trustedBase, this.repo))
+        throw new Error(
+          "The PR head or trusted base changed during review recovery. Retry the current PR",
+        );
+      this.assertClaimedFixHead(current, claimContext, "Review recovery");
+    };
+    await this.checkClaimTriage(
+      await this.issue(issue),
+      state,
+      this.project.find(this.repo, issue),
+    );
+    const { state: reviewState } = await this.ledger.load(number);
+    this.checkState(reviewState);
+    const recorded = (reviewState.reviews || reviewState.history || []).find(
+      (entry) => entry.head === head,
+    );
+    if (recorded) {
+      const pendingStatus = reviewState.pendingReviewStatus;
+      if (!pendingStatus || pendingStatus.head !== head)
+        return { action: "already-reviewed", pr: number, head, round: recorded.round };
+      if (
+        pendingStatus.round !== recorded.round ||
+        !matchesReviewBase(pr, pendingStatus, this.repo)
+      )
+        throw new Error(
+          "Review status needs reconciliation for the recorded head and trusted base",
+        );
+      const checks = await this.checksForHead(head);
+      await recheck();
+      if (!checks.ready) return { action: "wait-ci", pr: number, head, checks: checks.required };
+      return this.finishRecoveredReview(number, reviewState, { retry: true });
+    }
+    const history = this.correctionHistory(reviewState);
+    const assignment = reviewState.reviewAssignment;
+    if (assignment) {
+      return {
+        action: "already-assigned",
+        pr: number,
+        head,
+        assignment: assignment.id,
+        assignedHead: assignment.head,
+        round: assignment.round,
+      };
+    }
+    if (
+      !tdd ||
+      !hasCurrentGreen(state, tdd.head) ||
+      tdd.owner !== null ||
+      tdd.issue !== issue ||
+      tdd.branch !== branch ||
+      tdd.acceptanceDigest !== state.triagedDigest ||
+      state.fixPR ||
+      ![tdd.head, tdd.baseline, tdd.redHead].every(exactHead) ||
+      !tdd.evidence?.length ||
+      !tdd.expectedFailures?.length
+    )
+      throw new Error(
+        "Review recovery requires a completed Green handoff with accepted Red evidence",
+      );
+
+    const previousRecovery = state.reviewRecovery;
+    if (tdd.head !== head || (previousRecovery?.head === head && previousRecovery.base !== base)) {
+      const previousHead = tdd.head !== head ? tdd.head : previousRecovery.previousHead;
+      if (!exactHead(previousHead) || previousHead === head)
+        throw new Error(
+          "Review recovery cannot establish the previous Green head for the changed base",
+        );
+      const refreshed = await verifyReviewCandidate({
+        root,
+        git,
+        verify,
+        repo: this.repo,
+        token: this.api.token,
+        config: this.config,
+        head,
+        base,
+        tdd: { ...tdd, head: previousHead },
+      });
+      await recheck();
+      state.tdd = refreshed;
+      state.reviewRecovery = { head, previousHead, base };
+      await this.ledger.save(issue);
+    }
+
+    const checks = await this.checksForHead(head);
+    await recheck();
+    if (!checks.ready) return { action: "wait-ci", pr: number, head, checks: checks.required };
+    const round = history.length + 1;
+    const id = randomUUID();
+    reviewState.reviewAssignment = { id, head, round, ...trustedBase };
+    delete reviewState.pendingReviewStatus;
+    await this.ledger.save(number);
+    try {
+      await recheck();
+    } catch (error) {
+      await this.releaseReview(number, id);
+      throw error;
+    }
+    return { action: "review", pr: number, issue, head, round, assignment: id };
+  }
+
+  /**
+   * Releases the reservation after the harness confirms the exact reviewer is stopped or never launched.
+   * @param {number} number Pull request number.
+   * @param {string} assignment Exact reservation ID.
+   * @returns {Promise<object>} The released reservation.
+   */
+  async releaseReview(number, assignment) {
+    if (!Number.isSafeInteger(number) || number < 1 || typeof assignment !== "string")
+      throw new Error("Release requires a positive PR number and its exact review assignment");
+    const { state } = await this.ledger.load(number);
+    if (state.pendingReview)
+      throw new Error(
+        "An earlier review has an uncertain result. Inspect GitHub before releasing it",
+      );
+    if (state.reviewAssignment?.id !== assignment)
+      throw new Error("Review release must match the recorded assignment");
+    const { head } = state.reviewAssignment;
+    delete state.reviewAssignment;
+    await this.ledger.save(number);
+    return { action: "released", pr: number, head, assignment };
+  }
+
+  /**
+   * Completes the status for a recorded formal review without publishing another GitHub review.
+   * @param {number} number Pull request number.
+   * @param {object} state Pull request ledger state containing the pending status.
+   * @param {{retry: boolean=}} [options] Whether to check for a status from a previous attempt.
+   * @returns {Promise<object>} Recorded decision or a changed-head result.
+   */
+  async finishRecoveredReview(number, state, { retry = false } = {}) {
+    const { head, decision } = state.pendingReviewStatus;
+    const body = reviewStatusBody(decision);
+    const statuses = retry
+      ? await this.api.list(`repos/${this.repo}/commits/${head}/statuses`)
+      : [];
+    const existing = statuses.find(
+      (status) => status.context === body.context && status.creator?.id === this.writerId,
+    );
+    const pr = await this.api.request(`repos/${this.repo}/pulls/${number}`);
+    if (
+      pr.head?.sha !== head ||
+      !matchesReviewBase(pr, state.pendingReviewStatus, this.repo) ||
+      pr.state !== "open" ||
+      pr.draft
+    )
+      return { action: "head-changed", head: pr.head?.sha, reviewedHead: head };
+    this.checkControlLabels(pr);
+    if (existing?.state !== body.state || existing?.description !== body.description)
+      await this.api.request(`repos/${this.repo}/statuses/${head}`, { method: "POST", body });
+    delete state.pendingReviewStatus;
+    await this.ledger.save(number);
+    return decision;
+  }
+
+  /**
    * Publishes the formal review decision and inline findings.
    * @param {number} number Pull request number.
    * @param {object} data Exact-head review verdict, metadata, and findings.
@@ -1202,7 +1516,8 @@ export class LocalOrchestrator {
   async review(number, data) {
     if (!Number.isSafeInteger(number) || number < 1 || !/^[a-f0-9]{40}$/.test(data.head))
       throw new Error("Review requires a positive PR number and exact head SHA");
-    const pr = await this.api.request(`repos/${this.repo}/pulls/${number}`);
+    const path = `repos/${this.repo}/pulls/${number}`;
+    const pr = await this.api.request(path);
     await this.admit(pr);
     if (
       pr.state !== "open" ||
@@ -1216,6 +1531,16 @@ export class LocalOrchestrator {
       );
     const { state } = await this.ledger.load(number);
     this.checkState(state);
+    const assignment = state.reviewAssignment;
+    if (
+      (assignment &&
+        (data.assignment !== assignment.id ||
+          data.head !== assignment.head ||
+          data.round !== assignment.round ||
+          !matchesReviewBase(pr, assignment, this.repo))) ||
+      (!assignment && data.assignment !== undefined)
+    )
+      throw new Error("Review requires the current recovery assignment and its exact PR revision");
     if (
       state.reviews &&
       state.history &&
@@ -1262,11 +1587,35 @@ export class LocalOrchestrator {
     const issues = closingIssues(pr);
     const [issueNumber] = issues;
     let linkedIssue;
+    let issueState;
+    if (assignment && issues.length !== 1)
+      throw new Error("Review recovery requires exactly one claimed issue");
     if (issueNumber) {
       linkedIssue = await this.api.request(`repos/${this.repo}/issues/${issueNumber}`);
       this.checkControlLabels(linkedIssue);
-      const { state: issueState } = await this.ledger.load(issueNumber);
+      ({ state: issueState } = await this.ledger.load(issueNumber));
       this.checkState(issueState);
+      if (issueState.reviewRecovery?.head === data.head && !assignment)
+        throw new Error(
+          "Resume the recovered review to reserve a current assignment before publication",
+        );
+      if (assignment) {
+        if (
+          issueState.claim?.issue !== issueNumber ||
+          issueState.claim?.branch !== issueBranch(issueNumber)
+        )
+          throw new Error("Review recovery requires the accepted claim");
+        this.assertClaimedFixHead(
+          pr,
+          {
+            prNumber: number,
+            issue: issueNumber,
+            branch: issueState.claim.branch,
+            head: data.head,
+          },
+          "Review recovery",
+        );
+      }
       if (issueState.claim && issueState.triage)
         await this.checkClaimTriage(
           linkedIssue,
@@ -1285,6 +1634,7 @@ export class LocalOrchestrator {
     const metadata = { ...data };
     delete metadata.comments;
     delete metadata.body;
+    delete metadata.assignment;
     const body = `${data.body || "Agent review"}\n\n\`\`\`workflow-review\n${JSON.stringify(metadata)}\n\`\`\``;
     if (Buffer.byteLength(body) > 50000) throw new Error("Review report is too large");
     if (requiredChecks(this.config).length) {
@@ -1293,13 +1643,42 @@ export class LocalOrchestrator {
         throw new Error(
           `Required CI checks must complete successfully for this PR head; run grait github checks --pr ${number}`,
         );
-      const current = await this.api.request(`repos/${this.repo}/pulls/${number}`);
+      const current = await this.api.request(path);
       if (current.head?.sha !== data.head || current.state !== "open" || current.draft)
         throw new Error("PR changed while checking required CI; reevaluate the current PR head");
     }
     state.pendingReview = { head: data.head, round: data.round };
     await this.ledger.save(number);
-    const published = await this.reviewerApi.request(`repos/${this.repo}/pulls/${number}/reviews`, {
+    if (assignment) {
+      try {
+        await this.refreshReviewControls?.();
+        await this.checkClaimTriage(
+          await this.issue(issueNumber),
+          issueState,
+          this.project.find(this.repo, issueNumber),
+        );
+        if (requiredChecks(this.config).length && !(await this.checksForHead(data.head)).ready)
+          throw new Error("Required CI checks changed before review publication");
+        const current = await this.api.request(path);
+        if (current.head?.sha !== data.head || !matchesReviewBase(current, assignment, this.repo))
+          throw new Error("The PR head or trusted base changed before review publication");
+        this.assertClaimedFixHead(
+          current,
+          {
+            prNumber: number,
+            issue: issueNumber,
+            branch: issueState.claim.branch,
+            head: data.head,
+          },
+          "Review recovery",
+        );
+      } catch (error) {
+        delete state.pendingReview;
+        await this.ledger.save(number);
+        throw error;
+      }
+    }
+    const published = await this.reviewerApi.request(`${path}/reviews`, {
       method: "POST",
       body: { commit_id: data.head, event: data.verdict, body, comments },
     });
@@ -1314,28 +1693,30 @@ export class LocalOrchestrator {
     state.reviews = history;
     if (state.history) state.history = history;
     delete state.pendingReview;
+    if (assignment) delete state.reviewAssignment;
     const decision = loopDecision(history, this.config);
     if (decision.action === "pause") {
       state.paused = true;
       state.reason = decision.reason;
     }
+    if (assignment)
+      state.pendingReviewStatus = {
+        head: data.head,
+        base: assignment.base,
+        baseRef: assignment.baseRef,
+        round: data.round,
+        decision,
+      };
     await this.ledger.save(number);
-    await this.api.request(`repos/${this.repo}/statuses/${data.head}`, {
-      method: "POST",
-      body: {
-        context: "Agent review",
-        state:
-          decision.action === "human-merge"
-            ? "success"
-            : decision.action === "pause"
-              ? "error"
-              : "failure",
-        description:
-          decision.action === "human-merge"
-            ? "Current revision approved; human merge required"
-            : (decision.reason || "Review findings require corrections").slice(0, 140),
-      },
-    });
+    if (assignment) {
+      const result = await this.finishRecoveredReview(number, state);
+      if (result !== decision) return result;
+    } else {
+      await this.api.request(`repos/${this.repo}/statuses/${data.head}`, {
+        method: "POST",
+        body: reviewStatusBody(decision),
+      });
+    }
     if (
       data.conflicts &&
       issues.length === 1 &&
