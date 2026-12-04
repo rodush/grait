@@ -1919,7 +1919,9 @@ test("accepted claims resume during Review work without starting another story",
 const recoveryCheck = { name: "Integration", appId: 18 };
 const recoveryTestFile = "tests/outcome.test.mjs";
 const recoveryTestId = `${recoveryTestFile}::outcome satisfies the issue`;
+const recoveryFixtureFile = "tests/helpers/outcome-fixture.mjs";
 
+/** Builds real Green and candidate commits for recovery, with mocked GitHub state. */
 async function reviewRecoveryFixture(t, update) {
   const f = fixture({ ci: { requiredChecks: [recoveryCheck] } });
   const root = await realpath(await mkdtemp(join(tmpdir(), "grait-review-recovery-")));
@@ -1942,23 +1944,100 @@ async function reviewRecoveryFixture(t, update) {
   runGit("config", "user.email", "review-recovery@example.test");
   runGit("config", "commit.gpgsign", "false");
   runGit("remote", "add", "origin", `https://github.com/${repo}.git`);
+  const fixtureMerge = update.startsWith("fixture-merge");
+  const fixtureSource = [
+    "export const upstream = 'before';",
+    "",
+    "// Keep the branch and upstream changes on separate lines.",
+    "",
+    "export const branch = 'before';",
+    "",
+  ].join("\n");
+  if (fixtureMerge) await commitFile(recoveryFixtureFile, fixtureSource);
   const baseline = await commitFile("src/outcome.mjs", "export default false;\n");
   const branch = f.pull.head.ref;
   runGit("switch", "-c", branch);
+  const branchFixture = fixtureSource.replace("branch = 'before'", "branch = 'accepted'");
+  if (fixtureMerge) await commitFile(recoveryFixtureFile, branchFixture);
+  const fixtureImport = fixtureMerge
+    ? 'import { branch } from "./helpers/outcome-fixture.mjs";'
+    : "";
+  const checkFixture = fixtureMerge ? 'assert.equal(branch, "accepted");' : "";
   const testSource = `import test from "node:test";
 import assert from "node:assert/strict";
 import outcome from "../src/outcome.mjs";
-test("outcome satisfies the issue", () => assert.equal(outcome, true));\n`;
+${fixtureImport}
+test("outcome satisfies the issue", () => {
+  ${checkFixture}
+  assert.equal(outcome, true);
+});
+`;
   const redHead = await commitFile(recoveryTestFile, testSource);
   const previousHead = await commitFile("src/outcome.mjs", "export default true;\n");
   let trustedBase = baseline;
-  if (update === "merge") {
+  if (fixtureMerge) {
     runGit("switch", "main");
-    trustedBase = await commitFile("config/main-only.json", '{"value":true}\n');
+    const changedExport = update === "fixture-merge-conflict" ? "branch" : "upstream";
+    await commitFile(
+      recoveryFixtureFile,
+      fixtureSource.replace(`${changedExport} = 'before'`, `${changedExport} = 'upstream'`),
+    );
+    trustedBase = await commitFile("src/outcome.mjs", "export default null;\n");
     runGit("switch", branch);
-    runGit("merge", "--no-edit", "main");
+    assert.throws(() => runGit("merge", "--no-edit", "main"), { status: 1 });
+    const conflictPaths = ["src/outcome.mjs"];
+    if (update === "fixture-merge-conflict") conflictPaths.push(recoveryFixtureFile);
+    assert.deepEqual(runGit("diff", "--name-only", "--diff-filter=U").split("\n"), conflictPaths);
+    await writeFile(
+      join(root, "src/outcome.mjs"),
+      "export default true;\n// Resolve the source conflict.\n",
+    );
+    runGit("add", "src/outcome.mjs");
+    if (update === "fixture-merge-conflict") {
+      // Selecting the PR version leaves the path unchanged from the first parent.
+      await writeFile(join(root, recoveryFixtureFile), branchFixture);
+      runGit("add", recoveryFixtureFile);
+    }
+    if (update === "fixture-merge-mode") runGit("update-index", "--chmod=+x", recoveryFixtureFile);
+    runGit("commit", "-m", "Merge trusted main");
+    if (update === "fixture-merge-later-edit") {
+      await commitFile(recoveryFixtureFile, branchFixture);
+    }
+  } else if (update === "merge" || update === "octopus" || update === "untrusted-merge") {
+    runGit("switch", "main");
+    if (update === "untrusted-merge") {
+      runGit("switch", "-c", "side");
+    }
+    const merged = await commitFile("config/main-only.json", '{"value":true}\n');
+    if (update !== "untrusted-merge") trustedBase = merged;
+    runGit("switch", branch);
+    if (update === "octopus") {
+      // Record an unusual three-parent merge, even though its extra parent is redundant.
+      runGit("merge", "--no-commit", merged);
+      const tree = runGit("write-tree");
+      const octopus = runGit(
+        "commit-tree",
+        tree,
+        "-p",
+        previousHead,
+        "-p",
+        merged,
+        "-p",
+        baseline,
+        "-m",
+        "Octopus",
+      );
+      runGit("reset", "--hard", octopus);
+    } else {
+      runGit("merge", "--no-edit", merged);
+    }
   } else if (update === "tests") {
     await commitFile(recoveryTestFile, `${testSource}// An edit to the accepted test.\n`);
+  } else if (update === "transient-test-edit") {
+    await commitFile(recoveryTestFile, `${testSource}// An edit to the accepted test.\n`);
+    await commitFile(recoveryTestFile, testSource);
+  } else if (update === "new-test") {
+    await commitFile("tests/new.test.mjs", "// A new PR-specific test path.\n");
   } else if (update === "scope") {
     await commitFile("config/unrelated.json", "{}\n");
   } else if (update === "diverged") {
@@ -2107,6 +2186,72 @@ test("review recovery refreshes an approved PR after it merges the trusted base"
   assert.deepEqual(f.moves, []);
 });
 
+test("review recovery accepts a clean fixture merge with a separate source conflict", async (t) => {
+  const f = await reviewRecoveryFixture(t, "fixture-merge-clean");
+  f.check("queued", null);
+  await assert.doesNotReject(async () => {
+    const waiting = await f.resume();
+    assert.equal(waiting.action, "wait-ci");
+    assert.equal(waiting.head, f.candidate);
+  });
+  const state = await f.ledger(1);
+  assert.deepEqual(state.claim, f.claim);
+  assert.equal(state.tdd.head, f.candidate);
+  assert.equal(state.tdd.redHead, f.previousTdd.redHead);
+  assert.deepEqual(
+    state.tdd.evidence.slice(0, f.previousTdd.evidence.length),
+    f.previousTdd.evidence,
+  );
+  assert.equal(f.verification.length, 1);
+  assert.equal(f.verification[0].head, f.candidate);
+  assert.equal(f.verification[0].phase, "green");
+  assert.deepEqual((await f.ledger(7)).reviews, [f.priorReview]);
+  assert.equal(f.publishedReviews.length, 1);
+  assert.equal(f.item.status, f.config.statuses.review);
+  assert.deepEqual(f.moves, []);
+
+  f.check("completed", "success");
+  const result = await f.resume();
+  assert.equal(result.action, "review");
+  assert.equal(result.head, f.candidate);
+  assert.equal(result.round, 2);
+  assert.equal((await f.resume()).assignment, result.assignment);
+  assert.equal(f.publishedReviews.length, 1);
+  const review = f.review({ round: 2, assignment: result.assignment });
+  await f.newOrchestrator().review(7, review);
+  assert.equal(f.publishedReviews.length, 2);
+  assert.equal(f.publishedReviews[0].commit_id, f.previousTdd.head);
+  assert.equal(f.publishedReviews[1].commit_id, f.candidate);
+});
+
+test("review recovery blocks a protected fixture conflict even if the PR version is kept", async (t) => {
+  const f = await reviewRecoveryFixture(t, "fixture-merge-conflict");
+  await assert.rejects(f.resume, /conflict.*(?:fixture|test)|(?:fixture|test).*conflict/i);
+  assert.equal(f.verification.length, 0);
+  assert.deepEqual((await f.ledger(1)).tdd, f.previousTdd);
+});
+
+test("review recovery blocks a protected test edit that is reverted before the candidate", async (t) => {
+  const f = await reviewRecoveryFixture(t, "transient-test-edit");
+  await assert.rejects(f.resume, /test|handoff/i);
+  assert.equal(f.verification.length, 0);
+  assert.deepEqual((await f.ledger(1)).tdd, f.previousTdd);
+});
+
+test("review recovery blocks a protected fixture edit after a clean merge", async (t) => {
+  const f = await reviewRecoveryFixture(t, "fixture-merge-later-edit");
+  await assert.rejects(f.resume, /test|fixture|handoff/i);
+  assert.equal(f.verification.length, 0);
+  assert.deepEqual((await f.ledger(1)).tdd, f.previousTdd);
+});
+
+test("review recovery blocks a merge with multiple upstream parents", async (t) => {
+  const f = await reviewRecoveryFixture(t, "octopus");
+  await assert.rejects(f.resume, /parent|ambiguous/i);
+  assert.equal(f.verification.length, 0);
+  assert.deepEqual((await f.ledger(1)).tdd, f.previousTdd);
+});
+
 test("review recovery runs accepted tests on an in-scope documentation follow-up and publishes once", async (t) => {
   const f = await reviewRecoveryFixture(t, "docs");
   const result = await f.resume();
@@ -2138,13 +2283,16 @@ test("review recovery runs accepted tests on an in-scope documentation follow-up
 test("review recovery blocks revised acceptance tests and unsafe candidate history or scope", async (t) => {
   for (const [update, explanation] of [
     ["tests", /test|handoff/i],
+    ["new-test", /test|handoff/i],
+    ["fixture-merge-mode", /test|fixture|handoff/i],
+    ["untrusted-merge", /trust|ancestr/i],
     ["diverged", /ancestr|diverg|descend|rewrite|merge.base/i],
     ["scope", /scope|protect|path/i],
   ]) {
     const f = await reviewRecoveryFixture(t, update);
     // Distinguish a missing feature from an actual recovery blocker.
     assert.equal(typeof f.orchestrator.resumeReview, "function");
-    await assert.rejects(f.resume, explanation);
+    await assert.rejects(f.resume, explanation, update);
     const state = await f.ledger(1);
     assert.deepEqual(state.tdd, f.previousTdd);
     assert.deepEqual(state.claim, f.claim);
