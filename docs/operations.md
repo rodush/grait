@@ -230,7 +230,7 @@ In the GRAIT source repository, Dependabot updates the deterministic Actions and
 
 ## Optional releases
 
-The GRAIT source repository includes a deterministic, manual `release.yml` for maintainers. Packaged installation supplies GRAIT validation, and application owners manage their own release workflow. To configure the source repository's optional release workflow, give a dedicated release App contents write access, set `RELEASE_APP_CLIENT_ID` and `RELEASE_APP_ID`, and store its key only as `RELEASE_APP_PRIVATE_KEY` in the protected `release` environment. Register its numeric App ID as the sole integration allowed to create `v*` tags in the **Release tag creation** ruleset. Keep **Immutable release tags** active, prohibiting updates and deletion without bypass. Existing integrations can use the human-only token mode.
+The GRAIT source repository includes a deterministic, manual `release.yml` for maintainers. Packaged installation supplies GRAIT validation, and application owners manage their own release workflow. To configure the source repository's optional release workflow, give a dedicated release App contents write access, set `RELEASE_APP_CLIENT_ID` and `RELEASE_APP_ID`, and store its key only as `RELEASE_APP_PRIVATE_KEY` in the protected `release` environment. With a numeric `RELEASE_APP_ID`, the release App is the sole bypass actor in the active **Release tag protections** ruleset. Human-only token mode uses the designated human operators when no release App ID is configured. The bypass allows these actors to create, move, and delete matching `v*` tags. Other writers are subject to all three restrictions.
 
 A configured human operator requests a version from the default branch:
 
@@ -238,4 +238,4 @@ A configured human operator requests a version from the default branch:
 gh workflow run release.yml -f version=v1.2.3
 ```
 
-The environment requires human approval. The script requires successful CI on the current default head, creates a new immutable tag, and publishes the release. Agents never dispatch this workflow. It uses no model, provider key, or subscription allowance. Application deployment is project-specific.
+The environment requires human approval. The script requires successful CI on the current default head. It rejects an existing version tag, creates a fresh tag, verifies it points to the validated source commit, and publishes the release. Agents never dispatch this workflow. It uses no model, provider key, or subscription allowance. Application deployment is project-specific.

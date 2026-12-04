@@ -1,6 +1,12 @@
 import { createInterface } from "node:readline";
 import { parse } from "yaml";
-import { sameLogin } from "./policy.mjs";
+import {
+  findLegacyReleaseRules,
+  findRepositoryRuleset,
+  matchesRuleValue,
+  releaseTagPolicy,
+  releaseTagRulesetName,
+} from "./rulesets.mjs";
 
 const legacyValidationCheckName = "Template validation";
 export const configurationValidationCheckName = "GRAIT configuration validation";
@@ -56,6 +62,8 @@ export function repositoryRules(
     throw new Error(
       "A resolved positive safe integer GitHub Actions App ID is required for the CI publisher binding",
     );
+  if (releaseAppId && (!Number.isSafeInteger(Number(releaseAppId)) || Number(releaseAppId) <= 0))
+    throw new Error("Release App ID must be a positive safe integer");
   const conditions = { ref_name: { include: ["~DEFAULT_BRANCH"], exclude: [] } };
   return [
     {
@@ -95,10 +103,8 @@ export function repositoryRules(
       ],
     },
     {
-      name: "Release tag creation",
-      target: "tag",
-      enforcement: "active",
-      conditions: { ref_name: { include: ["refs/tags/v*"], exclude: [] } },
+      name: releaseTagRulesetName,
+      ...structuredClone(releaseTagPolicy),
       bypass_actors: releaseAppId
         ? [{ actor_id: Number(releaseAppId), actor_type: "Integration", bypass_mode: "always" }]
         : actors.map((actor) => ({
@@ -106,15 +112,6 @@ export function repositoryRules(
             actor_type: "User",
             bypass_mode: "always",
           })),
-      rules: [{ type: "creation" }],
-    },
-    {
-      name: "Immutable release tags",
-      target: "tag",
-      enforcement: "active",
-      conditions: { ref_name: { include: ["refs/tags/v*"], exclude: [] } },
-      bypass_actors: [],
-      rules: [{ type: "update" }, { type: "deletion" }],
     },
   ];
 }
@@ -258,33 +255,6 @@ export function rulesetSetupLog(message) {
 }
 
 /**
- * Compares rule values, including unordered array values.
- * @param {*} actual Observed rule value.
- * @param {*} expected Required rule value.
- * @returns {boolean} Whether both values match recursively.
- */
-function matchesRuleValue(actual, expected) {
-  if (Array.isArray(expected)) {
-    if (!Array.isArray(actual) || actual.length !== expected.length) return false;
-    const remaining = [...actual];
-    return expected.every((value) => {
-      const index = remaining.findIndex((candidate) => matchesRuleValue(candidate, value));
-      if (index < 0) return false;
-      remaining.splice(index, 1);
-      return true;
-    });
-  }
-  if (expected && typeof expected === "object")
-    return (
-      actual &&
-      typeof actual === "object" &&
-      !Array.isArray(actual) &&
-      Object.entries(expected).every(([key, value]) => matchesRuleValue(actual[key], value))
-    );
-  return actual === expected;
-}
-
-/**
  * Confirms the active repository rules match the required configuration.
  * @param {{list: function(string):Promise.<object[]>, request: function(string):Promise.<object>}} api GitHub API client.
  * @param {string} repo Repository name in owner/name form.
@@ -295,14 +265,15 @@ export async function verifyActiveRepositoryRules(api, repo, rules) {
   try {
     const rulesets = await api.list("repos/" + repo + "/rulesets");
     for (const rule of rules) {
-      const stored = rulesets.find(
-        (item) => item.name === rule.name && sameLogin(item.source, repo),
-      );
+      const stored = findRepositoryRuleset(rulesets, repo, rule);
       if (!Number.isSafeInteger(stored?.id) || stored.id < 1) return false;
       const current = await api.request("repos/" + repo + "/rulesets/" + stored.id);
       if (!matchesRuleValue(current, rule)) return false;
     }
-    return true;
+    return (
+      !rules.some((rule) => rule.name === releaseTagRulesetName) ||
+      !(await findLegacyReleaseRules(api, repo, rulesets)).length
+    );
   } catch (error) {
     if (error.status === 403 || error.status === 404) return false;
     throw error;

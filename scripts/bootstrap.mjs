@@ -74,7 +74,7 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
     repositorySettings,
     rulesets: [
       "Required delivery gates (staged disabled until activation)",
-      "Release tag creation and immutability (active immediately)",
+      "Release tag protections (active immediately)",
     ],
     releaseEnvironment:
       "Selected human maintainers approve releases; the requesting human may approve",
@@ -353,12 +353,13 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
         (values["writer-login"].endsWith("[bot]")
           ? (await api.request(`apps/${values["writer-login"].replace(/\[bot\]$/, "")}`)).id
           : null);
-      if (values["release-app-id"]) {
+      const releaseAppId = values["release-app-id"] ?? variable("RELEASE_APP_ID");
+      if (releaseAppId) {
         const reviewerAppId =
           identityNumber(
             suppliedBindings?.REVIEW_APP_ID ?? variable(publishingRoles.reviewer.app),
           ) ?? (await api.request(`apps/${values["reviewer-login"].replace(/\[bot\]$/, "")}`)).id;
-        if ([statusAppId, reviewerAppId].includes(Number(values["release-app-id"])))
+        if ([statusAppId, reviewerAppId].includes(Number(releaseAppId)))
           throw new Error("Release App must be separate from implementation and review Apps");
       }
       await setVariable("RULESET_ENFORCEMENT", "pending");
@@ -368,7 +369,7 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
         rules: repositoryRules(
           actors,
           statusAppId,
-          values["release-app-id"],
+          releaseAppId,
           actionsAppId,
           values["setup-root"] ? configurationValidationCheckName : undefined,
         ),
