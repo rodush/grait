@@ -107,6 +107,61 @@ function replayConflictPaths(fields) {
 }
 
 /**
+ * Verifies protected test paths against a Git replay with the supplied attribute source.
+ * @param {object} options Isolated Git runner, merge commits, and trusted test scope.
+ * @returns {Promise<void>} Resolves when the committed test paths match the clean replay.
+ */
+async function assertReplayedTestPaths({
+  replay,
+  commit,
+  parent,
+  upstream,
+  attributeSource,
+  config,
+  protectedTests,
+}) {
+  const context =
+    attributeSource === parent ? commit : `${commit} under trusted upstream attributes`;
+  const { code, stdout: result } = await replay(
+    [
+      `--attr-source=${attributeSource}`,
+      "merge-tree",
+      "--write-tree",
+      "--name-only",
+      "--messages",
+      "-z",
+      parent,
+      upstream,
+    ],
+    true,
+  );
+  const [tree, ...fields] = result.split("\0");
+  let conflicts;
+  try {
+    if ((code !== 0 && code !== 1) || !/^[a-f0-9]{40}$/.test(tree))
+      throw new Error("Git did not produce a merge tree");
+    conflicts = code === 1 ? replayConflictPaths(fields) : [];
+  } catch (error) {
+    throw new Error(
+      `Review recovery could not replay merge ${context}: ${error.message}. Use Git 2.41 or newer and reconcile the merge with the maintainer`,
+    );
+  }
+  for (const path of conflicts) {
+    if (isTestPath(path, config) || protectedTests.some((test) => test.startsWith(`${path}/`)))
+      throw new Error(
+        `Acceptance test conflict in trusted merge ${context} at ${JSON.stringify(path)}. Reconcile this candidate with a fresh tester handoff`,
+      );
+  }
+  const mismatch = (await reviewChangedPaths(replay, tree, commit)).find((path) =>
+    isTestPath(path, config),
+  );
+  if (mismatch)
+    throw new Error(
+      `Acceptance tests changed in merge ${context} at ${JSON.stringify(mismatch)} relative to Git's replay. Reconcile this candidate with a fresh tester handoff`,
+    );
+}
+
+/**
  * Verifies each two-parent merge without consulting the coordinator's working
  * tree or invoking local merge drivers. The replay writes only temporary Git objects.
  * @param {object} options Git runner, merge history, and trusted test scope.
@@ -132,43 +187,29 @@ async function assertMergedTestProvenance({ git, run, merges, config, protectedT
   try {
     await replay(["init", "--bare", "--template="]);
     for (const [commit, parent, upstream] of merges) {
-      const { code, stdout: result } = await replay(
+      const options = { replay, commit, parent, upstream, config, protectedTests };
+      await assertReplayedTestPaths({ ...options, attributeSource: parent });
+      const { code } = await replay(
         [
-          `--attr-source=${parent}`,
-          "merge-tree",
-          "--write-tree",
-          "--name-only",
-          "--messages",
-          "-z",
+          "diff",
+          "--quiet",
+          "--no-ext-diff",
+          "--no-renames",
+          "--ignore-submodules=none",
           parent,
           upstream,
+          "--",
+          ".gitattributes",
+          ":(glob)**/.gitattributes",
         ],
         true,
       );
-      const [tree, ...fields] = result.split("\0");
-      let conflicts;
-      try {
-        if ((code !== 0 && code !== 1) || !/^[a-f0-9]{40}$/.test(tree))
-          throw new Error("Git did not produce a merge tree");
-        conflicts = code === 1 ? replayConflictPaths(fields) : [];
-      } catch (error) {
+      if (code !== 0 && code !== 1)
         throw new Error(
-          `Review recovery could not replay merge ${commit}: ${error.message}. Use Git 2.41 or newer and reconcile the merge with the maintainer`,
+          `Review recovery could not compare Git attributes for merge ${commit}. Reconcile the merge with the maintainer`,
         );
-      }
-      for (const path of conflicts) {
-        if (isTestPath(path, config) || protectedTests.some((test) => test.startsWith(`${path}/`)))
-          throw new Error(
-            `Acceptance test conflict in trusted merge ${commit} at ${JSON.stringify(path)}. Reconcile this candidate with a fresh tester handoff`,
-          );
-      }
-      const mismatch = (await reviewChangedPaths(replay, tree, commit)).find((path) =>
-        isTestPath(path, config),
-      );
-      if (mismatch)
-        throw new Error(
-          `Acceptance tests changed in merge ${commit} at ${JSON.stringify(mismatch)} relative to Git's replay. Reconcile this candidate with a fresh tester handoff`,
-        );
+      // The first parent's attributes may include candidate-authored merge rules.
+      if (code === 1) await assertReplayedTestPaths({ ...options, attributeSource: upstream });
     }
   } finally {
     await rm(scratch, { recursive: true, force: true });
