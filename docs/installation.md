@@ -1,6 +1,6 @@
 # Installation and configuration
 
-Install GRAIT into a new or existing GitHub application repository with the prebuilt CLI from the public npm registry, GitHub Packages, or a reviewed Git commit. One user-owned host runs the local harness. GitHub supplies issues, a Project, PRs, reviews, and deterministic CI.
+Install GRAIT into a new or existing GitHub application repository with the prebuilt CLI from the public npm registry, GitHub Packages, or a historical Git commit with a prebuilt bundle. One user-owned host runs the local harness. GitHub supplies issues, a Project, PRs, reviews, and deterministic CI.
 
 ## Host prerequisites
 
@@ -37,7 +37,7 @@ node -p 'require(process.argv[1]).graitSourceRevision' "$(npm root --global)/@ro
 
 Replace `VERSION` with the selected release and confirm that `grait --version` reports it. Compare the manifest's full source SHA with the source commit shown under Provenance on the npm release page. If you previously configured the `@rodush` scope for GitHub Packages, start with a clean npm user config for the public install.
 
-In the target checkout, create an integration branch and run `grait init --plan` for a new installation or `grait upgrade --plan` for an existing packaged installation. GRAIT checks the exact published registry version and source SHA, and compares the executable with the committed CLI at that SHA. Compare the preview's revision and validation workflow pin with the same SHA. GitHub authentication for configuring the target repository is separate. Continue with [guided configuration](#guided-configuration) or [upgrade the existing installation](#upgrade-an-existing-grait-installation).
+In the target checkout, create an integration branch and run `grait init --plan` for a new installation or `grait upgrade --plan` for an existing packaged installation. GRAIT checks the exact published registry version and compares the installed executable with trusted bytes for that release. It verifies the recorded SHA against the canonical source manifest. Older releases use the executable tracked at that SHA. Confirm the preview shows the verified source SHA and the expected workflow package pin. GitHub authentication for configuring the target repository is separate. Continue with [guided configuration](#guided-configuration) or [upgrade the existing installation](#upgrade-an-existing-grait-installation).
 
 ## Install from GitHub Packages
 
@@ -144,14 +144,13 @@ jobs:
 **Always use a configuration PR!**\
 A direct push of the setup commit to the default branch blocks activation even when GitHub allows the push.
 
-For a Git installation, use the npm bootstrap below. It selects the tip of `main` at install time, verifies npm's resolved Git SHA, and records that SHA against the global executable.
+To copy a verified published package to a global npm prefix, use the exact version in the command below. Replace `VERSION` with that release.
 
 ```sh
-npm exec --yes --allow-git=all --ignore-scripts \
-  --package='git+https://github.com/rodush/grait.git#main' -- grait install-global
+npm exec --yes --ignore-scripts --package="@rodush/grait@VERSION" -- grait install-global
 ```
 
-If the scoped Git package reports a global executable conflict, follow [the global package migration steps](#replace-an-older-global-install). For a reviewed version, replace `main` with its full commit SHA or an exact Git tag such as `v1.2.3`. The revision must include the global installer. The Git opt-in is scoped to this npm invocation. If you install into an isolated npm prefix with `grait install-global --prefix PATH`, put that prefix's npm executable directory on your `PATH`. Bare `grait init` uses the installed immutable SHA even if its branch or tag moves. Generated CI also uses an immutable SHA.
+For a historical Git package, use the [pinned CLI function](#choose-and-run-a-pinned-cli) to run `grait install-global` from its full SHA. If you use `grait install-global --prefix PATH`, put that prefix's executable directory on `PATH`. Bare `grait init` uses the installed package's verified immutable SHA.
 
 In a clean target checkout, create the integration branch and preview the plan:
 
@@ -160,7 +159,7 @@ git switch -c chore/adopt-grait
 grait init --plan
 ```
 
-The plan shows the target repository, harness, maintainers, Project, and publishing Apps along with the target version, Git revision, validation workflow pin, and paths grouped by whether they are added, changed, or removed. Add `--show-diff` when previewing or applying to include the full artifact patch. When a fork and upstream are both plausible, select the target with `--repo OWNER/REPOSITORY`. Choose `--harness codex`, `--harness claude`, or `--harness copilot` to override the harness. Use `--maintainers LOGIN,LOGIN` to propose human owners and `--project-owner LOGIN --project-number N` to bind an existing Project. Use `--revision SHA` or `--revision vX.X.X` to preview and apply a selected package. A 12-character SHA prefix for the running package remains supported. Use `--cwd PATH` before `init` to target another checkout.
+The plan shows the target repository, harness, maintainers, Project, and publishing Apps along with the target version, Git revision, validation workflow pin, and paths grouped by whether they are added, changed, or removed. Add `--show-diff` when previewing or applying to include the full artifact patch. When a fork and upstream are both plausible, select the target with `--repo OWNER/REPOSITORY`. Choose `--harness codex`, `--harness claude`, or `--harness copilot` to override the harness. Use `--maintainers LOGIN,LOGIN` to propose human owners and `--project-owner LOGIN --project-number N` to bind an existing Project. Use `--revision SHA` or `--revision vX.X.X` to preview and apply a selected package. A 12-character SHA prefix is also supported. Use `--cwd PATH` before `init` to target another checkout.
 
 The preview does not provision resources or write the target. Apply the plan by running:
 
@@ -198,20 +197,30 @@ The revert temporarily removes tracked setup files introduced by the direct push
 
 ## Choose and run a pinned CLI
 
-For scripted setup, migration, or upgrade, pick a reviewed commit from the GRAIT repository and copy its full 40-character Git SHA. The example below uses a merged commit that includes installation, activation, validation, migration, upgrade, orchestration, and publishing. Retain the SHA in the configuration PR and use the same value for preview, apply, and activation.
-
-Define this function in the shell from which you run the examples. If you start a new shell or switch to the administrator's host, define it there with the same pin.
+For scripted setup, migration, or upgrade, choose an exact published version and its full source SHA. Set both in the shell that runs the commands. Use the same values when you preview, apply, and activate.
 
 ```sh
-GRAIT_REVISION=de8f47e87eea5e68c861e2dbf4855fbda5c56249
+GRAIT_VERSION=VERSION
+GRAIT_REVISION=FULL_SOURCE_SHA
+grait() {
+  npm exec --yes --ignore-scripts --registry=https://registry.npmjs.org \
+    --@rodush:registry=https://registry.npmjs.org \
+    --package="@rodush/grait@$GRAIT_VERSION" -- grait "$@"
+}
+grait --version
+```
+
+npm caches the prebuilt archive and skips lifecycle scripts. GRAIT verifies the executable against the exact release and records its full source SHA in `.grait/installation.json`. New workflows use the exact public package version and verify that SHA. A SHA or tag for a new revision can only be used after its matching public package version is published.
+
+For a historical revision containing the bundled executable, use this function with its full SHA:
+
+```sh
+GRAIT_REVISION=FULL_HISTORICAL_SHA
 grait() {
   npm exec --yes --allow-git=all --ignore-scripts \
     --package="git+https://github.com/rodush/grait.git#$GRAIT_REVISION" -- grait "$@"
 }
-grait --help
 ```
-
-npm puts the CLI in its cache and runs the committed bundle. The command permits Git packages for this invocation and disables package lifecycle scripts. The installer checks the running package's resolved Git revision and records the full SHA in `.grait/installation.json` and the generated validation workflow. The npm `--yes` flag accepts fetching the package. Use `--yes` after `grait init` only when you intend to accept GRAIT's configuration prompts.
 
 To preview a scripted installation with the pinned CLI, run:
 
@@ -275,7 +284,7 @@ If several SHAs match, compare more inherited paths and look for the original re
 
 ### Migrate a configured template to the pinned CLI
 
-Stop the local orchestrator and create an integration branch with `git switch -c chore/migrate-grait`. Define [the pinned CLI](#choose-and-run-a-pinned-cli) with the reviewed destination SHA. Replace `FULL_TEMPLATE_SHA` with the verified canonical commit from the recovery steps.
+Stop the local orchestrator and create an integration branch with `git switch -c chore/migrate-grait`. Define [the pinned CLI](#choose-and-run-a-pinned-cli) with the reviewed destination version and SHA. Replace `FULL_TEMPLATE_SHA` with the verified canonical commit from the recovery steps.
 
 ```sh
 TEMPLATE_REVISION=FULL_TEMPLATE_SHA
@@ -341,7 +350,7 @@ Each invocation attempts automatic ruleset configuration again. The repository v
 
 ## Upgrade an existing GRAIT installation
 
-Install the desired GRAIT version from the [public npm registry](#install-from-the-public-npm-registry) or [GitHub Packages](#install-from-github-packages), or set [the pinned CLI](#choose-and-run-a-pinned-cli) to the reviewed target Git revision. In the target repository, create an integration branch and run the interactive upgrade.
+Install the desired GRAIT version from the [public npm registry](#install-from-the-public-npm-registry) or [GitHub Packages](#install-from-github-packages), or run [the pinned CLI](#choose-and-run-a-pinned-cli) at the reviewed version or historical Git revision. In the target repository, create an integration branch and run the interactive upgrade.
 
 ```sh
 grait upgrade
@@ -353,7 +362,7 @@ The plan reads the current version and revision from `.grait/installation.json`.
 
 For scripts, `grait upgrade --yes` displays and applies the plan without prompting. The transaction updates managed instructions, the validation workflow pin, and the installation record. It preserves the project-owned workflow configuration, CODEOWNERS, and text outside GRAIT-managed blocks. If a managed edit conflicts, restore the recorded managed content and move the customization outside its block before retrying.
 
-To select a different revision or recover from unverifiable package provenance, pass `--revision` with a full Git SHA or its 12-character prefix. GRAIT fetches and verifies the selected package when needed. Add `--plan` if you only want a preview. Use the same pin if you preview and then apply.
+To select a different revision or recover from unverifiable package provenance, pass `--revision` with a full Git SHA or its 12-character prefix. GRAIT fetches and verifies the selected package when needed. New SHA pins resolve to exact published releases. Historical SHAs with a bundled CLI still resolve through Git. Add `--plan` if you only want a preview. Use the same pin if you preview and then apply.
 
 ```sh
 grait upgrade --revision FULL_TARGET_SHA
@@ -361,7 +370,11 @@ grait upgrade --revision FULL_TARGET_SHA
 
 If an upgrade was interrupted, retry with the package verified at the recorded target revision or pass that revision with `--revision`.
 
-Commit the complete upgrade in one PR. After human merge and CI, update `GRAIT_REVISION` to the SHA recorded in `.grait/installation.json` before running day-to-day commands. For a template installation, [migrate first](#existing-template-based-repository).
+Commit the complete upgrade in one PR. After human merge and CI, update `GRAIT_VERSION` and `GRAIT_REVISION` to the values in `.grait/installation.json` before running day-to-day commands. For a template installation, [migrate first](#existing-template-based-repository).
+
+### Move an existing Git-pinned workflow to the registry
+
+The current required check can keep running against its historical commit while you prepare the upgrade. Install or run an exact CI-built public release, then run `grait upgrade --plan --show-diff` and confirm the generated workflow selects that version and verifies the full source SHA. Apply with `grait upgrade` and commit the workflow and installation record together. Keep the existing required check named **GRAIT configuration validation**. After the upgrade PR passes CI and a maintainer merges it, use the new exact package version for local operations.
 
 ## Switch to the GRAIT configuration validation check
 
