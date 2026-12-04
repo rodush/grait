@@ -1946,6 +1946,15 @@ async function reviewRecoveryFixture(t, update) {
   runGit("remote", "add", "origin", `https://github.com/${repo}.git`);
   const fixtureMerge = update.startsWith("fixture-merge");
   const changedAttributes = update === "fixture-merge-attributes";
+  const gitlinkConflict = update === "fixture-merge-gitlink";
+  const gitlinkPath = "src/subproject";
+  const stageGitlink = (target) =>
+    runGit("update-index", "--add", "--cacheinfo", `160000,${target},${gitlinkPath}`);
+  const commitGitlink = (target) => {
+    stageGitlink(target);
+    runGit("commit", "-m", "Update gitlink");
+    return runGit("rev-parse", "HEAD");
+  };
   const fixtureNote = "// Fixture note.";
   const fixtureSource = [
     "export const upstream = 'before';",
@@ -1955,7 +1964,10 @@ async function reviewRecoveryFixture(t, update) {
     "export const branch = 'before';",
     "",
   ].join("\n");
-  if (fixtureMerge) await commitFile(recoveryFixtureFile, fixtureSource);
+  if (fixtureMerge) {
+    const initialFixture = await commitFile(recoveryFixtureFile, fixtureSource);
+    if (gitlinkConflict) commitGitlink(initialFixture);
+  }
   const baseline = await commitFile("src/outcome.mjs", "export default false;\n");
   const branch = f.pull.head.ref;
   runGit("switch", "-c", branch);
@@ -1977,30 +1989,37 @@ test("outcome satisfies the issue", () => {
 });
 `;
   const redHead = await commitFile(recoveryTestFile, testSource);
-  const previousHead = await commitFile("src/outcome.mjs", "export default true;\n");
+  const sourceHead = await commitFile("src/outcome.mjs", "export default true;\n");
+  const previousHead = gitlinkConflict ? commitGitlink(sourceHead) : sourceHead;
   let trustedBase = baseline;
   if (fixtureMerge) {
     runGit("switch", "main");
     const changedExport = update === "fixture-merge-conflict" ? "branch" : "upstream";
-    await commitFile(
+    const upstreamFixture = await commitFile(
       recoveryFixtureFile,
       changedAttributes
         ? fixtureSource.replace(fixtureNote, "// Upstream fixture note.")
         : fixtureSource.replace(`${changedExport} = 'before'`, `${changedExport} = 'upstream'`),
     );
-    trustedBase = await commitFile("src/outcome.mjs", "export default null;\n");
+    trustedBase = gitlinkConflict
+      ? commitGitlink(upstreamFixture)
+      : await commitFile("src/outcome.mjs", "export default null;\n");
     runGit("switch", branch);
     if (changedAttributes)
       await commitFile(".gitattributes", `${recoveryFixtureFile} merge=union\n`);
     assert.throws(() => runGit("merge", "--no-edit", "main"), { status: 1 });
-    const conflictPaths = ["src/outcome.mjs"];
+    const conflictPaths = [gitlinkConflict ? gitlinkPath : "src/outcome.mjs"];
     if (update === "fixture-merge-conflict") conflictPaths.push(recoveryFixtureFile);
     assert.deepEqual(runGit("diff", "--name-only", "--diff-filter=U").split("\n"), conflictPaths);
-    await writeFile(
-      join(root, "src/outcome.mjs"),
-      "export default true;\n// Resolve the source conflict.\n",
-    );
-    runGit("add", "src/outcome.mjs");
+    if (gitlinkConflict) {
+      stageGitlink(previousHead);
+    } else {
+      await writeFile(
+        join(root, "src/outcome.mjs"),
+        "export default true;\n// Resolve the source conflict.\n",
+      );
+      runGit("add", "src/outcome.mjs");
+    }
     if (update === "fixture-merge-conflict") {
       // Selecting the PR version leaves the path unchanged from the first parent.
       await writeFile(join(root, recoveryFixtureFile), branchFixture);
@@ -2234,6 +2253,16 @@ test("review recovery accepts a clean fixture merge with a separate source confl
   assert.equal(f.publishedReviews.length, 2);
   assert.equal(f.publishedReviews[0].commit_id, f.previousTdd.head);
   assert.equal(f.publishedReviews[1].commit_id, f.candidate);
+});
+
+test("review recovery accepts a clean fixture merge with a separate gitlink conflict", async (t) => {
+  const f = await reviewRecoveryFixture(t, "fixture-merge-gitlink");
+  await assert.doesNotReject(async () => {
+    const result = await f.resume();
+    assert.equal(result.action, "review");
+    assert.equal(result.head, f.candidate);
+  });
+  assert.equal((await f.ledger(1)).tdd.head, f.candidate);
 });
 
 test("review recovery blocks a protected fixture conflict even if the PR version is kept", async (t) => {
