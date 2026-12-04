@@ -272,3 +272,12 @@ test("a worker refuses to launch on a branch ahead of the accepted head", async 
   assert.match(result.stderr, /head|commit|handoff/i);
   assert.ok(result.calls.every(({ args }) => args.join(" ") === "login status"));
 });
+
+test("the implementation prompt identifies the claimed issue", async (t) => {
+  const fixture = await workerFixture(t);
+  fixture.acceptRed();
+  const result = await fixture.launch("implement");
+  assert.equal(result.status, 0, result.stderr);
+  const prompt = result.calls.at(-1).args.find((arg) => arg.includes(issue.title));
+  assert.match(prompt, new RegExp(`claimed issue #${issue.number}\\b`));
+});

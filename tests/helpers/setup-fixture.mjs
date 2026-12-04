@@ -4,6 +4,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
+import { parseBlock } from "../../scripts/lib/policy.mjs";
+import { createHandoff, handoffToImplementer } from "../../scripts/lib/tdd.mjs";
 
 const sourceRoot =
   process.env.GRAIT_TEST_SOURCE_ROOT || resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -19,6 +21,40 @@ const defaultStatuses = {
   review: "In Review",
   done: "Done",
 };
+
+// Expand the Copilot profile fixture's explicit shorthand into the same
+// committed-head Red handoff shape produced by independent verification.
+function expandSyntheticRed(comment) {
+  if (
+    !comment.body?.startsWith("<!-- workflow-state:v1 -->") ||
+    !comment.body.includes('"accepted-red"')
+  )
+    return comment;
+  const record = parseBlock(comment.body, "json");
+  const tdd = record.tdd;
+  if (tdd?.evidence?.length !== 1 || tdd.evidence[0] !== "accepted-red") return comment;
+
+  const expectedFailures = ["tests/synthetic-acceptance.test.mjs::accepted behavior"];
+  const handoff = createHandoff(tdd);
+  record.tdd = handoffToImplementer(
+    { ...handoff, expectedFailures },
+    {
+      issue: handoff.issue,
+      acceptanceDigest: handoff.acceptanceDigest,
+      head: handoff.head,
+      baseline: handoff.baseline,
+      phase: "red",
+      baselinePassed: true,
+      passed: [],
+      failed: expectedFailures.map((id) => ({ id, kind: "assertion" })),
+    },
+    expectedFailures,
+  );
+  return {
+    ...comment,
+    body: "<!-- workflow-state:v1 -->\n\n```json\n" + JSON.stringify(record) + "\n```",
+  };
+}
 
 /**
  * Creates an isolated project fixture and its setup-test helpers.
@@ -198,7 +234,10 @@ export async function setupFixture(overrides = {}) {
      */
     async update(changes) {
       const current = JSON.parse(await readFile(statePath, "utf8"));
-      await writeFile(statePath, JSON.stringify({ ...current, ...changes }));
+      const updated = { ...current, ...changes };
+      if (changes.issueComments)
+        updated.issueComments = changes.issueComments.map(expandSyntheticRed);
+      await writeFile(statePath, JSON.stringify(updated));
     },
     /**
      * Reads the locally persisted workflow state.
