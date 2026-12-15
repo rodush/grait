@@ -374,7 +374,15 @@ Commit the complete upgrade in one PR. After human merge and CI, update `GRAIT_V
 
 ### Move an existing Git-pinned workflow to the registry
 
-The current required check can keep running against its historical commit while you prepare the upgrade. Install or run an exact CI-built public release, then run `grait upgrade --plan --show-diff` and confirm the generated workflow selects that version and verifies the full source SHA. Apply with `grait upgrade` and commit the workflow and installation record together. Keep the existing required check named **GRAIT configuration validation**. After the upgrade PR passes CI and a maintainer merges it, use the new exact package version for local operations.
+The current required check can keep running against its historical commit while you prepare the upgrade. The generated check runs `npm exec` from the adopter checkout, so the project `.npmrc` applies, including any `min-release-age` setting. Before changing the workflow, run this from the adopter repository root to confirm npm accepts the exact release under that policy:
+
+```sh
+npm exec --yes --ignore-scripts --registry=https://registry.npmjs.org --@rodush:registry=https://registry.npmjs.org --package='@rodush/grait@VERSION' -- grait --version
+```
+
+If npm reports `ETARGET`, the release is still too new for the policy. Keep the historical Git pin in use until the exact release is eligible, then retry. Do not lower, bypass, or remove the `min-release-age` policy to adopt a release sooner.
+
+Once the check prints the version, install or run that exact CI-built public release, then run `grait upgrade --plan --show-diff` and confirm the generated workflow selects that version and verifies the full source SHA. Apply with `grait upgrade` and commit the workflow and installation record together. Keep the existing required check named **GRAIT configuration validation**. After the upgrade PR passes CI and a maintainer merges it, use the new exact package version for local operations.
 
 ## Switch to the GRAIT configuration validation check
 
