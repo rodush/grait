@@ -18,6 +18,10 @@ export const INSTALLATION_FILE = ".grait/installation.json";
 export const SOURCE_REPOSITORY = "rodush/grait";
 export const SOURCE_DEFAULT_BRANCH = "main";
 
+const SOURCE_ORIGIN = new RegExp(
+  `^(?:https://github\\.com/|(?:ssh://)?git@github\\.com[:/])${SOURCE_REPOSITORY}(?:\\.git)?/?$`,
+  "i",
+);
 const FULL_SHA = /^[a-f0-9]{40}$/;
 const VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-[\w.-]+)?(?:\+[\w.-]+)?$/;
 
@@ -54,7 +58,7 @@ export function assessCliFreshness({ running, required }) {
     if (have[index] > need[index]) return { fresh: true, reason: "The running CLI is newer" };
     if (have[index] < need[index]) return { fresh: false, reason: "The running CLI is older" };
   }
-  if (required.revision && running.revision !== required.revision)
+  if (required.revision && running.revision && running.revision !== required.revision)
     return { fresh: false, reason: "The running CLI revision differs from the required revision" };
   return { fresh: true, reason: "The running CLI is current" };
 }
@@ -197,6 +201,19 @@ export async function runningCli(git) {
 }
 
 /**
+ * Detects whether the running scripts belong to a checkout of the GRAIT source repository.
+ * @param {function} git - Git runner.
+ * @returns {Promise<boolean>} True when origin points at the source repository.
+ */
+async function isSourceCheckout(git) {
+  const origin = await git("git", ["remote", "get-url", "origin"], {
+    cwd: runtimeDirectory,
+    allowFailure: true,
+  });
+  return origin.code === 0 && SOURCE_ORIGIN.test(origin.stdout.trim());
+}
+
+/**
  * Gates a CLI command on the freshness of the running CLI.
  * @param {string} commandName - Command such as `github push`.
  * @param {object} options - Project root, Git runner, and optional overrides.
@@ -206,7 +223,7 @@ export async function gateCliFreshness(commandName, { root = process.cwd(), git 
   if (!STATE_CHANGING_COMMANDS.has(commandName) && !READ_ONLY_COMMANDS.has(commandName)) return;
   const pin = await readInstallationPin(root);
   // Without a pin, only a source checkout has a trusted requirement: its remote default branch.
-  if (!pin && bundledRuntime) return;
+  if (!pin && (bundledRuntime || !(await isSourceCheckout(git)))) return;
   let required = pin;
   if (!pin) {
     try {
