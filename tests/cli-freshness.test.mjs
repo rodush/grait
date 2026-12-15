@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { command } from "../scripts/lib/setup-process.mjs";
 
 // A missing module or export must surface as an assertion failure, not as an import error.
@@ -338,4 +338,97 @@ test("a current installation pin lets state-changing commands continue", async (
   const result = runCli("orchestrator.mjs", ["claim", "--issue", "1"], root);
   assert.match(result.stderr, /workflow\.config\.json/);
   assert.doesNotMatch(result.stderr, /0\.0\.1/);
+});
+
+const sourceRemoteUrl = "https://github.com/rodush/grait.git";
+
+/** Loads the gate from a copy of the source scripts inside its own Git repository. */
+async function copiedGate(t, origin) {
+  const directory = await scratch(t);
+  const remote = join(directory, "remote");
+  const root = join(directory, "copy");
+  await mkdir(remote);
+  await mkdir(root);
+  await initRepository(remote);
+  await commitFile(remote, "package.json", JSON.stringify({ version: "99.0.0" }));
+  await initRepository(root);
+  await cp(join(sourceRoot, "scripts"), join(root, "scripts"), { recursive: true });
+  await cp(join(sourceRoot, "package.json"), join(root, "package.json"));
+  git(root, "add", "--all");
+  git(root, "commit", "-m", "Copy scripts");
+  if (origin) git(root, "remote", "add", "origin", origin);
+  const { gateCliFreshness } = await import(
+    pathToFileURL(join(root, "scripts/lib/freshness.mjs")).href
+  );
+  // Keep the test offline: the source repository URL resolves to a local, newer remote.
+  const run = (program, args, options) =>
+    command(
+      program,
+      args.map((arg) => (arg === sourceRemoteUrl ? remote : arg)),
+      options,
+    );
+  const warnings = [];
+  t.mock.method(console, "error", (...args) => warnings.push(args.join(" ")));
+  const gate = (commandName) => gateCliFreshness(commandName, { root, git: run });
+  return { gate, warnings };
+}
+
+async function assertUngated(t, origin) {
+  const { gate, warnings } = await copiedGate(t, origin);
+  for (const commandName of stateChanging)
+    await assert.doesNotReject(() => gate(commandName), commandName);
+  for (const commandName of readOnly) await gate(commandName);
+  assert.deepEqual(warnings, []);
+}
+
+test("source scripts copied into a Git repository without an origin are not freshness-gated", (t) =>
+  assertUngated(t));
+
+test("source scripts copied into a Git repository with an unrelated origin are not freshness-gated", (t) =>
+  assertUngated(t, remoteUrl));
+
+for (const [transport, origin] of [
+  ["HTTPS", sourceRemoteUrl],
+  ["SSH", "git@github.com:rodush/grait.git"],
+]) {
+  test(`source scripts in a checkout with the rodush/grait ${transport} origin stay freshness-gated`, async (t) => {
+    const { gate, warnings } = await copiedGate(t, origin);
+    for (const commandName of stateChanging)
+      await assert.rejects(() => gate(commandName), /99\.0\.0/, commandName);
+    for (const commandName of readOnly) await gate(commandName);
+    assert.equal(warnings.length, readOnly.length);
+    for (const warning of warnings) assert.match(warning, /99\.0\.0/);
+  });
+}
+
+test("an unknown running revision at the required version is current", () => {
+  const required = { version: "0.10.0", revision: revisionA };
+  for (const revision of [undefined, ""]) {
+    const running = { version: "0.10.0", revision };
+    assert.equal(exported("assessCliFreshness")({ running, required }).fresh, true);
+    for (const commandName of [...stateChanging, ...readOnly])
+      assert.doesNotThrow(() => {
+        const result = exported("enforceCliFreshness")({
+          command: commandName,
+          running,
+          required,
+          instead,
+        });
+        assert.ok(!result?.warning, commandName);
+      }, commandName);
+  }
+});
+
+test("an unknown running revision does not excuse an older version or a known revision mismatch", () => {
+  const required = { version: "0.10.0", revision: revisionA };
+  for (const running of [
+    { version: "0.9.0" },
+    { version: "0.9.0", revision: "" },
+    { version: "0.10.0", revision: revisionB },
+  ])
+    assert.equal(
+      exported("assessCliFreshness")({ running, required }).fresh,
+      false,
+      JSON.stringify(running),
+    );
 });
