@@ -5,11 +5,7 @@
     "allowUnsandboxedCommands": false,
     "autoAllowBashIfSandboxed": true,
     "network": {
-      "allowedDomains": [
-        "github.com",
-        "api.github.com",
-        "registry.npmjs.org"
-      ]
+      "allowedDomains": ["github.com", "api.github.com", "registry.npmjs.org"]
     }
   }
 }
