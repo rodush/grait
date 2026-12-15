@@ -1,6 +1,6 @@
 # Operations
 
-Complete [installation and activation](installation.md) first. Define the [pinned CLI function](installation.md#choose-and-run-a-pinned-cli) with the revision recorded in `.grait/installation.json`. Run the commands from the target checkout or the assigned issue worktree as directed below. Use one host per Project. The parent runs in the official harness, and deterministic commands coordinate GitHub state.
+Complete [installation and activation](installation.md) first. Define the [pinned CLI function](installation.md#choose-and-run-a-pinned-cli) with the version and revision recorded in `.grait/installation.json`. Run the commands from the target checkout or the assigned issue worktree as directed below. Use one host per Project. The parent runs in the official harness, and deterministic commands coordinate GitHub state.
 
 ## Start and inspect
 
@@ -81,7 +81,7 @@ grait github pr --issue 123 --title 'feat: implement accepted behavior' --body-f
 
 Complete the accepted scope, validation, and relevant documentation before publishing. The publisher opens a normal ready-for-review PR with `Closes #123` and requires accepted independent Green for that exact head (or a reasoned triage exemption). Include actual validation evidence and risks in its body.
 
-For PRs to `rodush/grait`, include a **Package release** section in the PR body supplied to `--body-file`. For changes to the shipped CLI, its public behavior, or its installed artifacts, choose **Release with this PR**. The primary contributor selects the version, explains the SemVer bump, and includes the updated manifests and bundle in the PR. For source-only changes that leave the shipped package and its installed artifacts unchanged, choose **No release needed** and give the reason. Follow the [package release procedure](grait-development.md#decide-and-prepare-a-package-release).
+For PRs to `rodush/grait`, include a **Package release** section in the PR body supplied to `--body-file`. For changes to the shipped CLI, its public behavior, or its installed artifacts, choose **Release with this PR**. The primary contributor selects the version, explains the SemVer bump, and includes the updated manifests in the PR. For source-only changes that leave the shipped package and its installed artifacts unchanged, choose **No release needed** and give the reason. Follow the [package release procedure](grait-development.md#decide-and-prepare-a-package-release).
 
 Synchronize the Project:
 

@@ -59,7 +59,7 @@ grait --version
 
 Replace `VERSION` with the chosen version. Keep npm signed in when you create an integration branch in the target checkout and run `grait init --plan`. Setup fetches the same package version to verify its source SHA and displays that SHA in the preview. If npm reports a global executable conflict, check for the older unscoped package before retrying. [Registry installation and verification](docs/installation.md#install-from-github-packages) · [Global package migration](docs/installation.md#replace-an-older-global-install)
 
-### Pinned Git commit
+### Historical Git pin
 
 ```sh
 GRAIT_REVISION=de8f47e87eea5e68c861e2dbf4855fbda5c56249

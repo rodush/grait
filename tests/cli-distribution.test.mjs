@@ -3,7 +3,10 @@ import { test } from "node:test";
 import { spawnSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { ensureBuiltCLI } from "./helpers/built-cli.mjs";
+
+await ensureBuiltCLI();
 
 const root = resolve(import.meta.dirname, "..");
 const manifest = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
@@ -58,19 +61,47 @@ test("allowlisted distribution runs outside the checkout without development dep
       `Development tests or dependencies leaked into package: ${path}`,
     );
   await temporary(async (directory) => {
-    const packageDirectory = join(directory, "package");
     const application = join(directory, "application");
     await mkdir(application);
-    for (const path of files) {
-      await mkdir(dirname(join(packageDirectory, path)), { recursive: true });
-      await cp(join(root, path), join(packageDirectory, path));
-    }
-    for (const argument of ["--help", "--version"]) {
-      const result = run(
-        process.execPath,
-        [join(packageDirectory, "dist/cli.mjs"), argument],
+    const cache = join(directory, "npm-cache");
+    const pack = run(
+      "npm",
+      [
+        "pack",
+        "--ignore-scripts",
+        "--offline",
+        "--json",
+        "--cache",
+        cache,
+        "--pack-destination",
+        directory,
+      ],
+      root,
+    );
+    assert.equal(pack.status, 0, pack.stderr);
+    const report = JSON.parse(pack.stdout);
+    const packed = Array.isArray(report) ? report[0] : report[manifest.name];
+    assert.ok(packed?.filename, "npm pack must report the archive");
+    const { filename } = packed;
+    const install = run(
+      "npm",
+      [
+        "install",
+        "--prefix",
         application,
-      );
+        "--ignore-scripts",
+        "--offline",
+        "--no-audit",
+        "--no-fund",
+        "--cache",
+        cache,
+        join(directory, filename),
+      ],
+      application,
+    );
+    assert.equal(install.status, 0, install.stderr);
+    for (const argument of ["--help", "--version"]) {
+      const result = run(join(application, "node_modules/.bin/grait"), [argument], application);
       assert.equal(result.status, 0);
       assert.equal(result.stderr, "");
       if (argument === "--help") assert.match(result.stdout, /grait/i);
@@ -145,7 +176,7 @@ test("bundle compiles imported modules instead of mirroring the source tree", as
   });
 });
 
-test("bundle freshness detects changed and missing committed output", async () => {
+test("bundle freshness detects changed and missing generated output", async () => {
   assert.equal(typeof manifest.scripts?.bundle, "string");
   assert.equal(typeof manifest.scripts?.["bundle:check"], "string");
   await temporary(async (directory) => {

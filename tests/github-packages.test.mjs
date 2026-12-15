@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -8,6 +9,10 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { installedProvenance } from "../src/installation-revision.mjs";
+import { ensureBuiltCLI } from "./helpers/built-cli.mjs";
+import { releaseTarball } from "./helpers/release-tarball.mjs";
+
+await ensureBuiltCLI();
 
 const source = fileURLToPath(new URL("../", import.meta.url));
 const registry = "https://npm.pkg.github.com";
@@ -31,6 +36,8 @@ const packageManifest = {
 const npmFixture = `#!/usr/bin/env node
 const fs = require("node:fs");
 const path = require("node:path");
+const { execFileSync } = require("node:child_process");
+const { createHash } = require("node:crypto");
 const [command, ...args] = process.argv.slice(2);
 const status = process.env.FIXTURE_REGISTRY_STATUS;
 const record = { command, args };
@@ -41,11 +48,16 @@ const option = (name) => {
 };
 if (command === "publish") {
   const pos = args.find((value) => !value.startsWith("-") && fs.existsSync(path.resolve(value)));
-  const dir = path.resolve(pos || ".");
-  record.manifest = JSON.parse(fs.readFileSync(path.join(dir, "package.json")));
-  record.cli = fs.readFileSync(path.join(dir, "dist/cli.mjs"), "utf8");
-  record.readme = fs.existsSync(path.join(dir, "README.md"));
-  record.license = fs.existsSync(path.join(dir, "LICENSE"));
+  const target = path.resolve(pos || ".");
+  const archive = fs.statSync(target).isFile();
+  const read = (file) => archive
+    ? execFileSync("tar", ["-xOzf", target, "package/" + file])
+    : fs.readFileSync(path.join(target, file));
+  if (archive) record.digest = createHash("sha256").update(fs.readFileSync(target)).digest("hex");
+  record.manifest = JSON.parse(read("package.json"));
+  record.cli = read("dist/cli.mjs").toString();
+  record.readme = Boolean(read("README.md").length);
+  record.license = Boolean(read("LICENSE").length);
   record.tag = option("--tag") ?? record.manifest.publishConfig?.tag;
 }
 fs.appendFileSync(process.env.FIXTURE_REGISTRY_CALLS, JSON.stringify(record) + "\\n");
@@ -95,14 +107,18 @@ async function runPublish(t, status) {
   const entry = join(source, script);
   // A missing feature should be an acceptance assertion on the baseline.
   assert.ok(existsSync(entry), "Expected a deterministic package publishing entry point");
-  await Promise.all([mkdir(dirname(npm)), mkdir(join(checkout, "dist"), { recursive: true })]);
-  await mkdir(join(checkout, "scripts"));
+  await Promise.all([mkdir(dirname(npm)), mkdir(join(checkout, "scripts"), { recursive: true })]);
   await Promise.all([
     writeFile(npm, npmFixture, { mode: 0o755 }),
-    writeFile(join(checkout, "package.json"), JSON.stringify(packageManifest)),
+    writeFile(
+      join(checkout, "package.json"),
+      JSON.stringify({
+        ...packageManifest,
+        graitDistribution: "ci-tarball-v1",
+      }),
+    ),
     writeFile(join(checkout, "README.md"), "# Example\n"),
     writeFile(join(checkout, "LICENSE"), "Test license\n"),
-    writeFile(join(checkout, "dist/cli.mjs"), cli, { mode: 0o755 }),
     copyFile(entry, join(checkout, script)),
   ]);
   git(checkout, ["init", "-q", "-b", "main"]);
@@ -120,7 +136,12 @@ async function runPublish(t, status) {
     "Publish fixture",
   ]);
   const sha = git(checkout, ["rev-parse", "HEAD"]);
-  const result = spawnSync(process.execPath, [entry], {
+  const tarball = await releaseTarball(root, {
+    manifest: packageManifest,
+    executable: cli,
+    revision: sha,
+  });
+  const result = spawnSync(process.execPath, [entry, "--tarball=" + tarball], {
     cwd: checkout,
     encoding: "utf8",
     timeout: 15_000,
@@ -141,14 +162,16 @@ async function runPublish(t, status) {
   const commands = existsSync(calls)
     ? (await readFile(calls, "utf8")).trim().split("\n").map(JSON.parse)
     : [];
-  return { ...result, sha, commands };
+  const digest = createHash("sha256")
+    .update(await readFile(tarball))
+    .digest("hex");
+  return { ...result, sha, commands, digest };
 }
 
 test("package metadata targets GitHub Packages and packs only the runnable distribution", async (t) => {
   const manifest = JSON.parse(await readFile(join(source, "package.json"), "utf8"));
   assert.equal(manifest.name, npmName);
   assert.equal(manifest.repository.url, `git+${repository.url}`);
-  assert.equal(manifest.publishConfig?.registry?.replace(/\/$/, ""), registry);
   assert.notEqual(manifest.private, true);
   assert.match(manifest.bin?.grait ?? "", /^(?:\.\/)?dist\/cli\.mjs$/);
   const cache = await scratch(t);
@@ -211,6 +234,7 @@ test("an unpublished manifest version ships the prebuilt CLI with the full sourc
   assert.equal(operation.manifest.version, release);
   assert.equal(operation.manifest.graitSourceRevision, result.sha);
   assert.equal(operation.cli, cli);
+  assert.equal(operation.digest, result.digest, "Publish the exact CI archive");
   assert.ok(operation.readme && operation.license);
 });
 
@@ -292,18 +316,23 @@ assert.ok(scratch && !scratch.startsWith("..") && !path.isAbsolute(scratch));
 assert.notEqual(prefix, process.env.FIXTURE_NPM_ORIGINAL_PREFIX);
 if (process.env.FIXTURE_NPM_ARCHIVE_UNAVAILABLE === "true") process.exit(1);
 const packageRoot = path.join(prefix, "node_modules", archive.name);
-fs.mkdirSync(packageRoot, { recursive: true });
+fs.mkdirSync(path.join(packageRoot, "dist"), { recursive: true });
 fs.writeFileSync(path.join(packageRoot, "package.json"), JSON.stringify(archive));
+fs.writeFileSync(path.join(packageRoot, "dist/cli.mjs"), process.env.FIXTURE_NPM_EXECUTABLE);
 `;
 
 /** Return the registry's manifest from a local npm fixture, independent of the installed one. */
-async function mockRegistry(t, { root, unavailable = false }) {
+async function mockRegistry(
+  t,
+  { root, unavailable = false, releaseManifest = packageManifest, executable = cli },
+) {
   const fixture = await scratch(t);
   const npm = join(fixture, "npm");
   await writeFile(npm, npmArchiveFixture, { mode: 0o755 });
   const variables = {
     PATH: [fixture, process.env.PATH].join(delimiter),
-    FIXTURE_NPM_ARCHIVE: JSON.stringify({ ...packageManifest, graitSourceRevision: revision }),
+    FIXTURE_NPM_ARCHIVE: JSON.stringify({ ...releaseManifest, graitSourceRevision: revision }),
+    FIXTURE_NPM_EXECUTABLE: executable,
     FIXTURE_NPM_ARCHIVE_UNAVAILABLE: String(unavailable),
     FIXTURE_NPM_ORIGINAL_PREFIX: root,
   };
@@ -318,7 +347,10 @@ async function mockRegistry(t, { root, unavailable = false }) {
 }
 
 /** Serve only canonical immutable source URLs for the claimed release. */
-function mockSource(t, { version = release, executable = cli, revisions = [revision] } = {}) {
+function mockSource(
+  t,
+  { version = release, executable = cli, revisions = [revision], manifest = packageManifest } = {},
+) {
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url) => {
     const parsed = new URL(url);
@@ -328,10 +360,9 @@ function mockSource(t, { version = release, executable = cli, revisions = [revis
       .find((candidate) => parsed.pathname.startsWith(candidate));
     if (parsed.hostname !== "raw.githubusercontent.com" || !prefix)
       return new Response(null, { status: 404 });
-    if (parsed.pathname === prefix + "package.json")
-      return Response.json({ ...packageManifest, version });
+    if (parsed.pathname === prefix + "package.json") return Response.json({ ...manifest, version });
     return new Response(parsed.pathname === prefix + "dist/cli.mjs" ? executable : null, {
-      status: parsed.pathname === prefix + "dist/cli.mjs" ? 200 : 404,
+      status: parsed.pathname === prefix + "dist/cli.mjs" && executable !== null ? 200 : 404,
     });
   });
   return calls;
@@ -349,7 +380,27 @@ test("a registry-installed CLI verifies its version and executable at the comple
     searchParents: false,
   });
   assert.equal(provenance?.revision, revision);
-  assert.equal(calls.length, 2);
+  assert.ok(calls.some((url) => url.endsWith("/" + revision + "/dist/cli.mjs")));
+});
+
+test("GitHub Packages verifies a CI-built release without a tracked executable", async (t) => {
+  const built = { ...packageManifest, graitDistribution: "ci-tarball-v1" };
+  const { cliPath, root } = await installedCLI(t, { ...built, graitSourceRevision: revision });
+  await mockRegistry(t, { root, releaseManifest: built });
+  mockSource(t, { manifest: built, executable: null });
+  const provenance = await installedProvenance({ cliPath, searchParents: false }).catch(
+    () => undefined,
+  );
+  assert.equal(
+    provenance?.revision,
+    revision,
+    "Official release bytes establish the exact source SHA",
+  );
+  await writeFile(cliPath, cli + "// Local change\n");
+  const modified = await installedProvenance({ cliPath, searchParents: false }).catch(
+    () => undefined,
+  );
+  assert.equal(modified, undefined, "A matching package record must not mask modified bytes");
 });
 
 test("registry provenance rejects missing metadata and upstream version or executable mismatches", async (t) => {

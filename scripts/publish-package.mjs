@@ -1,13 +1,15 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { resolve } from "node:path";
 import { parseArgs } from "node:util";
+import {
+  ciTarball,
+  fullSha,
+  githubPackages,
+  packageName,
+  publicNpm,
+  registryVersion,
+  repository,
+} from "./lib/package-distribution.mjs";
 import { command } from "./lib/setup-process.mjs";
-
-const repository = "rodush/grait";
-const packageName = "@rodush/grait";
-const githubPackages = "https://npm.pkg.github.com";
-const publicNpm = "https://registry.npmjs.org";
 
 /** Read the package metadata committed at an exact revision. */
 async function manifestAt(revision) {
@@ -57,60 +59,44 @@ async function versionPublished(spec, version, registry) {
 }
 
 /**
- * Publishes the committed package from a temporary directory with bound source metadata.
+ * Publishes the downloaded build archive after checking its release identity.
+ * @param {string} tarball - Path to the CI artifact.
  * @param {string} revision - Validated source commit SHA.
- * @param {object} manifest - Committed package manifest.
- * @param {string} spec - Exact package specification.
+ * @param {string} version - Committed version.
  * @param {string} registry - Selected publication registry.
- * @returns {Promise<void>}
+ * @returns {Promise<void>} Resolves after npm accepts the archive.
  */
-async function publishRevision(revision, manifest, spec, registry) {
-  const temporary = await mkdtemp(join(tmpdir(), "grait-npm-publish-"));
-  try {
-    const stage = join(temporary, "package");
-    const archive = join(temporary, "source.tar");
-    await mkdir(stage);
-    await command("git", [
-      "archive",
-      "--format=tar",
-      `--output=${archive}`,
-      revision,
-      "package.json",
-      "README.md",
-      "LICENSE",
-      "dist",
-    ]);
-    await command("tar", ["-xf", archive, "-C", stage]);
-    await writeFile(
-      join(stage, "package.json"),
-      JSON.stringify(
-        {
-          ...manifest,
-          publishConfig: { ...manifest.publishConfig, registry },
-          graitSourceRevision: revision,
-        },
-        null,
-        2,
-      ) + "\n",
-    );
-    const result = await command(
-      "npm",
-      [
-        "publish",
-        stage,
-        `--registry=${registry}`,
-        "--ignore-scripts",
-        `--tag=release-${manifest.version}`,
-        ...(registry === publicNpm ? ["--access=public", "--provenance"] : []),
-      ],
-      { cwd: stage, allowFailure: true },
-    );
-    if (result.code !== 0)
-      throw new Error(`Could not publish ${spec} (${npmErrorCode(result) ?? result.code})`);
-    console.log(`Published ${spec} from ${revision}`);
-  } finally {
-    await rm(temporary, { recursive: true, force: true });
-  }
+async function publishTarball(tarball, revision, version, registry) {
+  if (!tarball) throw new Error("Provide the tested CI artifact with --tarball");
+  const path = resolve(tarball);
+  const { stdout } = await command("tar", ["-xOf", path, "package/package.json"]);
+  const packed = JSON.parse(stdout);
+  if (
+    packed.name !== packageName ||
+    packed.version !== version ||
+    packed.graitSourceRevision !== revision ||
+    packed.graitDistribution !== ciTarball ||
+    packed.publishConfig?.registry ||
+    packed.private
+  )
+    throw new Error("The tested archive does not match the canonical GRAIT release");
+
+  const result = await command(
+    "npm",
+    [
+      "publish",
+      path,
+      `--registry=${registry}`,
+      "--ignore-scripts",
+      `--tag=release-${version}`,
+      ...(registry === publicNpm ? ["--access=public", "--provenance"] : []),
+    ],
+    { allowFailure: true },
+  );
+  const spec = `${packageName}@${version}`;
+  if (result.code !== 0)
+    throw new Error(`Could not publish ${spec} (${npmErrorCode(result) ?? result.code})`);
+  console.log(`Published ${spec} from ${revision}`);
 }
 
 /**
@@ -119,7 +105,7 @@ async function publishRevision(revision, manifest, spec, registry) {
  */
 async function publish() {
   const { values } = parseArgs({
-    options: { registry: { type: "string", default: githubPackages } },
+    options: { registry: { type: "string", default: githubPackages }, tarball: { type: "string" } },
   });
   const { registry } = values;
   if (registry !== githubPackages && registry !== publicNpm)
@@ -133,7 +119,7 @@ async function publish() {
   )
     throw new Error(`Publishing requires a push to main in ${repository}`);
   const { stdout: head } = await command("git", ["rev-parse", "HEAD"]);
-  if (!/^[0-9a-f]{40}$/.test(GITHUB_SHA ?? "") || head.trim() !== GITHUB_SHA)
+  if (!fullSha.test(GITHUB_SHA ?? "") || head.trim() !== GITHUB_SHA)
     throw new Error("Publish checkout does not match the validated GitHub commit");
 
   const manifest = await manifestAt(GITHUB_SHA);
@@ -141,8 +127,7 @@ async function publish() {
   if (
     name !== packageName ||
     typeof version !== "string" ||
-    !/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/.test(version) ||
-    manifest.publishConfig?.registry !== githubPackages ||
+    !registryVersion.test(version) ||
     manifest.private
   )
     throw new Error("Invalid GRAIT release package metadata");
@@ -160,7 +145,7 @@ async function publish() {
     console.log(`Skipping already published package version ${spec} on ${registry}`);
     return;
   }
-  await publishRevision(GITHUB_SHA, manifest, spec, registry);
+  await publishTarball(values.tarball, GITHUB_SHA, version, registry);
 }
 
 try {

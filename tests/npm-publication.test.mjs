@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
   copyFile,
@@ -16,6 +17,10 @@ import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
+import { ensureBuiltCLI } from "./helpers/built-cli.mjs";
+import { releaseTarball } from "./helpers/release-tarball.mjs";
+
+await ensureBuiltCLI();
 
 const source = fileURLToPath(new URL("../", import.meta.url));
 const npmRegistry = "https://registry.npmjs.org";
@@ -109,6 +114,8 @@ test("the public npm release uses OIDC and is gated by canonical main validation
 const fakeNpm = String.raw`#!/usr/bin/env node
 const fs = require("node:fs");
 const path = require("node:path");
+const { execFileSync } = require("node:child_process");
+const { createHash } = require("node:crypto");
 const args = process.argv.slice(2);
 const option = (name) => {
   const inline = args.find((value) => value.startsWith(name + "="));
@@ -120,10 +127,15 @@ if (operation === "install" && args.includes("--global") && !args.some((arg) => 
 const requestedRegistry = (option("--@rodush:registry") ?? option("--registry") ?? process.env.NPM_CONFIG_REGISTRY ?? "https://registry.npmjs.org").replace(/\/$/, "");
 const entry = { operation, requestedRegistry, args };
 if (operation === "publish") {
-  const directory = args.find((arg) => !arg.startsWith("-") && fs.existsSync(arg) && fs.statSync(arg).isDirectory()) ?? ".";
-  entry.manifest = JSON.parse(fs.readFileSync(path.join(directory, "package.json"), "utf8"));
-  entry.executable = fs.readFileSync(path.join(directory, "dist/cli.mjs"), "utf8");
-  entry.files = fs.readdirSync(directory).sort();
+  const target = args.find((arg) => !arg.startsWith("-") && fs.existsSync(arg)) ?? ".";
+  const archive = fs.statSync(target).isFile();
+  const read = (file) => archive
+    ? execFileSync("tar", ["-xOzf", target, "package/" + file])
+    : fs.readFileSync(path.join(target, file));
+  if (archive) entry.digest = createHash("sha256").update(fs.readFileSync(target)).digest("hex");
+  entry.manifest = JSON.parse(read("package.json"));
+  entry.executable = read("dist/cli.mjs").toString();
+  entry.files = archive ? execFileSync("tar", ["-tzf", target], { encoding: "utf8" }).trim().split("\n").map((file) => file.slice("package/".length)).sort() : [];
   entry.access = option("--access") ?? entry.manifest.publishConfig?.access;
   entry.publishRegistry = (option("--registry") ?? entry.manifest.publishConfig?.registry ?? requestedRegistry).replace(/\/$/, "");
 }
@@ -158,11 +170,16 @@ async function releaseCheckout(t) {
   const executable = "#!/usr/bin/env node\nconsole.log('prebuilt');\n";
   const version = "7.8.9";
   const writeManifest = (version) =>
-    writeFile(join(checkout, "package.json"), JSON.stringify({ ...sourceManifest, version }));
-  await mkdir(join(checkout, "dist"));
+    writeFile(
+      join(checkout, "package.json"),
+      JSON.stringify({
+        ...sourceManifest,
+        graitDistribution: "ci-tarball-v1",
+        version,
+      }),
+    );
   await Promise.all([
     writeFile(join(bin, "npm"), fakeNpm, { mode: 0o755 }),
-    writeFile(join(checkout, "dist/cli.mjs"), executable, { mode: 0o755 }),
     writeFile(join(checkout, "README.md"), "# Package fixture\n"),
     writeFile(join(checkout, "LICENSE"), "Test License\n"),
     writeFile(join(checkout, "development-only.txt"), "Do not ship\n"),
@@ -200,35 +217,33 @@ async function releaseCheckout(t) {
     ACTIONS_ID_TOKEN_REQUEST_URL: "https://oidc.example.invalid/request",
     ACTIONS_ID_TOKEN_REQUEST_TOKEN: "synthetic-oidc-request",
   });
-  return { ...f, commit, version, executable, sha };
+  const tarball = await releaseTarball(f.root, {
+    manifest: { ...sourceManifest, version },
+    executable,
+    revision: sha,
+  });
+  const digest = createHash("sha256")
+    .update(await readFile(tarball))
+    .digest("hex");
+  return { ...f, commit, version, executable, sha, tarball, digest };
 }
 
-/** Run the release steps wired into GitHub Actions against the fake local npm. */
+/** Exercise the publisher using the artifact a retry would download from its original run. */
 function runRelease(f, job, override = {}) {
-  const { checkout, env } = f;
-  const nodeSetup = job.steps.find((step) => step.uses?.startsWith("actions/setup-node@"));
-  const variables = {
-    ...env,
-    NPM_CONFIG_REGISTRY: nodeSetup?.with?.["registry-url"] ?? npmRegistry,
-    ...(job.permissions?.packages === "write" && { NODE_AUTH_TOKEN: "synthetic-registry-token" }),
-    ...Object.fromEntries(
-      Object.entries(job.env ?? {}).filter(([, value]) => !String(value).includes("${{")),
-    ),
-    ...override,
-  };
-  const checkoutAndNode = job.steps.findIndex((step) => step === nodeSetup);
-  const releaseSteps = job.steps.slice(checkoutAndNode + 1).filter((step) => step.run);
-  assert.ok(
-    releaseSteps.length,
-    "A release job must wire a verified checkout to a publication command",
+  const { checkout, env, tarball } = f;
+  const githubPackages = job.permissions?.packages === "write";
+  const registry = githubPackages ? githubRegistry : npmRegistry;
+  return run(
+    checkout,
+    {
+      ...env,
+      NPM_CONFIG_REGISTRY: registry,
+      ...(githubPackages && { NODE_AUTH_TOKEN: "synthetic-registry-token" }),
+      ...override,
+    },
+    process.execPath,
+    [join(source, "scripts/publish-package.mjs"), "--registry=" + registry, "--tarball=" + tarball],
   );
-  return run(checkout, variables, "bash", [
-    "-e",
-    "-o",
-    "pipefail",
-    "-c",
-    releaseSteps.map((step) => step.run).join("\n"),
-  ]);
 }
 
 test("the existing GitHub Packages release preserves its prebuilt package contract", async (t) => {
@@ -242,9 +257,10 @@ test("the existing GitHub Packages release preserves its prebuilt package contra
   assert.equal(upload.publishRegistry, githubRegistry);
   assert.equal(upload.manifest.graitSourceRevision, f.sha);
   assert.equal(upload.executable, f.executable);
+  assert.equal(upload.digest, f.digest);
 });
 
-test("release retries independently publish each missing registry version from the exact committed artifacts", async (t) => {
+test("release retries independently publish each missing registry version from the same tested archive", async (t) => {
   const { github, publicNpm } = await publishingJobs();
   assert.ok(github && publicNpm, "Each registry must have a release path");
   const f = await releaseCheckout(t);
@@ -273,8 +289,12 @@ test("release retries independently publish each missing registry version from t
     assert.equal(upload.manifest.version, f.version);
     assert.equal(upload.manifest.graitSourceRevision, f.sha);
     assert.equal(upload.executable, f.executable);
-    assert.deepEqual(upload.files, ["LICENSE", "README.md", "dist", "package.json"]);
-    if (missing === npmRegistry) assert.equal(upload.access, "public");
+    assert.deepEqual(upload.files, ["LICENSE", "README.md", "dist/cli.mjs", "package.json"]);
+    assert.equal(upload.digest, f.digest);
+    if (missing === npmRegistry) {
+      assert.equal(upload.access, "public");
+      assert.ok(upload.args.includes("--provenance"));
+    }
   }
 });
 
@@ -303,13 +323,15 @@ globalThis.fetch = async (input) => {
   if (url.hostname !== "raw.githubusercontent.com" || !url.pathname.startsWith(prefix))
     return new Response(null, { status: 404 });
   const path = url.pathname.slice(prefix.length);
-  if (!["package.json", "dist/cli.mjs"].includes(path)) return new Response(null, { status: 404 });
+  if (path === "package.json") return Response.json(JSON.parse(process.env.FIXTURE_SOURCE_MANIFEST));
+  if (path !== "dist/cli.mjs" || process.env.FIXTURE_CI_BUILD === "1")
+    return new Response(null, { status: 404 });
   return new Response(await readFile(join(process.env.FIXTURE_SOURCE, path)));
 };
 `;
 
 /** Model a clean global installation whose exact release is available only on npmjs.org. */
-async function publicInstall(t) {
+async function publicInstall(t, { ciBuild = false } = {}) {
   const f = await fixture(t);
   const { bin, root, env } = f;
   const installed = join(root, "prefix", "lib", "node_modules", "@rodush", "grait");
@@ -322,7 +344,11 @@ async function publicInstall(t) {
     writeFile(join(bin, "npm"), fakeNpm, { mode: 0o755 }),
     writeFile(preload, packageSource),
   ]);
-  const manifest = { ...sourceManifest, graitSourceRevision: revision };
+  const { graitDistribution, ...legacyManifest } = sourceManifest;
+  const canonicalManifest = ciBuild
+    ? { ...legacyManifest, graitDistribution: "ci-tarball-v1" }
+    : legacyManifest;
+  const manifest = { ...canonicalManifest, graitSourceRevision: revision };
   if (manifest.publishConfig) {
     manifest.publishConfig = { ...manifest.publishConfig, registry: npmRegistry, access: "public" };
   }
@@ -336,6 +362,8 @@ async function publicInstall(t) {
     NODE_OPTIONS: "--import=" + preload,
     FIXTURE_SOURCE: source,
     FIXTURE_SOURCE_SHA: revision,
+    FIXTURE_SOURCE_MANIFEST: JSON.stringify(canonicalManifest),
+    FIXTURE_CI_BUILD: ciBuild ? "1" : "0",
     FIXTURE_ARCHIVE: archive,
     FIXTURE_SPEC: packageName + "@" + sourceManifest.version,
   });
@@ -399,4 +427,20 @@ test("public npm init rejects source revision, exact version, and executable mis
   assert.notEqual(wrongExecutable.status, 0);
   assert.match(wrongExecutable.stderr, /provenance|source commit/i);
   assert.equal(git(f.checkout, f.env, "status", "--porcelain"), "");
+});
+
+test("a CI-built public npm release previews its source SHA without a committed executable", async (t) => {
+  const f = await publicInstall(t, { ciBuild: true });
+  const preview = f.preview();
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.match(preview.stdout, new RegExp(revision));
+  assert.equal(git(f.checkout, f.env, "status", "--porcelain"), "");
+
+  const { graitDistribution, ...legacy } = JSON.parse(f.env.FIXTURE_SOURCE_MANIFEST);
+  f.env.FIXTURE_SOURCE_MANIFEST = JSON.stringify(legacy);
+  assert.notEqual(
+    f.preview().status,
+    0,
+    "The canonical source must corroborate the new distribution",
+  );
 });

@@ -6,9 +6,13 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parse } from "yaml";
 import { SetupState } from "../scripts/lib/setup-state.mjs";
 import { stageArtifacts } from "../src/artifact-stage.mjs";
 import { planInstallation } from "../src/installer.mjs";
+import { ensureBuiltCLI } from "./helpers/built-cli.mjs";
+
+await ensureBuiltCLI();
 
 const oldRevision = "a1".repeat(20);
 const newRevision = "b2".repeat(20);
@@ -23,7 +27,7 @@ const fetchedCliOutput = "Running the fetched GRAIT fixture";
 
 async function installedFixture(
   t,
-  { runtimeRevision = newRevision, fetchedRevision, registry } = {},
+  { runtimeRevision = newRevision, fetchedRevision, registry, fetchedRelease } = {},
 ) {
   const temporary = await mkdtemp(join(tmpdir(), "grait-upgrade-"));
   t.after(() => rm(temporary, { recursive: true, force: true }));
@@ -35,31 +39,29 @@ async function installedFixture(
   const commands = join(temporary, "commands");
   const fetchLog = join(temporary, "fetch.log");
   const sourceFixture = join(temporary, "source.mjs");
-  const registryManifest = registry
-    ? {
-        name: registryPackage,
-        version: JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"))
-          .version,
-        graitSourceRevision: runtimeRevision,
-        publishConfig: { registry: "https://registry.npmjs.org" },
-      }
-    : undefined;
+  const registryManifest =
+    registry || fetchedRelease
+      ? {
+          name: registryPackage,
+          version: JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"))
+            .version,
+          graitSourceRevision: fetchedRelease?.sourceRevision ?? runtimeRevision,
+          repository: { type: "git", url: "git+https://github.com/rodush/grait.git" },
+          ...((registry?.ciBuild || fetchedRelease) && { graitDistribution: "ci-tarball-v1" }),
+          publishConfig: { registry: "https://registry.npmjs.org" },
+        }
+      : undefined;
   const env = {
     PATH: commands + delimiter + process.env.PATH,
     HOME: temporary,
     TMPDIR: temporary,
+    ...(registryManifest && { NODE_OPTIONS: "--import=" + sourceFixture }),
   };
   const git = (...args) => execFileSync("git", args, { cwd: root, env, encoding: "utf8" }).trim();
   const run = (...args) => {
     const result = spawnSync(
       process.execPath,
-      [
-        ...(registry ? ["--import", sourceFixture] : []),
-        runtimeRevision ? installation : checkout,
-        "--cwd",
-        join(root, "app"),
-        ...args,
-      ],
+      [runtimeRevision ? installation : checkout, "--cwd", join(root, "app"), ...args],
       {
         cwd: temporary,
         env,
@@ -93,21 +95,31 @@ async function installedFixture(
         join(dirname(installation), "../package.json"),
         JSON.stringify(registryManifest),
       );
-      await writeFile(
-        sourceFixture,
-        `import { readFile } from "node:fs/promises";
-const source = ${JSON.stringify("https://raw.githubusercontent.com/rodush/grait/" + runtimeRevision)};
-globalThis.fetch = async (url) => {
-  if (url === source + "/package.json") return Response.json(${JSON.stringify(registryManifest)});
-  if (url === source + "/dist/cli.mjs") return new Response(await readFile(${JSON.stringify(cliSource)}));
-  throw new Error("Unexpected source URL: " + url);
-};
-`,
-      );
     } else await writeFile(lockfile, packageLock(runtimeRevision));
   } else {
     await mkdir(dirname(checkout), { recursive: true });
     await copyFile(cliSource, checkout);
+  }
+  if (registryManifest) {
+    const { graitSourceRevision, ...sourceManifest } = registryManifest;
+    const sourceRevision = fetchedRelease?.resolvedRevision ?? graitSourceRevision;
+    await writeFile(
+      sourceFixture,
+      `import { readFile } from "node:fs/promises";
+const sha = ${JSON.stringify(sourceRevision)};
+const source = "https://raw.githubusercontent.com/rodush/grait/" + sha;
+globalThis.fetch = async (input) => {
+  const url = new URL(input);
+  const commit = "/repos/rodush/grait/commits/";
+  if (url.hostname === "api.github.com" && url.pathname.startsWith(commit) &&
+      sha.startsWith(url.pathname.slice(commit.length))) return Response.json({ sha });
+  if (url.href === source + "/package.json") return Response.json(${JSON.stringify(sourceManifest)});
+  if (url.href === source + "/dist/cli.mjs" && !${Boolean(registry?.ciBuild || fetchedRelease)})
+    return new Response(await readFile(${JSON.stringify(cliSource)}));
+  return new Response(null, { status: 404 });
+};
+`,
+    );
   }
   await mkdir(commands);
   await writeFile(
@@ -121,15 +133,19 @@ const prefix = args.find((arg) => arg.startsWith("--prefix="))?.slice("--prefix=
   ?? (args.includes("--prefix") ? args[args.indexOf("--prefix") + 1] : process.cwd());
 const published = ${JSON.stringify(
       registryManifest
-        ? { ...registryManifest, graitSourceRevision: registry.publishedRevision }
+        ? {
+            ...registryManifest,
+            graitSourceRevision: registry?.publishedRevision ?? fetchedRelease?.sourceRevision,
+          }
         : null,
     )};
 if (published && args.includes(published.name + "@" + published.version)) {
   if (!args.includes("--registry=https://registry.npmjs.org") || !args.includes("--ignore-scripts"))
     process.exit(1);
   const pkg = join(prefix, "node_modules", published.name);
-  mkdirSync(pkg, { recursive: true });
+  mkdirSync(join(pkg, "dist"), { recursive: true });
   writeFileSync(join(pkg, "package.json"), JSON.stringify(published));
+  writeFileSync(join(pkg, "dist/cli.mjs"), readFileSync(${JSON.stringify(cliSource)}));
   process.exit(0);
 }
 const requestLog = ${JSON.stringify(fetchLog)};
@@ -251,6 +267,34 @@ test("an unpinned registry upgrade uses the verified release and requires confir
   assert.equal(record.version, version);
   assert.equal(record.revision, newRevision);
   assert.equal(await f.npmRequest(), null);
+});
+
+test("a CI-built registry release migrates the existing adopter validation check to the exact package", async (t) => {
+  const f = await installedFixture(t, {
+    registry: { ciBuild: true, publishedRevision: newRevision },
+  });
+  const before = await f.read(workflowPath);
+  const oldWorkflow = parse(before);
+  assert.ok(before.includes(".git#" + oldRevision));
+  const preview = f.run("upgrade", "--plan");
+  assert.equal(preview.status, 0, preview.output);
+  assert.ok(preview.output.includes(newRevision));
+  assert.equal(await f.read(workflowPath), before);
+  assert.equal(f.git("status", "--porcelain"), "");
+
+  const result = f.run("upgrade", "--yes");
+  assert.equal(result.status, 0, result.output);
+  const record = JSON.parse(await f.read(recordPath));
+  const updated = await f.read(workflowPath);
+  const newWorkflow = parse(updated);
+  assert.equal(record.revision, newRevision);
+  assert.ok(updated.includes("@rodush/grait@" + record.version));
+  assert.ok(updated.includes(newRevision));
+  assert.ok(!updated.includes(".git#" + newRevision));
+  assert.equal(newWorkflow.name, oldWorkflow.name);
+  assert.deepEqual(Object.keys(newWorkflow.jobs), Object.keys(oldWorkflow.jobs));
+  for (const key of Object.keys(oldWorkflow.jobs))
+    assert.equal(newWorkflow.jobs[key].name, oldWorkflow.jobs[key].name);
 });
 
 test("an unpinned upgrade gives recovery guidance when running provenance is missing", async (t) => {
@@ -455,6 +499,27 @@ test("an older GRAIT package delegates an upgrade pinned to a Git prefix", async
     ),
     "",
   );
+});
+
+test("an explicit upgrade prefix resolves the exact published CI package and uses its full SHA", async (t) => {
+  const f = await installedFixture(t, {
+    runtimeRevision: oldRevision,
+    fetchedRelease: { sourceRevision: newRevision },
+  });
+  const result = f.run("upgrade", "--revision", newRevision.slice(0, 12), "--yes");
+  assert.equal(result.status, 0, result.output);
+  const record = JSON.parse(await f.read(recordPath));
+  assert.equal(record.revision, newRevision);
+  assert.ok((await f.read(workflowPath)).includes("@rodush/grait@" + record.version));
+
+  const wrongRelease = await installedFixture(t, {
+    runtimeRevision: oldRevision,
+    fetchedRelease: { resolvedRevision: newRevision, sourceRevision: oldRevision },
+  });
+  const before = await wrongRelease.snapshot();
+  const rejected = wrongRelease.run("upgrade", "--revision", newRevision.slice(0, 12), "--yes");
+  assert.notEqual(rejected.status, 0);
+  assert.deepEqual(await wrongRelease.snapshot(), before);
 });
 
 test("an unavailable upgrade revision fails without writing the project", async (t) => {

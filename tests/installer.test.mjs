@@ -28,6 +28,9 @@ import {
   gitPinnedDistribution,
 } from "./helpers/cli-adoption-fixture.mjs";
 import { setupFixture } from "./helpers/setup-fixture.mjs";
+import { ensureBuiltCLI } from "./helpers/built-cli.mjs";
+
+await ensureBuiltCLI();
 
 const sourceRoot =
   process.env.GRAIT_TEST_SOURCE_ROOT || fileURLToPath(new URL("..", import.meta.url));
@@ -714,13 +717,15 @@ test("installed init accepts a twelve-character revision and persists the full v
   assert.ok(contents.some((text) => text.includes(".git#" + revision)));
 });
 
-test("registry-installed init records the published commit and pins adopter CI to it", async (t) => {
+test("legacy registry-installed init records the published commit and retains its Git pin", async (t) => {
   const packageDirectory = await mkdtemp(join(tmpdir(), "grait-registry-package-"));
   t.after(() => rm(packageDirectory, { recursive: true, force: true }));
   const packageRoot = join(packageDirectory, "node_modules", "@rodush", "grait");
   await mkdir(join(packageRoot, "dist"), { recursive: true });
   const cli = join(packageRoot, "dist", "cli.mjs");
-  const sourceManifest = JSON.parse(await readFile(join(sourceRoot, "package.json"), "utf8"));
+  const { graitDistribution, ...sourceManifest } = JSON.parse(
+    await readFile(join(sourceRoot, "package.json"), "utf8"),
+  );
   await copyFile(join(sourceRoot, "dist/cli.mjs"), cli);
   await writeFile(
     join(packageRoot, "package.json"),

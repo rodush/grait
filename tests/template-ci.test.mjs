@@ -9,7 +9,7 @@ const workflowSource = await readFile(
 );
 const workflow = parse(workflowSource);
 const validation = workflow.jobs.validate;
-const repositoryChecks = ["bundle:check", "check", "format:check", "lint:md"];
+const repositoryChecks = ["check", "format:check", "lint:md"];
 const validationSteps = validation.steps.flatMap((step) => [step, ...(step.parallel ?? [])]);
 
 test("source CI runs repository checks through one native parallel group after setup", () => {
@@ -17,7 +17,10 @@ test("source CI runs repository checks through one native parallel group after s
   assert.equal(groups.length, 1, "GitHub Actions must schedule the independent checks");
   const [group] = groups;
   assert.deepEqual(
-    group.parallel.map(({ run }) => run?.trim()).sort(),
+    group.parallel
+      .map(({ run }) => run?.trim())
+      .filter((command) => command !== "npm run bundle:check")
+      .sort(),
     [...repositoryChecks.map((name) => `npm run ${name}`), "npm test"].sort(),
   );
 
@@ -80,7 +83,7 @@ test("both registry jobs require successful validation of the commit being publi
   assert.ok(!validation.if, "Required validation cannot skip an eligible publishing event");
   assert.ok(!validation["continue-on-error"]);
   // Native parallel steps join before validation continues and propagate failures.
-  for (const step of validationSteps) {
+  for (const step of validation.steps.flatMap(({ parallel }) => parallel ?? [])) {
     assert.ok(!step.if || /^\s*(?:\$\{\{\s*)?success\(\)\s*(?:\}\})?\s*$/.test(step.if));
     assert.ok(!step["continue-on-error"]);
     assert.ok(!step.cancel);
@@ -103,4 +106,51 @@ test("both registry jobs require successful validation of the commit being publi
     const checkout = publisher.steps.find(({ uses }) => uses?.startsWith("actions/checkout@"));
     assert.match(checkout?.with?.ref, /github\.sha/);
   }
+});
+
+test("CI builds the checked revision once before its checks and passes one tested archive to independent publishers", () => {
+  const buildSteps = validationSteps.filter(({ run }) =>
+    /^npm run bundle(?:[ \t]|$)/m.test(run?.trim() ?? ""),
+  );
+  assert.equal(
+    buildSteps.length,
+    1,
+    "Each required validation job builds from its locked dependencies",
+  );
+  const [build] = buildSteps;
+  const parallel = validation.steps.find(({ parallel }) => Array.isArray(parallel));
+  assert.ok(validation.steps.includes(build), "The build must be a standalone prerequisite");
+  assert.ok(validation.steps.indexOf(build) < validation.steps.indexOf(parallel));
+  assert.ok(!build.if);
+  assert.ok(!validationSteps.some(({ run }) => /(?:^|\n)npm run bundle:check\b/.test(run ?? "")));
+
+  const upload = validation.steps.find(({ uses }) => /^actions\/upload-artifact@/.test(uses ?? ""));
+  assert.ok(upload, "The validated build must hand its tested tarball to the publishers");
+  assert.ok(validation.steps.indexOf(upload) > validation.steps.indexOf(parallel));
+  assert.match(upload.if ?? "", /github\.event_name\s*==\s*'push'/);
+  assert.match(upload.if ?? "", /github\.ref\s*==\s*'refs\/heads\/main'/);
+  assert.notEqual(upload.with?.overwrite, true);
+
+  const publishers = Object.values(workflow.jobs).filter(
+    ({ permissions }) => permissions?.packages === "write" || permissions?.["id-token"] === "write",
+  );
+  const artifactSelections = [];
+  for (const publisher of publishers) {
+    const download = publisher.steps.find(({ uses }) =>
+      /^actions\/download-artifact@/.test(uses ?? ""),
+    );
+    assert.ok(download, "A publisher must consume the validated workflow artifact");
+    const selection = download.with?.name ?? download.with?.["artifact-ids"];
+    const binding = /needs\.validate\.outputs\.([a-zA-Z0-9_-]+)/.exec(selection ?? "");
+    assert.ok(
+      binding && Object.hasOwn(validation.outputs ?? {}, binding[1]),
+      "Failed-job retries use the original producing job's artifact identity",
+    );
+    artifactSelections.push(selection);
+    const publish = publisher.steps.find(({ run }) => run?.includes("scripts/publish-package.mjs"));
+    assert.match(publish?.run ?? "", /--tarball(?:=|\s)/);
+    assert.ok(publisher.steps.indexOf(download) < publisher.steps.indexOf(publish));
+    assert.ok(!publisher.steps.some(({ run }) => /\bnpm (?:run bundle|pack)\b/.test(run ?? "")));
+  }
+  assert.equal(new Set(artifactSelections).size, 1, "Both registries consume the same artifact");
 });

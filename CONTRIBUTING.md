@@ -18,6 +18,7 @@ Template tooling commands:
 
 ```sh
 npm ci
+npm run bundle
 npm run check
 npm test
 npm run format:check
@@ -30,7 +31,7 @@ Record application-specific install, build, lint, test, and local-run commands w
 
 Use a Conventional Commit PR title, such as `feat(api): add health endpoint` or `fix(parser): reject empty input`. Link the issue using `Closes #123`. Explain behavior, validation, risks, and any migration; attach screenshots for visual changes. Deliver the complete accepted scope with required validation and documentation as a normal ready-for-review PR. Use drafts only for explicitly user-requested work in progress or early feedback, and finish/promote them before final handoff.
 
-For changes to the shipped GRAIT package or its installed artifacts, the primary contributor chooses and explains the SemVer bump and prepares the release in the same PR. Follow the [package release procedure](docs/grait-development.md#decide-and-prepare-a-package-release).
+The build writes ignored output under `dist/`. For changes to the shipped GRAIT package or its installed artifacts, the primary contributor chooses and explains the SemVer bump and prepares the release in the same PR. Follow the [package release procedure](docs/grait-development.md#decide-and-prepare-a-package-release).
 
 The separate local reviewer publishes findings and its formal decision in the PR. Follow-up fixes stay in Review. A substantial approach change returns the issue to In Progress through the orchestrator and consumes a slot. If none is available, work pauses in Review until capacity is available.
 

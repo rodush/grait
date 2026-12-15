@@ -1,3 +1,4 @@
+import { ciTarball } from "../scripts/lib/package-distribution.mjs";
 import { realpath, rm } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { command } from "../scripts/lib/setup-process.mjs";
@@ -19,6 +20,7 @@ import {
   fetchInitRevision,
   initSelector,
   requireInstalledProvenance,
+  revisionPin,
 } from "./installation-revision.mjs";
 import { setupWarning } from "../scripts/lib/bootstrap.mjs";
 import { confirmSetup } from "./setup-terminal.mjs";
@@ -130,6 +132,7 @@ export async function runInstallation({ command: operation, args, cwd, version }
     options: {
       help: { type: "boolean", short: "h" },
       ...(operation === "init" ? initOptions : {}),
+      ...(operation === "validate" ? { revision: { type: "string" } } : {}),
       ...(operation !== "validate" ? { "acknowledge-unenforced-rules": { type: "boolean" } } : {}),
     },
   });
@@ -139,13 +142,24 @@ export async function runInstallation({ command: operation, args, cwd, version }
         ? "grait init [--plan|--yes] [--show-diff] [--repo OWNER/REPO] [--revision SHA|vX.X.X] [--harness codex|claude|copilot]\nUses the verified installed Git revision by default. A 12-character SHA prefix is also accepted.\nPlans show a summary by default. Add --show-diff to include the full artifact patch when previewing or applying.\nOptional: --maintainers LOGIN,LOGIN --project-owner LOGIN --project-number N\n          --project-name TEXT --project-context TEXT --no-browser\n          --writer-key PATH --reviewer-key PATH --acknowledge-unenforced-rules"
         : operation === "activate"
           ? "grait activate [--acknowledge-unenforced-rules]\nRequires human merge of the installed artifacts, successful default-branch CI, and the configured administrator and App identities."
-          : "grait validate\nCheck the installed workflow configuration and durable artifact ownership metadata. Run application tests separately.",
+          : "grait validate [--revision SHA]\nCheck the installed workflow configuration and durable artifact ownership metadata. The generated registry workflow verifies its package against the expected source SHA. Run application tests separately.",
     );
     return 0;
   }
   const root = await realpath(await targetRoot(cwd));
   if (operation === "validate") {
     const { record } = await validateInstallation(root);
+    if (values.revision !== undefined) {
+      const expected = revisionPin(values.revision);
+      const provenance = await requireInstalledProvenance();
+      if (
+        expected !== record.revision ||
+        expected !== provenance.revision ||
+        record.version !== provenance.version ||
+        provenance.distribution !== ciTarball
+      )
+        throw new Error("The running GRAIT release does not match the pinned validation workflow");
+    }
     console.log(
       "Installed GRAIT " +
         record.version +
@@ -183,6 +197,7 @@ export async function runInstallation({ command: operation, args, cwd, version }
   if (selector && !provenance.revision.startsWith(selector)) {
     if (
       savedRevision ||
+      provenance.distribution === ciTarball ||
       selector.startsWith("v") ||
       (provenance.kind === "global" && selector.length === 40)
     )
@@ -192,7 +207,7 @@ export async function runInstallation({ command: operation, args, cwd, version }
         selector +
         " does not match the running GRAIT package (" +
         provenance.revision +
-        "). Run the Git-pinned npm exec package for the requested SHA.",
+        "). Run the verified package for the requested SHA.",
     );
   }
 
@@ -200,6 +215,7 @@ export async function runInstallation({ command: operation, args, cwd, version }
     root,
     version,
     verifiedRevision: provenance.revision,
+    registryVersion: provenance.distribution === ciTarball ? provenance.version : undefined,
     recordedState,
     repo: values.repo,
     harness: values.harness,
