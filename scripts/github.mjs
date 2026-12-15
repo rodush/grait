@@ -6,6 +6,7 @@ import { localContext } from "./lib/local-context.mjs";
 import { hasCurrentGreen, LocalOrchestrator } from "./lib/orchestrator.mjs";
 import { command, withoutCredentials } from "./lib/setup-process.mjs";
 import { conventionalTitle } from "./lib/policy.mjs";
+import { gateCliFreshness } from "./lib/freshness.mjs";
 import { assertRoleChanges } from "./lib/tdd.mjs";
 
 /**
@@ -50,6 +51,7 @@ export async function githubMain() {
     !Number.isSafeInteger(Number(target))
   )
     throw new Error("Choose push or pr with --issue N, or checks with --pr N; use --help");
+  await gateCliFreshness(`github ${task}`, { git: command });
   const context = await localContext();
   try {
     const orchestrator = new LocalOrchestrator(context);

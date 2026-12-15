@@ -17,6 +17,7 @@ import {
   completeImplementation,
   returnToTester,
 } from "./lib/tdd.mjs";
+import { gateCliFreshness, missingGreenMessage } from "./lib/freshness.mjs";
 import { assertApplicationRunner, selectTestFiles, verifyCommits } from "./lib/verification.mjs";
 
 /**
@@ -125,6 +126,7 @@ export async function orchestratorMain() {
     throw new Error("Use rescope --issue N --file with the current ready triage JSON");
   if (task === "resume-review" && (!values.pr || values.issue))
     throw new Error("Use resume-review --pr N");
+  await gateCliFreshness(`orchestrator ${task}`, { git: command });
   const review =
     task === "review" && values.file ? JSON.parse(await readFile(values.file, "utf8")) : undefined;
   const context = await localContext({
@@ -202,6 +204,16 @@ export async function orchestratorMain() {
             reviewState.reviews || [],
             context.config,
           );
+          if (!hasCurrentGreen(state, head))
+            throw new Error(
+              await missingGreenMessage({
+                root: process.cwd(),
+                git: command,
+                pr: prNumber,
+                recordedHead: state.tdd.head,
+                head,
+              }),
+            );
           if (
             pr.head.sha !== head ||
             (pr.head.ref && pr.head.ref !== tdd.branch) ||
