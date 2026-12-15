@@ -2034,12 +2034,20 @@ test("outcome satisfies the issue", () => {
     if (update === "fixture-merge-later-edit") {
       await commitFile(recoveryFixtureFile, branchFixture);
     }
-  } else if (update === "merge" || update === "octopus" || update === "untrusted-merge") {
+  } else if (["merge", "octopus", "untrusted-merge", "update-branch"].includes(update)) {
     runGit("switch", "main");
     if (update === "untrusted-merge") {
       runGit("switch", "-c", "side");
     }
-    const merged = await commitFile("config/main-only.json", '{"value":true}\n');
+    if (update === "update-branch") {
+      // Trusted main brought in only workflow and dependency manifest changes.
+      await commitFile(".github/workflows/ci.yml", "name: CI\n");
+      await commitFile("package.json", '{"devDependencies":{"tool":"1.0.1"}}\n');
+    }
+    const merged =
+      update === "update-branch"
+        ? await commitFile("package-lock.json", '{"lockfileVersion":3}\n')
+        : await commitFile("config/main-only.json", '{"value":true}\n');
     if (update !== "untrusted-merge") trustedBase = merged;
     runGit("switch", branch);
     if (update === "octopus") {
@@ -2188,6 +2196,10 @@ test("outcome satisfies the issue", () => {
     resume,
     ledger,
     verification,
+    root,
+    git,
+    previousHead,
+    baseline,
   };
 }
 
@@ -2489,4 +2501,164 @@ test("review recovery status detects an approved exempt claim whose PR head adva
   assert.equal(recovery.head, newer);
   assert.equal(recovery.reviewedHead, head);
   if (recovery.action === "blocked") assert.match(recovery.reason, /exempt/i);
+});
+
+test("a PR updated with trusted workflow and dependency manifest changes recovers with fresh Green and publishes once", async (t) => {
+  const f = await reviewRecoveryFixture(t, "update-branch");
+  assert.notEqual(f.candidate, f.previousHead);
+  const parents = execFileSync("git", ["rev-list", "--parents", "-n", "1", f.candidate], {
+    cwd: f.root,
+    encoding: "utf8",
+  })
+    .trim()
+    .split(" ");
+  assert.equal(parents.length, 3, "The candidate is a two-parent merge commit");
+  assert.equal(parents[1], f.previousHead);
+  await assert.rejects(
+    () =>
+      f.newOrchestrator().review(7, f.review({ head: f.candidate, round: 2 }), {
+        root: f.root,
+        git: f.git,
+      }),
+    /resume-review/,
+  );
+  assert.equal(f.publishedReviews.length, 1);
+
+  const result = await f.resume();
+  assert.equal(result.action, "review");
+  assert.equal(result.head, f.candidate);
+  assert.equal(result.round, 2);
+  assert.ok(result.assignment);
+  assert.equal(f.verification.length, 1);
+  assert.equal(f.verification[0].phase, "green");
+  assert.equal(f.verification[0].head, f.candidate);
+  const state = await f.ledger(1);
+  assert.equal(state.tdd.head, f.candidate);
+  assert.deepEqual(
+    state.tdd.evidence.slice(0, f.previousTdd.evidence.length),
+    f.previousTdd.evidence,
+  );
+  assert.equal(f.publishedReviews.length, 1, "No earlier approval is carried forward");
+
+  const review = f.review({ round: 2, assignment: result.assignment });
+  await f.newOrchestrator().review(7, review);
+  assert.equal(f.publishedReviews.length, 2);
+  assert.equal(f.publishedReviews[1].commit_id, f.candidate);
+  const statuses = f.requests.filter(
+    ({ path, body }) =>
+      path.endsWith(`/statuses/${f.candidate}`) && body?.context === "Agent review",
+  );
+  assert.deepEqual(
+    statuses.map(({ body }) => body.state),
+    ["success"],
+  );
+  assert.ok(
+    !f.requests.some(
+      ({ path, method }) => method === "POST" && path.includes(`/statuses/${f.previousHead}`),
+    ),
+  );
+});
+
+test("review refuses unrecovered Green from an ancestor head and points to resume-review", async (t) => {
+  const f = await reviewRecoveryFixture(t, "docs");
+  const refusal = await f
+    .newOrchestrator()
+    .review(7, f.review({ head: f.candidate, round: 2 }), { root: f.root, git: f.git })
+    .then(
+      () => assert.fail("Review must refuse stale Green evidence"),
+      (error) => error.message,
+    );
+  assert.ok(refusal.includes("grait orchestrator resume-review --pr 7"), refusal);
+  assert.ok(refusal.includes(f.previousHead), refusal);
+  assert.equal(f.publishedReviews.length, 1);
+});
+
+test("review keeps reconciliation guidance and omits resume-review when recorded Green is not an ancestor", async (t) => {
+  const f = await reviewRecoveryFixture(t, "diverged");
+  const refusal = await f
+    .newOrchestrator()
+    .review(7, f.review({ head: f.candidate, round: 2 }), { root: f.root, git: f.git })
+    .then(
+      () => assert.fail("Review must refuse stale Green evidence"),
+      (error) => error.message,
+    );
+  assert.match(refusal, /Current-head Green evidence is required/);
+  assert.doesNotMatch(refusal, /resume-review/);
+  assert.equal(f.publishedReviews.length, 1);
+});
+
+/** Creates a bare remote whose default branch has moved relative to the coordinator checkout. */
+async function remoteDefaultBranch(t, f, mode) {
+  const directory = await mkdtemp(join(tmpdir(), "grait-default-branch-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const remote = join(directory, "remote.git");
+  execFileSync("git", ["clone", "--quiet", "--bare", f.root, remote]);
+  const local = execFileSync("git", ["rev-parse", "refs/heads/main"], {
+    cwd: f.root,
+    encoding: "utf8",
+  }).trim();
+  const work = join(directory, "work");
+  execFileSync("git", ["clone", "--quiet", remote, work]);
+  const gitIn = (cwd, ...args) =>
+    execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.test", ...args], {
+      cwd,
+      encoding: "utf8",
+    }).trim();
+  let remoteTip = local;
+  if (mode !== "equal") {
+    if (mode === "diverged") {
+      gitIn(f.root, "switch", "--quiet", "main");
+      await writeFile(join(f.root, "local-only.md"), "local\n");
+      gitIn(f.root, "add", "local-only.md");
+      gitIn(f.root, "commit", "-q", "-m", "local only");
+    }
+    gitIn(work, "switch", "--quiet", "-C", "main", local);
+    await writeFile(join(work, "remote-only.md"), "remote\n");
+    gitIn(work, "add", "remote-only.md");
+    gitIn(work, "commit", "-q", "-m", "remote only");
+    remoteTip = gitIn(work, "rev-parse", "HEAD");
+    gitIn(work, "push", "-q", "origin", "main");
+    if (mode === "diverged") gitIn(f.root, "switch", "--quiet", f.pull.head.ref);
+  }
+  const localTip = execFileSync("git", ["rev-parse", "refs/heads/main"], {
+    cwd: f.root,
+    encoding: "utf8",
+  }).trim();
+  const git = (program, args, options) =>
+    command(
+      program,
+      args.map((arg) => (arg === `https://github.com/${repo}.git` ? remote : arg)),
+      { cwd: f.root, ...options },
+    );
+  return { git, localTip, remoteTip };
+}
+
+test("review recovery refuses a local default branch that differs from the remote", async (t) => {
+  for (const mode of ["behind", "diverged"]) {
+    const f = await reviewRecoveryFixture(t, "docs");
+    const { git, localTip, remoteTip } = await remoteDefaultBranch(t, f, mode);
+    assert.notEqual(localTip, remoteTip);
+    const refusal = await f
+      .newOrchestrator()
+      .resumeReview(7, { root: f.root, git, verify: verifyCommits })
+      .then(
+        () => assert.fail(`Recovery must refuse a ${mode} default branch`),
+        (error) => error.message,
+      );
+    assert.ok(refusal.includes(localTip), `${mode}: local SHA in ${refusal}`);
+    assert.ok(refusal.includes(remoteTip), `${mode}: remote SHA in ${refusal}`);
+    assert.match(refusal, /\bgit (fetch|pull|merge)\b/, mode);
+    assert.deepEqual((await f.ledger(1)).tdd, f.previousTdd, mode);
+    assert.equal(f.publishedReviews.length, 1, mode);
+  }
+});
+
+test("review recovery proceeds when the local default branch matches the remote", async (t) => {
+  const f = await reviewRecoveryFixture(t, "docs");
+  const { git } = await remoteDefaultBranch(t, f, "equal");
+  const result = await f
+    .newOrchestrator()
+    .resumeReview(7, { root: f.root, git, verify: verifyCommits });
+  assert.equal(result.action, "review");
+  assert.equal(result.head, f.candidate);
 });
