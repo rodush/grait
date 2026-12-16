@@ -29,6 +29,7 @@ const PACKAGE_NAME = "@rodush/grait";
 const GITHUB_URL = "https://github.com";
 const NO_CREDENTIAL_HELPERS = ["-c", "credential.helper="];
 const TOKEN_CREDENTIAL_HELPER = ["-c", "credential.helper=!gh auth git-credential"];
+const UNSHALLOW = "--unshallow";
 
 /**
  * Builds the HTTPS clone URL of a GitHub repository.
@@ -144,12 +145,12 @@ function runGit(root, git) {
 }
 
 /**
- * Fetches the remote default-branch tip. Ambient credential helpers are always disabled;
+ * Fetches from a GitHub repository by its URL. Ambient credential helpers are always disabled;
  * a token, when given, is exposed only to the fetch through the GitHub CLI helper.
- * @param {object} options - Checkout, Git runner, repository, branch, and optional token.
- * @returns {Promise<string>} Full SHA of the remote tip.
+ * @param {object} options - Checkout, Git runner, repository, refspec, extra fetch options, and optional token.
+ * @returns {Promise<void>} Throws with context when the fetch fails.
  */
-async function fetchRemoteTip({ root, git, repo, defaultBranch, token }) {
+async function fetchRepository({ root, git, repo, refspec, fetchOptions = [], token }) {
   const env = {
     ...withoutCredentials(),
     GIT_TERMINAL_PROMPT: "0",
@@ -160,14 +161,24 @@ async function fetchRemoteTip({ root, git, repo, defaultBranch, token }) {
     ...(token ? TOKEN_CREDENTIAL_HELPER : []),
     "fetch",
     "--no-tags",
+    ...fetchOptions,
     repositoryUrl(repo),
-    defaultBranch,
+    refspec,
   ];
   try {
     await git("git", args, { cwd: root, env });
   } catch (error) {
-    throw new Error(`Cannot fetch branch ${defaultBranch} of ${repo}: ${error.message}`);
+    throw new Error(`Cannot fetch branch ${refspec} of ${repo}: ${error.message}`);
   }
+}
+
+/**
+ * Fetches the remote default-branch tip.
+ * @param {object} options - Checkout, Git runner, repository, branch, and optional token.
+ * @returns {Promise<string>} Full SHA of the remote tip.
+ */
+async function fetchRemoteTip({ root, git, repo, defaultBranch, token }) {
+  await fetchRepository({ root, git, repo, refspec: defaultBranch, token });
   const sha = (await runGit(root, git)(["rev-parse", "FETCH_HEAD"])).stdout.trim();
   if (!FULL_SHA.test(sha)) throw new Error(`Cannot resolve the remote ${defaultBranch} of ${repo}`);
   return sha;
@@ -361,17 +372,32 @@ function sourceRemedy(commandName) {
 }
 
 /**
- * Checks whether the running revision contains the required revision.
+ * Checks whether the running revision contains the required revision. A shallow checkout
+ * may lack the history that links them, so it is deepened from the source repository
+ * before the check is repeated.
  * @param {string} directory - Checkout holding both commits.
  * @param {function} git - Git runner.
  * @param {{revision?: string}} running - Running CLI.
  * @param {{revision: string}} required - Required CLI.
- * @returns {Promise<boolean>} True when the required revision is an ancestor.
+ * @returns {Promise<boolean>} True only when ancestry is proven.
  */
 async function containsRevision(directory, git, running, required) {
   if (!running.revision || running.revision === required.revision) return false;
-  const args = ["merge-base", "--is-ancestor", required.revision, running.revision];
-  return (await runGit(directory, git)(args, true)).code === 0;
+  const run = runGit(directory, git);
+  const isAncestor = async () =>
+    (await run(["merge-base", "--is-ancestor", required.revision, running.revision], true)).code ===
+    0;
+  if (await isAncestor()) return true;
+  const shallow = await run(["rev-parse", "--is-shallow-repository"], true);
+  if (shallow.code !== 0 || shallow.stdout.trim() !== "true") return false;
+  await fetchRepository({
+    root: directory,
+    git,
+    repo: SOURCE_REPOSITORY,
+    refspec: SOURCE_DEFAULT_BRANCH,
+    fetchOptions: [UNSHALLOW],
+  });
+  return isAncestor();
 }
 
 /**
