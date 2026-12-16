@@ -1,6 +1,7 @@
 import { matchesGlob } from "node:path";
 import { digest } from "./policy.mjs";
-import { ROLES, TDD_ROLES, TDD_STAGES } from "./constants.mjs";
+import { ASSERTION_FAILURE_KIND, ROLES, TDD_ROLES, TDD_STAGES } from "./constants.mjs";
+import { issueBranch } from "./naming.mjs";
 
 export { TDD_ROLES };
 
@@ -223,7 +224,7 @@ export function createHandoff({ issue, branch, head, baseline, acceptanceDigest,
   if (
     !Number.isSafeInteger(issue) ||
     issue < 1 ||
-    branch !== `agent/issue-${issue}` ||
+    branch !== issueBranch(issue) ||
     !/^[a-f0-9]{40}$/.test(head) ||
     !/^[a-f0-9]{64}$/.test(acceptanceDigest)
   )
@@ -290,7 +291,7 @@ export function validateEvidence(
       throw new Error("Tester must name the expected failing acceptance tests");
     const failures = report.failed.map((test) => test.id).sort();
     if (
-      report.failed.some((test) => test.kind !== "assertion") ||
+      report.failed.some((test) => test.kind !== ASSERTION_FAILURE_KIND) ||
       JSON.stringify(failures) !== JSON.stringify([...expectedFailures].sort())
     )
       throw new Error("Red requires exactly the expected assertion failures");

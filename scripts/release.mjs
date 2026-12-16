@@ -1,7 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { createRelease } from "./lib/release.mjs";
 import { GitHub } from "./lib/github.mjs";
-import { GITHUB_STATES, REPOSITORY_FILES, WORKFLOW_CONFIG_FILE } from "./lib/constants.mjs";
+import {
+  GITHUB_STATES,
+  REPOSITORY_FILES,
+  WORKFLOW_CONFIG_FILE,
+  WRITE_PERMISSIONS,
+} from "./lib/constants.mjs";
 
 try {
   const event = JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, "utf8"));
@@ -23,7 +28,7 @@ try {
   if (
     actor.type !== "User" ||
     !config.humanOperators.includes(actor.login) ||
-    !["admin", "maintain", "write"].includes(permission.permission)
+    !WRITE_PERMISSIONS.includes(permission.permission)
   )
     throw new Error("Only a configured human operator with write access may release");
   const repository = await api.request(`repos/${repo}`);

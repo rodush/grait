@@ -21,17 +21,24 @@ import { assertIntegrationBranch } from "./init-context.mjs";
 import { generateProjectArtifacts } from "./project-policy.mjs";
 import { canonicalPackage, resolveInstallProvenance } from "./installation-revision.mjs";
 import { ciTarball } from "../scripts/lib/package-distribution.mjs";
+import { isProjectNumber } from "../scripts/lib/project.mjs";
 import {
+  APPROVED_LIMITS,
+  CLI_COMMANDS,
   DEFAULT_CODEOWNERS,
   DEFAULT_HARNESS,
+  DEFAULT_MAX_CONCURRENT_WORKERS,
   DEFAULT_REASONING,
   ERROR_MESSAGES,
+  EXECUTION_MODE,
+  INSTALLATION_SCHEMA_VERSION,
   NPM_FLAGS,
   NPM_REGISTRIES,
   PACKAGE_NAME,
   REPOSITORY_FILES,
   SUPPORTED_HARNESSES,
   WORKFLOW_CONFIG_FILE,
+  WORKFLOW_CONFIG_SCHEMA_VERSION,
 } from "../scripts/lib/constants.mjs";
 
 /**
@@ -47,7 +54,7 @@ const serialize = (value) => `${JSON.stringify(value, null, 2)}\n`;
  */
 function defaultConfig() {
   return {
-    schemaVersion: 2,
+    schemaVersion: WORKFLOW_CONFIG_SCHEMA_VERSION,
     engine: DEFAULT_HARNESS,
     authentication: "app",
     supportedEngines: [...SUPPORTED_HARNESSES],
@@ -59,9 +66,9 @@ function defaultConfig() {
       done: "Done",
     },
     maxReady: defaultMaxReady,
-    maxInProgress: 5,
-    maxReviewRounds: 10,
-    maxRepeatedBlockingReviews: 3,
+    maxInProgress: APPROVED_LIMITS.MAX_IN_PROGRESS,
+    maxReviewRounds: APPROVED_LIMITS.MAX_REVIEW_ROUNDS,
+    maxRepeatedBlockingReviews: APPROVED_LIMITS.MAX_REPEATED_BLOCKING_REVIEWS,
     humanOperators: [],
     allowedWritePaths: [],
     protectedPaths: [
@@ -85,8 +92,8 @@ function defaultConfig() {
       profiles: { tester: { model: null }, implementer: { model: null } },
       testPatterns: [],
     },
-    execution: "local",
-    maxConcurrentWorkers: 5,
+    execution: EXECUTION_MODE,
+    maxConcurrentWorkers: DEFAULT_MAX_CONCURRENT_WORKERS,
     orchestrator: { reasoning: DEFAULT_REASONING },
   };
 }
@@ -163,10 +170,7 @@ async function installationInputs(input) {
     throw new Error("Edit the project-owned humanOperators configuration before repeating init");
   if (input.projectOwner !== undefined && !/^[\w-]+$/.test(input.projectOwner))
     throw new Error("Invalid Project owner");
-  if (
-    input.projectNumber !== undefined &&
-    (!/^[1-9]\d*$/.test(input.projectNumber) || Number(input.projectNumber) > 2147483647)
-  )
+  if (input.projectNumber !== undefined && !isProjectNumber(input.projectNumber))
     throw new Error(ERROR_MESSAGES.INVALID_PROJECT_NUMBER);
   const config = validateConfig({
     ...defaultConfig(),
@@ -245,7 +249,7 @@ function planFor(options, prepared, config, codeowners) {
     [installerWorkflowPath]: prepared.generatedWorkflow,
   };
   const record = {
-    schemaVersion: 1,
+    schemaVersion: INSTALLATION_SCHEMA_VERSION,
     version: options.version,
     revision: options.revision,
     repository: options.repo,
@@ -288,7 +292,7 @@ export async function planInstallation(input) {
   const root = await realpath(input.root);
   const { repo } = input;
   const store = await installerStore({ root, repo });
-  const transaction = pendingArtifactTransaction(store, "init");
+  const transaction = pendingArtifactTransaction(store, CLI_COMMANDS.INIT);
   if (transaction) {
     if (transaction.revision !== input.verifiedRevision)
       throw new Error("Retry the interrupted installation with --revision " + transaction.revision);
@@ -314,7 +318,7 @@ export async function installWorkflow(input) {
   const provenance = await resolveInstallProvenance(input.revision, { requireInstalled: true });
   const { revision } = provenance;
   const store = await installerStore({ root, repo });
-  const transaction = pendingArtifactTransaction(store, "init");
+  const transaction = pendingArtifactTransaction(store, CLI_COMMANDS.INIT);
   if (Boolean(transaction) !== Boolean(input.pendingRecovery))
     throw new Error("Installation recovery state changed since preview. Retry the same command.");
   if (transaction?.revision && transaction.revision !== revision)
@@ -356,7 +360,7 @@ export async function installWorkflow(input) {
       root,
       store,
       revision,
-      operation: "init",
+      operation: CLI_COMMANDS.INIT,
       artifacts: result.artifacts,
       changes: result.changes,
       onPlan: input.onPlan,

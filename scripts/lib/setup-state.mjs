@@ -20,7 +20,9 @@ import {
   ROLES,
   RULESET_ENFORCEMENT_STATES,
   SETUP_DIRECTORIES,
+  SETUP_STATE_VERSION,
 } from "./constants.mjs";
+import { issueDirectory } from "./naming.mjs";
 
 const roles = new Set([...PUBLISHING_IDENTITIES, ROLES.RELEASE]);
 const reservations = new Map();
@@ -95,7 +97,7 @@ async function artifactDirectory(path, create, restricted = true) {
  */
 function validate(state, repo) {
   if (
-    state.version !== 1 ||
+    state.version !== SETUP_STATE_VERSION ||
     typeof state.repo !== "string" ||
     !/^[\w.-]+\/[\w.-]+$/.test(state.repo) ||
     (repo !== undefined && state.repo.toLowerCase() !== repo.toLowerCase()) ||
@@ -210,7 +212,8 @@ export class SetupState {
       if (info.size > 200000) throw new Error("Setup recovery state exceeds the supported size");
       return { directory, state: validate(JSON.parse(await readFile(path, "utf8")), repo) };
     } catch (error) {
-      if (error.code === "ENOENT") return { directory, state: { version: 1, repo, apps: {} } };
+      if (error.code === "ENOENT")
+        return { directory, state: { version: SETUP_STATE_VERSION, repo, apps: {} } };
       if (error instanceof SyntaxError)
         throw new Error(
           "Setup recovery state is malformed; inspect Git metadata before continuing",
@@ -449,7 +452,7 @@ export class SetupState {
     const directory = join(this.directory, kind);
     if (!(await artifactDirectory(directory, create, kind !== SETUP_DIRECTORIES.ISSUE_SCRATCH)))
       return null;
-    return join(directory, `issue-${issue}`);
+    return join(directory, issueDirectory(issue));
   }
 
   /**

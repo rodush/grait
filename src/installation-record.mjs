@@ -5,14 +5,17 @@ import {
   ERROR_MESSAGES,
   HARNESS_CHOICES,
   INSTALLATION_FILE,
+  INSTALLATION_SCHEMA_VERSION,
+  INSTALLER_WORKFLOW_PATH,
   REPOSITORY_FILES,
   SUPPORTED_HARNESSES,
   WORKFLOW_CONFIG_FILE,
 } from "../scripts/lib/constants.mjs";
+import { COMMENT_POLICY_BLOCK, MARKDOWN_POLICY_BLOCK } from "../scripts/lib/naming.mjs";
 
 export const installationPath = INSTALLATION_FILE;
-export const installerWorkflow = "grait.yml";
-export const installerWorkflowPath = `${REPOSITORY_FILES.WORKFLOWS_DIRECTORY}/${installerWorkflow}`;
+export const installerWorkflow = REPOSITORY_FILES.INSTALLER_WORKFLOW;
+export const installerWorkflowPath = INSTALLER_WORKFLOW_PATH;
 export const installers = SUPPORTED_HARNESSES;
 export const projectOwnedPaths = new Set([WORKFLOW_CONFIG_FILE, REPOSITORY_FILES.CODEOWNERS]);
 
@@ -62,12 +65,8 @@ export function validateTarget({ repository, harness, version }) {
  * @returns {string} The managed policy section, or the original text when no section exists.
  */
 function managedText(content) {
-  const markdown = content.match(
-    /<!-- grait:policy:start version=[^\r\n<>]+ -->\r?\n[\s\S]*?<!-- grait:policy:end -->/,
-  );
-  const comments = content.match(
-    /^# grait:policy:start version=[^\r\n]+\r?\n[\s\S]*?^# grait:policy:end$/m,
-  );
+  const markdown = content.match(MARKDOWN_POLICY_BLOCK);
+  const comments = content.match(COMMENT_POLICY_BLOCK);
   return markdown?.[0] || comments?.[0] || content;
 }
 
@@ -98,7 +97,7 @@ export async function readInstallation(root) {
   if (content === null) return null;
   const record = JSON.parse(content);
   if (
-    record?.schemaVersion !== 1 ||
+    record?.schemaVersion !== INSTALLATION_SCHEMA_VERSION ||
     !record.artifacts ||
     typeof record.artifacts !== "object" ||
     Array.isArray(record.artifacts) ||

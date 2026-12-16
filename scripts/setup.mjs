@@ -19,8 +19,8 @@ import {
   DEFAULT_MAX_CONCURRENT_WORKERS,
   DEFAULT_REASONING,
   ERROR_MESSAGES,
+  EXECUTION_MODE,
   EXIT_CODES,
-  GITHUB_URL,
   HARNESS,
   NO_CREDENTIAL_HELPERS,
   NPM_FLAGS,
@@ -33,7 +33,9 @@ import {
   SUPPORTED_HARNESSES,
   TOKEN_CREDENTIAL_HELPER,
   WORKFLOW_CONFIG_FILE,
+  WORKFLOW_CONFIG_SCHEMA_VERSION,
 } from "./lib/constants.mjs";
+import { repositoryCloneUrl } from "./lib/naming.mjs";
 
 /** Command-line options that only `setup` accepts. */
 const SETUP_OPTIONS = Object.freeze({
@@ -87,7 +89,7 @@ async function publishConfiguration(repo, repository, store, operatorToken) {
   const env = { ...withoutCredentials(), GH_TOKEN: token, GIT_TERMINAL_PROMPT: "0" };
   const pushed = await command(
     "git",
-    [...TOKEN_PUSH_ARGUMENTS, "push", "--set-upstream", `${GITHUB_URL}/${repo}.git`, branch],
+    [...TOKEN_PUSH_ARGUMENTS, "push", "--set-upstream", repositoryCloneUrl(repo), branch],
     { allowFailure: true, env },
   );
   if (pushed.code !== 0)
@@ -216,7 +218,7 @@ async function main() {
     defaultMaintainers = [JSON.parse((await command("gh", ["api", "user"])).stdout).login];
   const plan = {
     repository: repo,
-    execution: "local",
+    execution: EXECUTION_MODE,
     harness,
     authentication: "native harness subscription",
     identities: [...PUBLISHING_IDENTITIES],
@@ -338,8 +340,8 @@ async function main() {
           },
     });
     config.engine = harness;
-    config.schemaVersion = 2;
-    config.execution = "local";
+    config.schemaVersion = WORKFLOW_CONFIG_SCHEMA_VERSION;
+    config.execution = EXECUTION_MODE;
     config.supportedEngines = [...SUPPORTED_HARNESSES];
     config.maxConcurrentWorkers ||= DEFAULT_MAX_CONCURRENT_WORKERS;
     config.orchestrator ||= { reasoning: DEFAULT_REASONING };
@@ -420,7 +422,7 @@ async function main() {
         [
           ...TOKEN_PUSH_ARGUMENTS,
           "push",
-          `${GITHUB_URL}/${repo}.git`,
+          repositoryCloneUrl(repo),
           `${initialHead}:refs/heads/${initialBranch}`,
         ],
         {

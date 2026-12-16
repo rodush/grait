@@ -5,8 +5,8 @@ import { bundledRuntime, runtimeDirectory } from "./runtime-resources.mjs";
 import {
   CLI_COMMANDS,
   GITHUB_COMMANDS,
-  GITHUB_URL,
   INSTALLATION_FILE,
+  INSTALLER_WORKFLOW_PATH,
   NO_CREDENTIAL_HELPERS,
   NPM_FLAGS,
   ORCHESTRATOR_COMMANDS,
@@ -17,6 +17,7 @@ import {
   TOKEN_CREDENTIAL_HELPER,
   WORKFLOW_CONFIG_FILE,
 } from "./constants.mjs";
+import { gitPackageSpec, repositoryCloneUrl } from "./naming.mjs";
 
 export { INSTALLATION_FILE, SOURCE_DEFAULT_BRANCH, SOURCE_REPOSITORY };
 
@@ -57,13 +58,6 @@ export const READ_ONLY_COMMANDS = new Set([
 ]);
 
 const UNSHALLOW = "--unshallow";
-
-/**
- * Builds the HTTPS clone URL of a GitHub repository.
- * @param {string} repo - Repository full name.
- * @returns {string} Remote URL.
- */
-const repositoryUrl = (repo) => `${GITHUB_URL}/${repo}.git`;
 
 const SOURCE_ORIGIN = new RegExp(
   `^(?:https://github\\.com/|(?:ssh://)?git@github\\.com[:/])${SOURCE_REPOSITORY}(?:\\.git)?/?$`,
@@ -190,7 +184,7 @@ async function fetchRepository({ root, git, repo, refspec, fetchOptions = [], to
     "fetch",
     "--no-tags",
     ...fetchOptions,
-    repositoryUrl(repo),
+    repositoryCloneUrl(repo),
     refspec,
   ];
   try {
@@ -231,7 +225,7 @@ export async function trustedDefaultBranchCli({ root, repo, defaultBranch, git }
  * @returns {string} Remedy text.
  */
 function defaultBranchRemedy({ repo, defaultBranch, checkedOut, behind }) {
-  const fetch = `git fetch ${repositoryUrl(repo)} ${defaultBranch}`;
+  const fetch = `git fetch ${repositoryCloneUrl(repo)} ${defaultBranch}`;
   const onDefault = checkedOut === defaultBranch;
   if (behind)
     return onDefault
@@ -252,7 +246,7 @@ export async function assertDefaultBranchCurrent({ root, repo, defaultBranch, gi
   const local = resolved.stdout.trim();
   if (resolved.code !== 0 || !FULL_SHA.test(local))
     throw new Error(
-      `Local ${defaultBranch} is missing; remote ${defaultBranch} of ${repo} is ${remote}. Create it first: git fetch ${repositoryUrl(repo)} ${defaultBranch}:${defaultBranch}`,
+      `Local ${defaultBranch} is missing; remote ${defaultBranch} of ${repo} is ${remote}. Create it first: git fetch ${repositoryCloneUrl(repo)} ${defaultBranch}:${defaultBranch}`,
     );
   if (local === remote) return;
   const behind = (await run(["merge-base", "--is-ancestor", local, remote], true)).code === 0;
@@ -376,11 +370,11 @@ async function sourceCheckout(root, git) {
 async function pinnedRemedy(root, pin) {
   let workflow = "";
   try {
-    workflow = await readFile(join(root, ".github/workflows/grait.yml"), "utf8");
+    workflow = await readFile(join(root, INSTALLER_WORKFLOW_PATH), "utf8");
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
-  const historical = `git+${repositoryUrl(SOURCE_REPOSITORY)}#${pin.revision}`;
+  const historical = `${gitPackageSpec(SOURCE_REPOSITORY)}#${pin.revision}`;
   const transport =
     pin.revision && workflow.includes(historical)
       ? `--allow-git=all ${NPM_FLAGS.IGNORE_SCRIPTS} --package=${historical}`

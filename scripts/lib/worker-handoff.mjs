@@ -5,6 +5,7 @@ import { issueDigest } from "./policy.mjs";
 import { command } from "./setup-process.mjs";
 import { testerWritePatterns } from "./tdd.mjs";
 import { GITHUB_URL, ROLES, TDD_STAGES, WORKFLOW_ROLES } from "./constants.mjs";
+import { roleName } from "./naming.mjs";
 
 const inlineIssueLimit = 12_000;
 const promptLimit = 64 * 1024;
@@ -53,7 +54,7 @@ export function workerHandoff({ assignment, config, issue, state, skill }, snaps
   if (issueData && Buffer.byteLength(issueData) > inlineIssueLimit)
     throw new Error("The accepted issue requires a private snapshot for the native worker");
   const lines = [
-    `Apply the grait-${role} skill at ${skill}.`,
+    `Apply the ${roleName(role)} skill at ${skill}.`,
     roleTasks[role],
     `Repository: ${repo}`,
     `Assignment for claimed issue #${number} ${GITHUB_URL}/${repo}/issues/${number}`,

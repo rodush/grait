@@ -28,6 +28,7 @@ import {
   CLI_COMMANDS,
   CLI_OPTIONS,
   ERROR_MESSAGES,
+  PROVENANCE_KINDS,
   SETUP_STATE_KEYS,
 } from "../scripts/lib/constants.mjs";
 
@@ -224,7 +225,7 @@ export async function runInstallation({ command: operation, args, cwd, version }
       savedRevision ||
       provenance.distribution === ciTarball ||
       selector.startsWith("v") ||
-      (provenance.kind === "global" && selector.length === 40)
+      (provenance.kind === PROVENANCE_KINDS.GLOBAL && selector.length === 40)
     )
       return runSelectedInit(root, selector, args);
     throw new Error(

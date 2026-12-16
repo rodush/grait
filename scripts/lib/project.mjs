@@ -1,3 +1,16 @@
+import { projectBindingRepository } from "./naming.mjs";
+
+/** Largest Project number that GitHub's GraphQL `Int` accepts. */
+const MAX_PROJECT_NUMBER = 2147483647;
+
+/**
+ * Checks whether a value is a valid GitHub Project number.
+ * @param {string|number|undefined|null} number - Candidate Project number.
+ * @returns {boolean} Whether the number is a positive supported integer without leading zeros.
+ */
+export const isProjectNumber = (number) =>
+  /^[1-9]\d*$/.test(number ?? "") && Number(number) <= MAX_PROJECT_NUMBER;
+
 export class Project {
   /**
    * Creates a client for the Project and its configured Status options.
@@ -28,7 +41,7 @@ export class Project {
       { id: this.id },
     );
     if (!node) throw new Error("Configured project is inaccessible");
-    this.controller = node.shortDescription?.match(/\[agent-controller:([^\]]+)\]/)?.[1];
+    this.controller = projectBindingRepository(node.shortDescription);
     this.field = node.fields.nodes.find((field) => field.name === "Status");
     if (
       !this.field ||

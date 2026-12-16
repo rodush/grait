@@ -36,6 +36,7 @@ import {
   SETUP_STATE_KEYS,
   WORKFLOW_CONFIG_FILE,
 } from "./lib/constants.mjs";
+import { projectBinding, projectBindingRepository } from "./lib/naming.mjs";
 
 /** Placeholder shown in the plan for values the operator has not supplied. */
 const UNCONFIGURED = "UNCONFIGURED";
@@ -310,8 +311,8 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
         throw new Error("GitHub returned an invalid Project identity");
       if (recordedId && project.id !== recordedId)
         throw new Error("Project identity conflicts with the recorded Project binding");
-      const binding = `[agent-controller:${repo}]`;
-      const previousBinding = project.shortDescription?.match(/\[agent-controller:([^\]]+)\]/)?.[1];
+      const binding = projectBinding(repo);
+      const previousBinding = projectBindingRepository(project.shortDescription);
       if (previousBinding && !sameLogin(previousBinding, repo))
         throw new Error("Project is already bound to another orchestrator repository");
       // Save the returned identity before further configuration; never create a duplicate on retry.

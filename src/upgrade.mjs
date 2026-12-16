@@ -3,6 +3,7 @@ import { realpath, rm } from "node:fs/promises";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { sameLogin } from "../scripts/lib/policy.mjs";
 import { command, confirm, withoutCredentials } from "../scripts/lib/setup-process.mjs";
+import { hasPolicyMarker } from "../scripts/lib/naming.mjs";
 import { readArtifact } from "./artifact-stage.mjs";
 import {
   applyArtifactTransaction,
@@ -89,7 +90,7 @@ async function buildUpgrade({ root, repo, revision, version, registryVersion }) 
   for (const path of Object.keys(generated)) {
     if (Object.hasOwn(before, path)) continue;
     before[path] = await readArtifact(root, path);
-    if (/grait:policy:(?:start|end)/.test(before[path] ?? ""))
+    if (hasPolicyMarker(before[path] ?? ""))
       throw new Error(`Unrecorded GRAIT policy conflicts with the upgrade: ${path}`);
   }
   const existing = Object.fromEntries(

@@ -2,16 +2,19 @@ import { validateTddConfig, validateTddExemption } from "./tdd.mjs";
 import { createHash } from "node:crypto";
 import { validateRoleProfiles } from "./role-profiles.mjs";
 import {
+  APPROVED_LIMITS,
   DECISION_ACTIONS,
   DEFAULT_MAX_CONCURRENT_WORKERS,
   DEFAULT_MAX_READY,
   ERROR_MESSAGES,
+  EXECUTION_MODE,
   GITHUB_STATES,
   HARNESS,
   REASONING_EFFORTS,
-  REVIEW_STATES,
+  REVIEW_VERDICT_STATES,
   REVIEW_VERDICTS,
   SUPPORTED_HARNESSES,
+  WORKFLOW_CONFIG_SCHEMA_VERSION,
 } from "./constants.mjs";
 
 const ORCHESTRATOR_REASONING_LEVELS = [
@@ -19,9 +22,6 @@ const ORCHESTRATOR_REASONING_LEVELS = [
   REASONING_EFFORTS.MEDIUM,
   REASONING_EFFORTS.HIGH,
 ];
-const APPROVED_MAX_IN_PROGRESS = 5;
-const APPROVED_MAX_REVIEW_ROUNDS = 10;
-const APPROVED_MAX_REPEATED_BLOCKING_REVIEWS = 3;
 const REQUIRED_STATUS_COUNT = 5;
 
 /**
@@ -102,7 +102,10 @@ export function requiredChecks(config) {
  */
 export function validateConfig(config) {
   requiredChecks(config);
-  if (config.schemaVersion !== 2 || config.execution !== "local")
+  if (
+    config.schemaVersion !== WORKFLOW_CONFIG_SCHEMA_VERSION ||
+    config.execution !== EXECUTION_MODE
+  )
     throw new Error(
       "Use schema version 2 with local harness execution; follow docs/installation.md to migrate",
     );
@@ -132,9 +135,9 @@ export function validateConfig(config) {
   if (!ORCHESTRATOR_REASONING_LEVELS.includes(config.orchestrator?.reasoning))
     throw new Error("Configure the orchestrator reasoning level");
   if (
-    config.maxInProgress !== APPROVED_MAX_IN_PROGRESS ||
-    config.maxReviewRounds !== APPROVED_MAX_REVIEW_ROUNDS ||
-    config.maxRepeatedBlockingReviews !== APPROVED_MAX_REPEATED_BLOCKING_REVIEWS
+    config.maxInProgress !== APPROVED_LIMITS.MAX_IN_PROGRESS ||
+    config.maxReviewRounds !== APPROVED_LIMITS.MAX_REVIEW_ROUNDS ||
+    config.maxRepeatedBlockingReviews !== APPROVED_LIMITS.MAX_REPEATED_BLOCKING_REVIEWS
   ) {
     throw new Error("Workflow limits must match the approved five-story, ten-round policy");
   }
@@ -261,13 +264,7 @@ export function validateReview(data, review, { number, head, round }) {
   }
   if (!Object.values(REVIEW_VERDICTS).includes(data.verdict))
     throw new Error("Invalid review verdict");
-  const expectedState =
-    data.verdict === REVIEW_VERDICTS.APPROVE
-      ? REVIEW_STATES.APPROVED
-      : data.verdict === REVIEW_VERDICTS.REQUEST_CHANGES
-        ? REVIEW_STATES.CHANGES_REQUESTED
-        : REVIEW_STATES.COMMENTED;
-  if (review.state !== expectedState)
+  if (review.state !== REVIEW_VERDICT_STATES[data.verdict])
     throw new Error("Review verdict differs from GitHub's recorded decision");
   if (
     !Array.isArray(data.blockers) ||

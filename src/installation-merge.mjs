@@ -1,8 +1,8 @@
 import { sameLogin } from "../scripts/lib/policy.mjs";
 import { installationPath } from "./installation-record.mjs";
 import { GITHUB_STATES } from "../scripts/lib/constants.mjs";
+import { fullSha } from "../scripts/lib/package-distribution.mjs";
 
-const shaPattern = /^[a-f0-9]{40}$/i;
 const mergeRequired =
   "A configuration PR containing the installation record must be merged to the default branch by a human before activation";
 const pullRequestMergeQuery =
@@ -89,8 +89,7 @@ async function pendingConfiguration(api, repo, defaultBranch, associated) {
  * @returns {Promise<string>} The qualifying human-merged commit SHA.
  */
 export async function verifyInstallationMerge({ api, repo, defaultBranch, head }) {
-  if (!shaPattern.test(head.sha))
-    throw new Error("GitHub did not return a valid default-branch SHA");
+  if (!fullSha.test(head.sha)) throw new Error("GitHub did not return a valid default-branch SHA");
   // Current CI can be newer than the installation. Only the default-branch
   // commit that actually changed the record can prove a configuration merge.
   let commit = head;
@@ -106,7 +105,7 @@ export async function verifyInstallationMerge({ api, repo, defaultBranch, head }
     );
     commit = history?.[0];
   }
-  const changedRecord = shaPattern.test(commit?.sha ?? "");
+  const changedRecord = fullSha.test(commit?.sha ?? "");
   const associated = changedRecord
     ? await api.list("repos/" + repo + "/commits/" + commit.sha + "/pulls")
     : [];

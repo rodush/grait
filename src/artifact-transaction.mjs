@@ -1,6 +1,7 @@
 import { rm } from "node:fs/promises";
 import { applyArtifacts, recoverArtifacts, stageArtifacts } from "./artifact-stage.mjs";
 import { privateStagingDirectory } from "./installer-services.mjs";
+import { CLI_COMMANDS } from "../scripts/lib/constants.mjs";
 
 /**
  * Prevents starting a new operation while another artifact transaction remains pending.
@@ -10,9 +11,10 @@ import { privateStagingDirectory } from "./installer-services.mjs";
  */
 export function pendingArtifactTransaction(store, operation) {
   const transaction = store.state.artifactTransaction;
-  if (transaction && (transaction.operation ?? "init") !== operation)
+  const pendingOperation = transaction?.operation ?? CLI_COMMANDS.INIT;
+  if (transaction && pendingOperation !== operation)
     throw new Error(
-      `Another artifact operation is interrupted. Retry grait ${transaction.operation ?? "init"} from its original worktree and pinned package.`,
+      `Another artifact operation is interrupted. Retry grait ${pendingOperation} from its original worktree and pinned package.`,
     );
   return transaction;
 }

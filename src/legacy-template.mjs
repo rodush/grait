@@ -5,14 +5,15 @@ import { command, withoutCredentials } from "../scripts/lib/setup-process.mjs";
 import { privateStagingDirectory } from "./installer-services.mjs";
 import {
   CLI_COMMANDS,
-  GITHUB_URL,
   NO_CREDENTIAL_HELPERS,
   PACKAGE_ENTRY,
   REPOSITORY_FILES,
   SOURCE_REPOSITORY,
 } from "../scripts/lib/constants.mjs";
+import { repositoryCloneUrl } from "../scripts/lib/naming.mjs";
+import { FULL_SHA_PATTERN, fullSha } from "../scripts/lib/package-distribution.mjs";
 
-const templateRemote = `${GITHUB_URL}/${SOURCE_REPOSITORY}.git`;
+const templateRemote = repositoryCloneUrl(SOURCE_REPOSITORY);
 const role = "(?:fix|implement|orchestrator|review|test|triage)";
 const rolePath = new RegExp(
   `^(?:(?:automation|\\.agents|\\.claude|\\.github)/skills/grait-${role}/SKILL\\.md|\\.claude/agents/grait-${role}\\.md|\\.codex/agents/grait-${role}\\.toml|\\.github/agents/grait-${role}\\.agent\\.md)$`,
@@ -75,7 +76,7 @@ export function isLegacyScaffold(path) {
  * @returns {string} Lowercase commit SHA.
  */
 export function validateLegacyRevision(revision) {
-  if (!/^[a-f0-9]{40}$/i.test(revision ?? ""))
+  if (!fullSha.test(revision ?? ""))
     throw new Error("Provide a full GRAIT template commit SHA with --legacy-revision");
   return revision.toLowerCase();
 }
@@ -150,7 +151,7 @@ export async function loadLegacyTemplate(root, revision) {
     if (fetched.trim() !== revision)
       throw new Error("The fetched GRAIT template commit does not match --legacy-revision");
     const { stdout } = await git(["ls-tree", "-r", "-z", "--full-tree", revision]);
-    const files = parseEntries(stdout, /^(100(?:644|755)) blob ([a-f0-9]{40})$/);
+    const files = parseEntries(stdout, new RegExp(`^(100(?:644|755)) blob (${FULL_SHA_PATTERN})$`));
     const manifest = files.get("package.json");
     const manifestContents =
       manifest && files.has(legacyValidationWorkflow)
@@ -172,7 +173,7 @@ export async function indexedFiles(root) {
     cwd: root,
     env: gitEnvironment(),
   });
-  return parseEntries(stdout, /^(100(?:644|755)) ([a-f0-9]{40}) 0$/);
+  return parseEntries(stdout, new RegExp(`^(100(?:644|755)) (${FULL_SHA_PATTERN}) 0$`));
 }
 
 /**

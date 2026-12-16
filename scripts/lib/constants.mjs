@@ -82,6 +82,13 @@ export const REVIEW_VERDICTS = Object.freeze({
   COMMENT: "COMMENT",
 });
 
+/** GitHub review state that each review verdict records. */
+export const REVIEW_VERDICT_STATES = Object.freeze({
+  [REVIEW_VERDICTS.APPROVE]: REVIEW_STATES.APPROVED,
+  [REVIEW_VERDICTS.REQUEST_CHANGES]: REVIEW_STATES.CHANGES_REQUESTED,
+  [REVIEW_VERDICTS.COMMENT]: REVIEW_STATES.COMMENTED,
+});
+
 /** Pull request, issue, check run, workflow run, and commit status states that GitHub reports. */
 export const GITHUB_STATES = Object.freeze({
   OPEN: "open",
@@ -91,6 +98,9 @@ export const GITHUB_STATES = Object.freeze({
   FAILURE: "failure",
   ERROR: "error",
 });
+
+/** Repository permission levels that grant write access. */
+export const WRITE_PERMISSIONS = Object.freeze(["admin", "maintain", "write"]);
 
 /** Git arguments that clear every configured credential helper. */
 export const NO_CREDENTIAL_HELPERS = Object.freeze(["-c", "credential.helper="]);
@@ -164,7 +174,11 @@ export const REPOSITORY_FILES = Object.freeze({
   CODEX_TEMPLATE: "config/codex.toml",
   AGENT_DEFINITIONS: "automation/agents.json",
   SHARED_POLICY: "automation/policy/shared.md",
+  INSTALLER_WORKFLOW: "grait.yml",
 });
+
+/** Repository-relative path of the installed GRAIT workflow. */
+export const INSTALLER_WORKFLOW_PATH = `${REPOSITORY_FILES.WORKFLOWS_DIRECTORY}/${REPOSITORY_FILES.INSTALLER_WORKFLOW}`;
 
 /** CODEOWNERS content installed when the repository has no ownership file. */
 export const DEFAULT_CODEOWNERS = "# Human ownership is required for every change.\n";
@@ -361,6 +375,9 @@ export const ERROR_MESSAGES = Object.freeze({
   SETUP_CANCELLED: "Setup cancelled before applying this step",
 });
 
+/** Failure kind that a test runner adapter reports for a failed assertion. */
+export const ASSERTION_FAILURE_KIND = "assertion";
+
 /** Test runner argument that the focused test file selection replaces. */
 export const TEST_FILES_PLACEHOLDER = "{testFiles}";
 
@@ -397,3 +414,29 @@ export const DEFAULT_MAX_READY = 5;
 
 /** Default and maximum `maxConcurrentWorkers` value. */
 export const DEFAULT_MAX_CONCURRENT_WORKERS = 5;
+
+/** Schema version of `workflow.config.json`. */
+export const WORKFLOW_CONFIG_SCHEMA_VERSION = 2;
+
+/** Schema version of the installation record. */
+export const INSTALLATION_SCHEMA_VERSION = 1;
+
+/** Version of the persisted setup state. */
+export const SETUP_STATE_VERSION = 1;
+
+/** Execution mode that every configuration and agent definition declares. */
+export const EXECUTION_MODE = "local";
+
+/** Review-loop limits that the workflow policy approves; configuration must match them. */
+export const APPROVED_LIMITS = Object.freeze({
+  MAX_IN_PROGRESS: 5,
+  MAX_REVIEW_ROUNDS: 10,
+  MAX_REPEATED_BLOCKING_REVIEWS: 3,
+});
+
+/** How the running GRAIT installation was obtained. */
+export const PROVENANCE_KINDS = Object.freeze({
+  GLOBAL: "global",
+  NPM: "npm",
+  REGISTRY: "registry",
+});

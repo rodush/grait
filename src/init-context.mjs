@@ -6,16 +6,12 @@ import { setupQuestion } from "../scripts/lib/bootstrap.mjs";
 import {
   DEFAULT_HARNESS,
   ERROR_MESSAGES,
+  SETUP_STATE_VERSION,
   WORKFLOW_CONFIG_FILE,
 } from "../scripts/lib/constants.mjs";
+import { isProjectNumber } from "../scripts/lib/project.mjs";
 
 const repoPattern = /^[\w.-]+\/[\w.-]+$/;
-/**
- * Checks whether a value is a valid GitHub Project number.
- * @param {string|undefined} number - Candidate Project number.
- * @returns {boolean} Whether the number is a positive supported integer.
- */
-const projectNumber = (number) => /^[1-9]\d*$/.test(number ?? "") && Number(number) <= 2147483647;
 /**
  * Checks whether a value is a valid GitHub login.
  * @param {*} login - Candidate GitHub login.
@@ -165,7 +161,7 @@ export async function initContext(input) {
   if (!repoPattern.test(repo)) throw new Error(ERROR_MESSAGES.REPOSITORY_REQUIRED);
   if (currentTarget && !sameLogin(currentTarget, repo))
     throw new Error(ERROR_MESSAGES.REPOSITORY_MISMATCH);
-  const state = recorded.repo ? recorded : { version: 1, repo, apps: {} };
+  const state = recorded.repo ? recorded : { version: SETUP_STATE_VERSION, repo, apps: {} };
   if (!sameLogin(state.repo, repo))
     throw new Error(
       "This checkout has private setup state for " +
@@ -195,7 +191,7 @@ export async function initContext(input) {
   const number =
     input.projectNumber ??
     (binding.number ? String(binding.number) : undefined) ??
-    (projectNumber(saved?.projectNumber) ? saved.projectNumber : undefined);
+    (isProjectNumber(saved?.projectNumber) ? saved.projectNumber : undefined);
   const project = input.project ?? prior?.project ?? saved?.project;
   return {
     ...input,

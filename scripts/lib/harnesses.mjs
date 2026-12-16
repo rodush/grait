@@ -6,12 +6,17 @@ import { validateConfig } from "./policy.mjs";
 import { nativeRoleFields, resolveRoleProfile, workflowRoles } from "./role-profiles.mjs";
 import {
   AGENT_ROOTS,
+  EXECUTION_MODE,
   HARNESS,
   REPOSITORY_FILES,
   SKILL_ROOTS,
   WORKFLOW_CONFIG_FILE,
   WORKFLOW_ROLES,
 } from "./constants.mjs";
+import { skillPath } from "./naming.mjs";
+
+/** Repository-relative directory of the shared skill sources. */
+const SOURCE_SKILL_ROOT = "automation/skills";
 const skillRoots = Object.values(SKILL_ROOTS);
 
 /**
@@ -42,7 +47,7 @@ export function validateAgentDefinitions(definitions) {
       !agent.description.trim()
     )
       throw new Error("Each agent needs a matching skill and description");
-    if (agent.execution !== "local")
+    if (agent.execution !== EXECUTION_MODE)
       throw new Error("Every role must run in the user's local harness");
     names.add(agent.name);
     foundRoles.add(agent.role);
@@ -115,10 +120,10 @@ export async function generateHarnessFiles(root) {
     `# Shared repository instructions\n\nRead \`${REPOSITORY_FILES.AGENTS_INSTRUCTIONS}\`, \`docs/coding-guidelines.md\`, and \`docs/workflow.md\` before working. The shared skill and role catalog is in \`docs/agents.md\`; native adapters are generated from \`automation/skills/\` and \`${REPOSITORY_FILES.AGENT_DEFINITIONS}\`. All agents run in this user-owned harness.\n\nFor PR review, also read \`docs/review-guidelines.md\`. Evaluate the exact PR head locally without executing untrusted code in the credentialed session; publish findings and formal decisions through the separate GitHub reviewer identity. Humans merge and release.\n`,
   );
   for (const agent of definitions) {
-    const source = `automation/skills/${agent.skill}/SKILL.md`;
+    const source = skillPath(SOURCE_SKILL_ROOT, agent.skill);
     const text = await readFile(join(root, source), "utf8");
     readSkill(text, agent.skill);
-    for (const directory of skillRoots) files.set(`${directory}/${agent.skill}/SKILL.md`, text);
+    for (const directory of skillRoots) files.set(skillPath(directory, agent.skill), text);
     /**
      * Extracts the supported fields from an agent role definition.
      * @param {string} engine Native harness identifier.

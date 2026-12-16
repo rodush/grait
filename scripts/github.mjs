@@ -12,12 +12,12 @@ import {
   CLI_COMMANDS,
   CLI_OPTIONS,
   GITHUB_COMMANDS,
-  GITHUB_URL,
   NO_CREDENTIAL_HELPERS,
   REPOSITORY_FILES,
   ROLES,
   TOKEN_CREDENTIAL_HELPER,
 } from "./lib/constants.mjs";
+import { repositoryCloneUrl } from "./lib/naming.mjs";
 
 /** Command-line options that only `github` accepts. */
 const GITHUB_OPTIONS = Object.freeze({
@@ -119,7 +119,7 @@ export async function githubMain() {
           ...NO_CREDENTIAL_HELPERS,
           ...TOKEN_CREDENTIAL_HELPER,
           "push",
-          `${GITHUB_URL}/${context.repo}.git`,
+          repositoryCloneUrl(context.repo),
           `${head}:refs/heads/${branch}`,
         ],
         {

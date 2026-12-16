@@ -37,9 +37,11 @@ import {
   CLI_COMMANDS,
   CLI_OPTIONS,
   ERROR_MESSAGES,
+  INSTALLATION_SCHEMA_VERSION,
   REPOSITORY_FILES,
   WORKFLOW_CONFIG_FILE,
 } from "../scripts/lib/constants.mjs";
+import { hasPolicyMarker } from "../scripts/lib/naming.mjs";
 
 /** Command-line options that only `migrate` accepts. */
 const MIGRATE_OPTIONS = Object.freeze({ LEGACY_REVISION: "legacy-revision" });
@@ -199,7 +201,7 @@ async function migrationPlan({
 
   const policy = await generateProjectArtifacts({ ...options, existing });
   for (const [path, content] of Object.entries(existing)) {
-    if (/grait:policy:(?:start|end)/.test(content) && policy[path] !== content)
+    if (hasPolicyMarker(content) && policy[path] !== content)
       throw new Error(`Existing managed policy cannot be verified for migration: ${path}`);
   }
   const artifacts = {
@@ -209,7 +211,7 @@ async function migrationPlan({
     [installerWorkflowPath]: workflow,
   };
   const record = {
-    schemaVersion: 1,
+    schemaVersion: INSTALLATION_SCHEMA_VERSION,
     version,
     revision,
     repository: repo,

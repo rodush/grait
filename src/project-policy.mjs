@@ -16,6 +16,15 @@ import {
   SKILL_ROOTS,
   SUPPORTED_HARNESSES,
 } from "../scripts/lib/constants.mjs";
+import {
+  COMMENT_POLICY_BLOCK,
+  MARKDOWN_POLICY_BLOCK,
+  POLICY_MARKER_PREFIX,
+  POLICY_MARKERS,
+  policyMarkerCount,
+  roleName,
+  skillPath,
+} from "../scripts/lib/naming.mjs";
 
 const policyUrl = packageResource(REPOSITORY_FILES.SHARED_POLICY);
 const roles = {
@@ -80,18 +89,16 @@ function validateVersion(version) {
  * @returns {string} Artifact content with updated policy markers and text.
  */
 function updateManaged(original, body, version, { comment = false, prepend = false } = {}) {
-  const start = comment ? "# grait:policy:start version=" : "<!-- grait:policy:start version=";
-  const end = comment ? "# grait:policy:end" : "<!-- grait:policy:end -->";
+  const start = comment ? POLICY_MARKERS.COMMENT_START : POLICY_MARKERS.MARKDOWN_START;
+  const end = comment ? POLICY_MARKERS.COMMENT_END : POLICY_MARKERS.MARKDOWN_END;
   const opening = comment ? `${start}${version}` : `${start}${version} -->`;
   const managed = `${opening}\n${body.trim()}\n${end}`;
   // Every recognized marker must belong to exactly one complete, ordered section.
-  const markerCount = (original.match(/grait:policy:(?:start|end)/g) || []).length;
+  const markerCount = policyMarkerCount(original);
   if (!markerCount && prepend && original) return `${managed}\n\n${original}`;
   if (!markerCount)
     return `${original}${original && !original.endsWith("\n") ? "\n" : ""}${original ? "\n" : ""}${managed}\n`;
-  const pattern = comment
-    ? /^# grait:policy:start version=[^\r\n]+\r?\n[\s\S]*?^# grait:policy:end$/m
-    : /<!-- grait:policy:start version=[^\r\n<>]+ -->\r?\n[\s\S]*?<!-- grait:policy:end -->/;
+  const pattern = comment ? COMMENT_POLICY_BLOCK : MARKDOWN_POLICY_BLOCK;
   const match = original.match(pattern);
   if (markerCount !== 2 || !match)
     throw new Error("Malformed or duplicate GRAIT managed policy boundaries");
@@ -159,7 +166,7 @@ export async function generateProjectArtifacts({
   for (const key of ["name", "context"])
     if (project[key] !== undefined && typeof project[key] !== "string")
       throw new Error("Project name and context must be text");
-  if ([project.name, project.context].some((text) => text?.includes("grait:policy:")))
+  if ([project.name, project.context].some((text) => text?.includes(POLICY_MARKER_PREFIX)))
     throw new Error("Project context cannot contain managed policy boundaries");
   const policy = (
     typeof GRAIT_SHARED_POLICY === "string"
@@ -201,12 +208,12 @@ export async function generateProjectArtifacts({
     );
   }
   for (const [role, definition] of Object.entries(roles)) {
-    const name = `grait-${role}`;
+    const name = roleName(role);
     const body = roleBody(role, definition.instructions);
     const fields = config
       ? nativeRoleFields(harness, resolveRoleProfile(config, harness, role))
       : {};
-    emit(`${SKILL_ROOTS[harness]}/${name}/SKILL.md`, body, {
+    emit(skillPath(SKILL_ROOTS[harness], name), body, {
       initial: frontmatter(name, definition.description),
     });
     if (harness === HARNESS.CODEX) {
@@ -214,10 +221,7 @@ export async function generateProjectArtifacts({
       const instructions = `${body}\n\n${harnessInstructions}`;
       const rolePath = `${AGENT_ROOTS[HARNESS.CODEX]}/${name}.toml`;
       const original = existing[rolePath] || "";
-      const unmanaged = original.replace(
-        /^# grait:policy:start version=[^\r\n]+\r?\n[\s\S]*?^# grait:policy:end$/m,
-        "",
-      );
+      const unmanaged = original.replace(COMMENT_POLICY_BLOCK, "");
       const nativeSettings = Object.keys(fields).length ? parseToml(unmanaged) : undefined;
       // User-owned role metadata and instructions stay in their original fragment.
       const userRole = nativeSettings

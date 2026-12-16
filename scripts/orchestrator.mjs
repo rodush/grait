@@ -24,7 +24,6 @@ import {
   CLI_COMMANDS,
   CLI_OPTIONS,
   DECISION_ACTIONS,
-  GITHUB_URL,
   HARNESS,
   ORCHESTRATOR_COMMANDS,
   ROLES,
@@ -34,6 +33,13 @@ import {
   WORKER_ROLES,
   WORKFLOW_ROLES,
 } from "./lib/constants.mjs";
+import {
+  issueDirectory,
+  repositoryCloneUrl,
+  roleName,
+  skillPath,
+  worktreesDirectory,
+} from "./lib/naming.mjs";
 
 /** Command-line options that only `orchestrator` accepts. */
 const ORCHESTRATOR_OPTIONS = Object.freeze({
@@ -52,8 +58,8 @@ const ORCHESTRATOR_OPTIONS = Object.freeze({
  * @param {string} role Workflow role.
  * @returns {string} Repository-relative skill file path.
  */
-function skillPath(engine, role) {
-  return `${SKILL_ROOTS[engine]}/grait-${role}/SKILL.md`;
+function roleSkillPath(engine, role) {
+  return skillPath(SKILL_ROOTS[engine], roleName(role));
 }
 
 /**
@@ -116,7 +122,7 @@ export async function orchestratorMain() {
       harnessArguments(config.engine, {
         role: WORKFLOW_ROLES.ORCHESTRATOR,
         profile: resolveRoleProfile(config, config.engine, WORKFLOW_ROLES.ORCHESTRATOR),
-        prompt: `Apply the grait-orchestrator skill at ${skillPath(config.engine, WORKFLOW_ROLES.ORCHESTRATOR)}. Manage this repository's Project queue and delegate specialist sub-agents locally in assigned worktrees. Resume existing claims and prioritize Review. Select and claim eligible Ready stories independently while Project and worker capacity permit. Honor the claim command's admission checks. Use the native subscription login. Check pause state before each stage. Humans merge and release.`,
+        prompt: `Apply the grait-orchestrator skill at ${roleSkillPath(config.engine, WORKFLOW_ROLES.ORCHESTRATOR)}. Manage this repository's Project queue and delegate specialist sub-agents locally in assigned worktrees. Resume existing claims and prioritize Review. Select and claim eligible Ready stories independently while Project and worker capacity permit. Honor the claim command's admission checks. Use the native subscription login. Check pause state before each stage. Humans merge and release.`,
       }),
       { interactive: true, env },
     );
@@ -417,8 +423,8 @@ export async function orchestratorMain() {
       const path = join(
         dirname(common),
         "..",
-        `${context.repo.split("/")[1]}-worktrees`,
-        `issue-${number}`,
+        worktreesDirectory(context.repo),
+        issueDirectory(number),
       );
       const worktrees = (await command("git", ["worktree", "list", "--porcelain"])).stdout;
       const existing = worktrees
@@ -447,7 +453,7 @@ export async function orchestratorMain() {
           const repository = await context.api.request(`repos/${context.repo}`);
           await command(
             "git",
-            ["fetch", `${GITHUB_URL}/${context.repo}.git`, repository.default_branch],
+            ["fetch", repositoryCloneUrl(context.repo), repository.default_branch],
             { env: withoutCredentials() },
           );
           await command("git", ["worktree", "add", "-b", claim.branch, path, "FETCH_HEAD"]);
@@ -496,7 +502,7 @@ export async function orchestratorMain() {
           config: context.config,
           issue,
           state,
-          skill: skillPath(context.config.engine, role),
+          skill: roleSkillPath(context.config.engine, role),
         };
       }
     } else result = await orchestrator[task](number);

@@ -32,10 +32,13 @@ import {
   GITHUB_STATES,
   ORCHESTRATOR_COMMANDS,
   REVIEW_STATES,
+  REVIEW_VERDICT_STATES,
+  WRITE_PERMISSIONS,
   SETUP_DIRECTORIES,
   STATUS_CHECKS,
   TDD_STAGES,
 } from "./constants.mjs";
+import { issueBranch, issueDirectory, worktreesDirectory } from "./naming.mjs";
 
 /**
  * Normalizes GitHub labels to an array of names.
@@ -69,7 +72,6 @@ const exactHead = (head) => typeof head === "string" && /^[a-f0-9]{40}$/.test(he
  * @param {number} issue - The issue number.
  * @returns {string} The issue branch name.
  */
-const issueBranch = (issue) => `agent/issue-${issue}`;
 /**
  * Normalizes dependency references for set comparison.
  * @param {string[]} refs - The repository issue references.
@@ -435,12 +437,12 @@ export async function cleanupTaskArtifacts({
     if (!(await directoryExists(common)))
       throw new Error(`Git common directory is missing at ${common}`);
     // Match the placement used by the orchestrator's worktree and worker commands.
-    const target = join(dirname(common), "..", `${repo.split("/")[1]}-worktrees`, `issue-${issue}`);
+    const target = join(dirname(common), "..", worktreesDirectory(repo), issueDirectory(issue));
     const scratch = join(
       common,
       SETUP_DIRECTORIES.SETUP_ROOT,
       SETUP_DIRECTORIES.ISSUE_SCRATCH,
-      `issue-${issue}`,
+      issueDirectory(issue),
     );
     const ref = `refs/heads/${branch}`;
     /**
@@ -647,7 +649,7 @@ export class LocalOrchestrator {
       const permission = await this.api.request(
         `repos/${this.repo}/collaborators/${encodeURIComponent(item.user.login)}/permission`,
       );
-      if (["admin", "maintain", "write"].includes(permission.permission)) return;
+      if (WRITE_PERMISSIONS.includes(permission.permission)) return;
     }
     throw new Error("An outside submission requires maintainer admission");
   }
@@ -1657,11 +1659,7 @@ export class LocalOrchestrator {
       data,
       {
         commit_id: data.head,
-        state: {
-          APPROVE: REVIEW_STATES.APPROVED,
-          REQUEST_CHANGES: REVIEW_STATES.CHANGES_REQUESTED,
-          COMMENT: REVIEW_STATES.COMMENTED,
-        }[data.verdict],
+        state: REVIEW_VERDICT_STATES[data.verdict],
       },
       { number, head: data.head, round: data.round },
     );
