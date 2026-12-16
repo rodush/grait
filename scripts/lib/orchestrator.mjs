@@ -1344,6 +1344,7 @@ export class LocalOrchestrator {
       repo: this.repo,
       defaultBranch: freshBranch,
       git,
+      token: this.api.token,
     });
     const path = `repos/${this.repo}/pulls/${number}`;
     const pr = await this.api.request(path);
@@ -1699,6 +1700,7 @@ export class LocalOrchestrator {
             git,
             pr: number,
             recordedHead: issueState.tdd?.head,
+            phase: issueState.tdd?.phase,
             head: pr.head.sha,
           })}`,
         );
@@ -1711,6 +1713,16 @@ export class LocalOrchestrator {
     delete metadata.assignment;
     const body = `${data.body || "Agent review"}\n\n\`\`\`workflow-review\n${JSON.stringify(metadata)}\n\`\`\``;
     if (Buffer.byteLength(body) > 50000) throw new Error("Review report is too large");
+    if (!assignment) {
+      const { default_branch: defaultBranch } = await this.api.request(`repos/${this.repo}`);
+      await assertDefaultBranchCurrent({
+        root,
+        repo: this.repo,
+        defaultBranch,
+        git,
+        token: this.api.token,
+      });
+    }
     if (requiredChecks(this.config).length) {
       const checks = await this.checksForHead(data.head);
       if (!checks.ready)

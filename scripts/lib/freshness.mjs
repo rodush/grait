@@ -4,7 +4,13 @@ import { withoutCredentials } from "./setup-process.mjs";
 import { bundledRuntime, runtimeDirectory } from "./runtime-resources.mjs";
 
 export const STATE_CHANGING_COMMANDS = new Set([
+  "orchestrator ready",
+  "orchestrator rescope",
   "orchestrator claim",
+  "orchestrator worktree",
+  "orchestrator worker",
+  "orchestrator verify",
+  "orchestrator handoff",
   "orchestrator next",
   "orchestrator resume-review",
   "orchestrator review",
@@ -17,6 +23,19 @@ export const READ_ONLY_COMMANDS = new Set(["orchestrator status", "github checks
 export const INSTALLATION_FILE = ".grait/installation.json";
 export const SOURCE_REPOSITORY = "rodush/grait";
 export const SOURCE_DEFAULT_BRANCH = "main";
+
+const CONFIG_FILE = "workflow.config.json";
+const PACKAGE_NAME = "@rodush/grait";
+const GITHUB_URL = "https://github.com";
+const NO_CREDENTIAL_HELPERS = ["-c", "credential.helper="];
+const TOKEN_CREDENTIAL_HELPER = ["-c", "credential.helper=!gh auth git-credential"];
+
+/**
+ * Builds the HTTPS clone URL of a GitHub repository.
+ * @param {string} repo - Repository full name.
+ * @returns {string} Remote URL.
+ */
+const repositoryUrl = (repo) => `${GITHUB_URL}/${repo}.git`;
 
 const SOURCE_ORIGIN = new RegExp(
   `^(?:https://github\\.com/|(?:ssh://)?git@github\\.com[:/])${SOURCE_REPOSITORY}(?:\\.git)?/?$`,
@@ -46,10 +65,10 @@ function describeCli({ version, revision }) {
 
 /**
  * Decides whether the running CLI satisfies the required CLI.
- * @param {{running: {version?: string, revision?: string}, required: {version?: string, revision?: string}}} options - Running and required identities.
+ * @param {{running: {version?: string, revision?: string}, required: {version?: string, revision?: string}, containsRequired?: boolean}} options - Running and required identities, and whether the running revision is known to contain the required one.
  * @returns {{fresh: boolean, reason: string}} Freshness decision with its reason.
  */
-export function assessCliFreshness({ running, required }) {
+export function assessCliFreshness({ running, required, containsRequired = false }) {
   const have = parseVersion(running?.version);
   const need = parseVersion(required?.version);
   if (!have) return { fresh: false, reason: "The running CLI version is unknown" };
@@ -58,7 +77,12 @@ export function assessCliFreshness({ running, required }) {
     if (have[index] > need[index]) return { fresh: true, reason: "The running CLI is newer" };
     if (have[index] < need[index]) return { fresh: false, reason: "The running CLI is older" };
   }
-  if (required.revision && running.revision && running.revision !== required.revision)
+  if (
+    required.revision &&
+    running.revision &&
+    running.revision !== required.revision &&
+    !containsRequired
+  )
     return { fresh: false, reason: "The running CLI revision differs from the required revision" };
   return { fresh: true, reason: "The running CLI is current" };
 }
@@ -70,10 +94,11 @@ export function assessCliFreshness({ running, required }) {
  * @param {{version?: string, revision?: string}} options.running - Running CLI.
  * @param {{version?: string, revision?: string}} options.required - Required CLI.
  * @param {string} options.instead - Replacement command text for the diagnostic.
+ * @param {boolean} [options.containsRequired] - Whether the running revision contains the required one.
  * @returns {{warning?: string}} A warning for stale read-only commands.
  */
-export function enforceCliFreshness({ command, running, required, instead }) {
-  const { fresh, reason } = assessCliFreshness({ running, required });
+export function enforceCliFreshness({ command, running, required, instead, containsRequired }) {
+  const { fresh, reason } = assessCliFreshness({ running, required, containsRequired });
   if (fresh) return {};
   const message = `${reason}: running ${describeCli(running)}, required ${describeCli(required)}. Run ${instead}`;
   if (STATE_CHANGING_COMMANDS.has(command))
@@ -119,65 +144,110 @@ function runGit(root, git) {
 }
 
 /**
- * Fetches the remote default-branch tip without credentials.
- * @param {function(string[], boolean=): Promise<object>} run - Git runner.
- * @param {string} repo - Repository full name.
- * @param {string} defaultBranch - Default branch name.
+ * Fetches the remote default-branch tip. Ambient credential helpers are always disabled;
+ * a token, when given, is exposed only to the fetch through the GitHub CLI helper.
+ * @param {object} options - Checkout, Git runner, repository, branch, and optional token.
  * @returns {Promise<string>} Full SHA of the remote tip.
  */
-async function fetchRemoteTip(run, repo, defaultBranch) {
-  await run(["fetch", "--no-tags", `https://github.com/${repo}.git`, defaultBranch]);
-  const sha = (await run(["rev-parse", "FETCH_HEAD"])).stdout.trim();
-  if (!FULL_SHA.test(sha)) throw new Error(`Cannot resolve the remote ${defaultBranch} tip`);
+async function fetchRemoteTip({ root, git, repo, defaultBranch, token }) {
+  const env = {
+    ...withoutCredentials(),
+    GIT_TERMINAL_PROMPT: "0",
+    ...(token && { GH_TOKEN: token }),
+  };
+  const args = [
+    ...NO_CREDENTIAL_HELPERS,
+    ...(token ? TOKEN_CREDENTIAL_HELPER : []),
+    "fetch",
+    "--no-tags",
+    repositoryUrl(repo),
+    defaultBranch,
+  ];
+  try {
+    await git("git", args, { cwd: root, env });
+  } catch (error) {
+    throw new Error(`Cannot fetch branch ${defaultBranch} of ${repo}: ${error.message}`);
+  }
+  const sha = (await runGit(root, git)(["rev-parse", "FETCH_HEAD"])).stdout.trim();
+  if (!FULL_SHA.test(sha)) throw new Error(`Cannot resolve the remote ${defaultBranch} of ${repo}`);
   return sha;
 }
 
 /**
- * Reads the trusted CLI identity from the remote default branch.
+ * Reads the trusted CLI identity from the remote default branch of a public repository.
  * @param {object} options - Checkout, repository, and Git runner.
  * @returns {Promise<{version: string, revision: string}>} Package version and tip SHA.
  */
 export async function trustedDefaultBranchCli({ root, repo, defaultBranch, git }) {
-  const run = runGit(root, git);
-  const revision = await fetchRemoteTip(run, repo, defaultBranch);
-  const manifest = JSON.parse((await run(["show", `${revision}:package.json`])).stdout);
+  const revision = await fetchRemoteTip({ root, git, repo, defaultBranch });
+  const manifest = JSON.parse(
+    (await runGit(root, git)(["show", `${revision}:package.json`])).stdout,
+  );
   return { version: manifest.version, revision };
 }
 
 /**
- * Requires the local default branch to equal the remote default branch.
- * @param {object} options - Checkout, repository, and Git runner.
- * @returns {Promise<void>} Throws when the local branch is behind or diverged.
+ * Builds the commands that bring the local default branch up to date.
+ * @param {object} options - Repository, branch, checked-out branch, and relation to the remote.
+ * @returns {string} Remedy text.
  */
-export async function assertDefaultBranchCurrent({ root, repo, defaultBranch, git }) {
+function defaultBranchRemedy({ repo, defaultBranch, checkedOut, behind }) {
+  const fetch = `git fetch ${repositoryUrl(repo)} ${defaultBranch}`;
+  const onDefault = checkedOut === defaultBranch;
+  if (behind)
+    return onDefault
+      ? `${fetch} && git merge --ff-only FETCH_HEAD`
+      : `${fetch}:${defaultBranch} (or git switch ${defaultBranch} && ${fetch} && git merge --ff-only FETCH_HEAD)`;
+  return `${onDefault ? "" : `git switch ${defaultBranch} && `}${fetch} and reconcile the local ${defaultBranch} (git merge or git rebase)`;
+}
+
+/**
+ * Requires the local default branch to equal the remote default branch.
+ * @param {object} options - Checkout, repository, Git runner, and optional fetch token.
+ * @returns {Promise<void>} Throws when the local branch is missing, behind, or diverged.
+ */
+export async function assertDefaultBranchCurrent({ root, repo, defaultBranch, git, token }) {
+  const remote = await fetchRemoteTip({ root, git, repo, defaultBranch, token });
   const run = runGit(root, git);
-  const remote = await fetchRemoteTip(run, repo, defaultBranch);
-  const local = (await run(["rev-parse", `refs/heads/${defaultBranch}`])).stdout.trim();
+  const resolved = await run(["rev-parse", `refs/heads/${defaultBranch}`], true);
+  const local = resolved.stdout.trim();
+  if (resolved.code !== 0 || !FULL_SHA.test(local))
+    throw new Error(
+      `Local ${defaultBranch} is missing; remote ${defaultBranch} of ${repo} is ${remote}. Create it first: git fetch ${repositoryUrl(repo)} ${defaultBranch}:${defaultBranch}`,
+    );
   if (local === remote) return;
   const behind = (await run(["merge-base", "--is-ancestor", local, remote], true)).code === 0;
-  const update = behind
-    ? `git fetch https://github.com/${repo}.git ${defaultBranch} && git merge --ff-only FETCH_HEAD`
-    : `git fetch https://github.com/${repo}.git ${defaultBranch} and reconcile the local ${defaultBranch} (git merge or git pull --rebase)`;
+  const current = await run(["branch", "--show-current"], true);
+  const remedy = defaultBranchRemedy({
+    repo,
+    defaultBranch,
+    behind,
+    checkedOut: current.code === 0 ? current.stdout.trim() : undefined,
+  });
   throw new Error(
-    `Local ${defaultBranch} ${local} ${behind ? "is behind" : "has diverged from"} remote ${defaultBranch} ${remote}. Update it first: ${update}`,
+    `Local ${defaultBranch} ${local} ${behind ? "is behind" : "has diverged from"} remote ${defaultBranch} ${remote}. Update it first: ${remedy}`,
   );
 }
 
 /**
  * Explains how to proceed when current-head Green evidence is missing.
- * @param {object} options - Checkout, runner, PR number, recorded Green head, and current head.
- * @returns {Promise<string>} Guidance appended to the refusal.
+ * @param {object} options - Checkout, runner, PR number, recorded handoff head and phase, and current head.
+ * @returns {Promise<string>} Refusal text with the applicable guidance.
  */
-export async function missingGreenMessage({ root, git, pr, recordedHead, head }) {
+export async function missingGreenMessage({ root, git, pr, recordedHead, phase = "review", head }) {
   const base = "Current-head Green evidence is required";
-  let ancestor = false;
-  if (FULL_SHA.test(recordedHead || "") && FULL_SHA.test(head || ""))
-    ancestor =
-      (await runGit(root, git)(["merge-base", "--is-ancestor", recordedHead, head], true)).code ===
-      0;
-  return ancestor
+  if (!FULL_SHA.test(recordedHead || ""))
+    return `${base}. No Green handoff is recorded; complete the tester and implementer handoffs`;
+  if (phase !== "review")
+    return `${base}. The recorded handoff is unfinished (phase ${phase}); complete the tester and implementer handoffs`;
+  if (recordedHead === head)
+    return `${base}. The recorded handoff has no valid Green evidence for ${head}; complete the tester and implementer handoffs`;
+  const ancestry = FULL_SHA.test(head || "")
+    ? await runGit(root, git)(["merge-base", "--is-ancestor", recordedHead, head], true)
+    : { code: 1 };
+  return ancestry.code === 0
     ? `${base}. The PR head ${head} advanced past recorded Green ${recordedHead}; run grait orchestrator resume-review --pr ${pr} to refresh it`
-    : `${base}. Recorded Green ${recordedHead || "is missing"} is not an ancestor of ${head}; reconcile the branch with the tester and implementer`;
+    : `${base}. Recorded Green ${recordedHead} is not an ancestor of ${head}; reconcile the branch with the tester and implementer`;
 }
 
 /**
@@ -201,16 +271,98 @@ export async function runningCli(git) {
 }
 
 /**
- * Detects whether the running scripts belong to a checkout of the GRAIT source repository.
+ * Detects whether the checkout at a directory has the GRAIT source repository as its origin.
+ * @param {string} directory - Checkout directory.
  * @param {function} git - Git runner.
  * @returns {Promise<boolean>} True when origin points at the source repository.
  */
-async function isSourceCheckout(git) {
+async function hasSourceOrigin(directory, git) {
   const origin = await git("git", ["remote", "get-url", "origin"], {
-    cwd: runtimeDirectory,
+    cwd: directory,
     allowFailure: true,
   });
   return origin.code === 0 && SOURCE_ORIGIN.test(origin.stdout.trim());
+}
+
+/**
+ * Reads the controller repository declared by a target checkout. An absent or unreadable
+ * configuration is left for the command itself to diagnose after the gate.
+ * @param {string} root - Target checkout.
+ * @returns {Promise<string|undefined>} Lower-case repository name, when declared.
+ */
+async function controllerRepository(root) {
+  try {
+    const { controllerRepository: repo } = JSON.parse(
+      await readFile(join(root, CONFIG_FILE), "utf8"),
+    );
+    return typeof repo === "string" ? repo.toLowerCase() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Locates the checkout used to verify an unpinned CLI against the source default branch.
+ * Source runs verify their own checkout; a packaged runtime verifies through a GRAIT source target.
+ * @param {string} root - Target checkout.
+ * @param {function} git - Git runner.
+ * @returns {Promise<string|null>} Checkout for Git reads, or null when the gate does not apply.
+ */
+async function sourceCheckout(root, git) {
+  const controller = await controllerRepository(root);
+  if (!bundledRuntime)
+    return (!controller || controller === SOURCE_REPOSITORY) &&
+      (await hasSourceOrigin(runtimeDirectory, git))
+      ? runtimeDirectory
+      : null;
+  return controller === SOURCE_REPOSITORY && (await hasSourceOrigin(root, git)) ? root : null;
+}
+
+/**
+ * Builds the replacement command for an installation pin, using its recorded transport.
+ * @param {string} root - Target checkout.
+ * @param {{version?: string, revision?: string}} pin - Installation pin.
+ * @returns {Promise<string>} Remedy text.
+ */
+async function pinnedRemedy(root, pin) {
+  let workflow = "";
+  try {
+    workflow = await readFile(join(root, ".github/workflows/grait.yml"), "utf8");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  const historical = `git+${repositoryUrl(SOURCE_REPOSITORY)}#${pin.revision}`;
+  const transport =
+    pin.revision && workflow.includes(historical)
+      ? `--allow-git=all --ignore-scripts --package=${historical}`
+      : `--ignore-scripts --package=${PACKAGE_NAME}@${pin.version}`;
+  return `npm exec --yes ${transport} -- grait install-global to install the pinned CLI`;
+}
+
+/**
+ * Builds the replacement command for the GRAIT source repository.
+ * @param {string} commandName - Command such as `github push`.
+ * @returns {string} Remedy text.
+ */
+function sourceRemedy(commandName) {
+  const update = bundledRuntime
+    ? "from an up-to-date rodush/grait checkout"
+    : `from a checkout that contains the remote ${SOURCE_DEFAULT_BRANCH} tip (git pull --ff-only origin ${SOURCE_DEFAULT_BRANCH} on ${SOURCE_DEFAULT_BRANCH}, or git merge origin/${SOURCE_DEFAULT_BRANCH} on a story branch after fetching)`;
+  return `npm run ${commandName.split(" ")[0]} -- ${update}`;
+}
+
+/**
+ * Checks whether the running revision contains the required revision.
+ * @param {string} directory - Checkout holding both commits.
+ * @param {function} git - Git runner.
+ * @param {{revision?: string}} running - Running CLI.
+ * @param {{revision: string}} required - Required CLI.
+ * @returns {Promise<boolean>} True when the required revision is an ancestor.
+ */
+async function containsRevision(directory, git, running, required) {
+  if (!running.revision || running.revision === required.revision) return false;
+  const args = ["merge-base", "--is-ancestor", required.revision, running.revision];
+  return (await runGit(directory, git)(args, true)).code === 0;
 }
 
 /**
@@ -222,13 +374,15 @@ async function isSourceCheckout(git) {
 export async function gateCliFreshness(commandName, { root = process.cwd(), git }) {
   if (!STATE_CHANGING_COMMANDS.has(commandName) && !READ_ONLY_COMMANDS.has(commandName)) return;
   const pin = await readInstallationPin(root);
-  // Without a pin, only a source checkout has a trusted requirement: its remote default branch.
-  if (!pin && (bundledRuntime || !(await isSourceCheckout(git)))) return;
-  let required = pin;
-  if (!pin) {
+  let identity;
+  if (pin) identity = { required: pin, instead: await pinnedRemedy(root, pin) };
+  else {
+    const checkout = await sourceCheckout(root, git);
+    if (!checkout) return;
+    let required;
     try {
       required = await trustedDefaultBranchCli({
-        root: runtimeDirectory,
+        root: checkout,
         repo: SOURCE_REPOSITORY,
         defaultBranch: SOURCE_DEFAULT_BRANCH,
         git,
@@ -240,15 +394,17 @@ export async function gateCliFreshness(commandName, { root = process.cwd(), git 
       );
       return;
     }
+    identity = { required, checkout, instead: sourceRemedy(commandName) };
   }
-  const instead = pin
-    ? `grait install-global --revision ${pin.revision || "<pinned revision>"} to install the pinned CLI`
-    : `git pull --ff-only origin ${SOURCE_DEFAULT_BRANCH} in the coordinator checkout`;
+  const running = await runningCli(git);
   const { warning } = enforceCliFreshness({
     command: commandName,
-    running: await runningCli(git),
-    required,
-    instead,
+    running,
+    required: identity.required,
+    instead: identity.instead,
+    containsRequired:
+      Boolean(identity.checkout) &&
+      (await containsRevision(identity.checkout, git, running, identity.required)),
   });
   if (warning) console.error(warning);
 }

@@ -18,6 +18,7 @@ import {
   returnToTester,
 } from "./lib/tdd.mjs";
 import { gateCliFreshness, missingGreenMessage } from "./lib/freshness.mjs";
+import { reviewGit } from "./lib/review-recovery.mjs";
 import { assertApplicationRunner, selectTestFiles, verifyCommits } from "./lib/verification.mjs";
 
 /**
@@ -211,9 +212,29 @@ export async function orchestratorMain() {
                 git: command,
                 pr: prNumber,
                 recordedHead: state.tdd.head,
+                phase: state.tdd.phase,
                 head,
               }),
             );
+          if (pr.head.sha !== head) {
+            const root = process.cwd();
+            const run = await reviewGit(
+              { root, git: command, repo: context.repo, token: context.api.token },
+              [pr.head.sha],
+            );
+            // A local head ahead of the PR is unpublished work, which the refusal below covers.
+            if ((await run(["merge-base", "--is-ancestor", pr.head.sha, head], true)).code !== 0)
+              throw new Error(
+                await missingGreenMessage({
+                  root,
+                  git: command,
+                  pr: prNumber,
+                  recordedHead: state.tdd.head,
+                  phase: state.tdd.phase,
+                  head: pr.head.sha,
+                }),
+              );
+          }
           if (
             pr.head.sha !== head ||
             (pr.head.ref && pr.head.ref !== tdd.branch) ||
