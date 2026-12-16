@@ -47,6 +47,8 @@ grait --version
 
 In the target checkout, use an integration branch and run `grait init --plan`. GRAIT verifies the installed release and displays the full source SHA. [Public npm installation and verification](docs/installation.md#install-from-the-public-npm-registry)
 
+In an interactive terminal, `grait` shows an update notice when a newer stable release is available. Set `GRAIT_NO_UPDATE_NOTIFIER=1` to turn it off. [Update notice](docs/installation.md#update-notice)
+
 ### GitHub Packages
 
 Choose an exact version from GitHub Packages. Sign in with your GitHub username and enter a classic personal access token with `read:packages` at the password prompt. [GRAIT package](https://github.com/rodush/grait/pkgs/npm/grait)
