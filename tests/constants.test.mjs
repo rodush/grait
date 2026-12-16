@@ -11,7 +11,7 @@ const constantsModuleUrl = new URL(`../${constantsModulePath}`, import.meta.url)
 
 const expectedGroups = {
   WORKFLOW_CONFIG_FILE: "workflow.config.json",
-  ENGINES: { CODEX: "codex", CLAUDE: "claude", COPILOT: "copilot" },
+  AI_HARNESS: { CODEX: "codex", CLAUDE: "claude", COPILOT: "copilot" },
   ROLES: { TESTER: "tester", IMPLEMENTER: "implementer", REVIEWER: "reviewer", WRITER: "writer" },
   REPOSITORY_VARIABLES: {
     AUTOMATION_ENABLED: "AUTOMATION_ENABLED",
@@ -30,6 +30,11 @@ const expectedGroups = {
   TDD_STAGES: { GREEN: "green" },
   ORCHESTRATOR_COMMANDS: { RESUME_REVIEW: "resume-review" },
   STATE_MARKER: "<!-- workflow-state:v1 -->",
+  SOURCE_REPOSITORY: "rodush/grait",
+  SOURCE_DEFAULT_BRANCH: "main",
+  PACKAGE_NAME: "@rodush/grait",
+  INSTALLATION_FILE: ".grait/installation.json",
+  GITHUB_URL: "https://github.com",
 };
 
 function publicFailure(message, operator, expected, observed) {
@@ -154,3 +159,170 @@ test("DEFAULT_MAX_READY is 5 in the constants module and lib/policy.mjs defaultM
     "lib/policy.mjs declares its own numeric defaultMaxReady",
   );
 });
+
+async function readScriptModules() {
+  const modules = [];
+  for (const path of await listScriptModules()) {
+    const repositoryPath = relative(repositoryRoot, path).replaceAll("\\", "/");
+    if (repositoryPath === constantsModulePath) continue;
+    modules.push({ repositoryPath, source: stripComments(await readFile(path, "utf8")) });
+  }
+  return modules;
+}
+
+async function readScriptModule(repositoryPath) {
+  return stripComments(await readFile(join(repositoryRoot, repositoryPath), "utf8"));
+}
+
+async function countSubstringOutsideConstants(pattern) {
+  let total = 0;
+  const modules = new Set();
+  for (const { repositoryPath, source } of await readScriptModules()) {
+    const count = source.match(pattern)?.length ?? 0;
+    if (count) modules.add(repositoryPath);
+    total += count;
+  }
+  return { total, modules: [...modules].join(", ") };
+}
+
+function countStandaloneLiteral(source, value) {
+  return source.match(new RegExp(`(["'\`])${escapeRegExp(value)}\\1`, "g"))?.length ?? 0;
+}
+
+test("constants module exports SUPPORTED_AI_HARNESSES in canonical order and no longer exports ENGINES", async () => {
+  const constants = await loadConstantsModule();
+  assertPublicEqual(
+    Array.isArray(constants.SUPPORTED_AI_HARNESSES),
+    true,
+    "SUPPORTED_AI_HARNESSES is an array",
+  );
+  assertPublicEqual(
+    constants.SUPPORTED_AI_HARNESSES.join(","),
+    "codex,claude,copilot",
+    "SUPPORTED_AI_HARNESSES order",
+  );
+  assertPublicEqual("ENGINES" in constants, false, "constants module still exports ENGINES");
+  assertPublicEqual(
+    "SUPPORTED_ENGINES" in constants,
+    false,
+    "constants module still exports SUPPORTED_ENGINES",
+  );
+});
+
+test("constants module exports the git credential helper arguments and no other scripts module inlines them", async () => {
+  const constants = await loadConstantsModule();
+  assert.deepEqual(constants.NO_CREDENTIAL_HELPERS, ["-c", "credential.helper="]);
+  assert.deepEqual(constants.TOKEN_CREDENTIAL_HELPER, [
+    "-c",
+    "credential.helper=!gh auth git-credential",
+  ]);
+  const { total, modules } = await countSubstringOutsideConstants(/credential\.helper=/g);
+  assertPublicEqual(
+    total,
+    0,
+    `credential helper literals outside the constants module: ${modules}`,
+  );
+});
+
+test("no scripts module other than the constants module inlines the GitHub web URL", async () => {
+  const { total, modules } = await countSubstringOutsideConstants(/https:\/\/github\.com/g);
+  assertPublicEqual(total, 0, `GitHub web URL literals outside the constants module: ${modules}`);
+});
+
+test("no scripts module other than the constants module names a repository variable in a literal or REST path", async () => {
+  const constants = await loadConstantsModule();
+  const names = Object.values(constants.REPOSITORY_VARIABLES ?? {});
+  for (const name of Object.values(expectedGroups.REPOSITORY_VARIABLES))
+    assertPublicEqual(names.includes(name), true, `REPOSITORY_VARIABLES includes ${name}`);
+  let total = 0;
+  const offenders = new Set();
+  for (const { repositoryPath, source } of await readScriptModules()) {
+    for (const name of names) {
+      const path = new RegExp(`/variables/${escapeRegExp(name)}(?![A-Za-z0-9_])`, "g");
+      const count = (source.match(path)?.length ?? 0) + countStandaloneLiteral(source, name);
+      if (count) offenders.add(`${repositoryPath}:${name}`);
+      total += count;
+    }
+  }
+  assertPublicEqual(
+    total,
+    0,
+    `repository variable names outside the constants module: ${[...offenders].join(", ")}`,
+  );
+});
+
+test("DEFAULT_MAX_CONCURRENT_WORKERS is 5 and setup and policy use no numeric worker literal", async () => {
+  const constants = await loadConstantsModule();
+  assertPublicEqual(
+    constants.DEFAULT_MAX_CONCURRENT_WORKERS,
+    5,
+    "DEFAULT_MAX_CONCURRENT_WORKERS value",
+  );
+  const workerLiteral = /maxConcurrentWorkers\s*(?:\|\|=?|\?\?=?|[<>]=?|===?)\s*(?![01]\b)\d/g;
+  for (const module of ["scripts/setup.mjs", "scripts/lib/policy.mjs"]) {
+    const count = (await readScriptModule(module)).match(workerLiteral)?.length ?? 0;
+    assertPublicEqual(count, 0, `${module} numeric maxConcurrentWorkers literals`);
+  }
+});
+
+const moduleLocalRepeats = [
+  { module: "scripts/orchestrator.mjs", value: "review" },
+  { module: "scripts/orchestrator.mjs", value: "next" },
+  { module: "scripts/activate.mjs", value: "pending" },
+];
+
+for (const { module, value } of moduleLocalRepeats) {
+  test(`${module} defines the "${value}" literal at most once`, async () => {
+    const count = countStandaloneLiteral(await readScriptModule(module), value);
+    assertPublicEqual(count <= 1, true, `${module} "${value}" literal count ${count}`);
+  });
+}
+
+/**
+ * Lists the parseArgs option keys that are written as identifiers or string literals.
+ * @param {string} source Comment-stripped module source.
+ * @returns {string[]} Literal option keys.
+ */
+function literalParseArgsOptionKeys(source) {
+  const keys = [];
+  for (const call of source.matchAll(/parseArgs\(\{/g)) {
+    const optionsStart = source.indexOf("options:", call.index);
+    const open = source.indexOf("{", optionsStart);
+    let depth = 0;
+    let expectKey = false;
+    for (let index = open; index < source.length; index++) {
+      const character = source[index];
+      if (character === "{" || character === "[" || character === "(") {
+        depth++;
+        if (depth === 1) expectKey = true;
+        else if (depth === 2 && expectKey && character === "[") expectKey = false;
+        continue;
+      }
+      if (character === "}" || character === "]" || character === ")") {
+        depth--;
+        if (depth === 0) break;
+        continue;
+      }
+      if (depth !== 1) continue;
+      if (character === ",") expectKey = true;
+      else if (expectKey && !/\s/.test(character)) {
+        expectKey = false;
+        if (source.startsWith("...", index)) continue;
+        const key = /^(?:"[^"]*"|'[^']*'|[A-Za-z_$][\w$]*)(?=\s*:)/.exec(source.slice(index));
+        if (key) keys.push(key[0]);
+      }
+    }
+  }
+  return keys;
+}
+
+for (const module of ["scripts/bootstrap.mjs", "scripts/setup.mjs"]) {
+  test(`${module} names every parseArgs option through a constant`, async () => {
+    const keys = literalParseArgsOptionKeys(await readScriptModule(module));
+    assertPublicEqual(
+      keys.length,
+      0,
+      `${module} literal parseArgs option keys: ${keys.join(", ")}`,
+    );
+  });
+}
