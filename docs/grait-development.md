@@ -27,6 +27,29 @@ Each source validation job installs locked dependencies, builds the CLI once, an
 
 The installed GRAIT workflow uses one validation command after checkout and runtime setup. Application CI remains configured in the adopting repository.
 
+## CLI entry points
+
+The orchestrator and GitHub publisher have two supported entry points to the same CLI. Choose by repository:
+
+- In a `rodush/grait` checkout, use `npm run orchestrator -- <cmd>` and `npm run github -- <cmd>`. These run the checkout's source scripts and work on a fresh clone without a global `grait`. <!-- cli-form: exception -->
+- In a repository that adopts GRAIT, use `grait orchestrator <cmd>` and `grait github <cmd>`. That workspace has no GRAIT source scripts.
+
+Shared docs and skills write each step in one form and rely on this rule; translate between `npm run <cli> -- <cmd>` and `grait <cli> <cmd>` for your repository. Where a file intentionally names the other form, add the marker text `cli-form: exception` on that line or the line before it, as `<!-- … -->` in prose or a `#` comment in shell blocks. `npm run check` fails on an unmarked mix in `docs/` or `automation/` Markdown and names the file and line.
+
+### Credentialed commands in GRAIT self-development
+
+In an issue worktree, `npm run` executes the story branch's scripts, so a PR that changes the orchestrator or publisher would run its own unreviewed code with App credentials. Run the branch's scripts without credentials only to try out the change. Run every credentialed command from an up-to-date `main` checkout. This covers pushes, PR creation, review publication, thread replies, and ledger writes such as `verify`, `handoff`, `next`, `ready-pr`, and `sync`.
+
+Commands that act on the issue branch (`github push`, `github pr`, `orchestrator verify`, `handoff`, and `next`) need the issue worktree as the working directory. Run them with `node` and the `main` checkout's scripts:
+
+```sh
+git -C <up-to-date-main> pull --ff-only
+cd <issue-worktree> && node <up-to-date-main>/scripts/orchestrator.mjs verify --issue N --phase green
+cd <issue-worktree> && node <up-to-date-main>/scripts/github.mjs push --issue N
+```
+
+`npm run` cannot replace this form because it changes the working directory to the package root that holds the scripts. From the issue worktree, the trusted scripts still check that the current branch is the claimed issue branch with a clean committed head. They also check the handoff owner in the ledger and the changed paths against the tester and implementer write scopes. The [freshness gate](operations.md#resume-review-after-a-push) refuses scripts from a checkout behind `main`. Commands without an issue branch, such as `status`, `claim`, `worktree`, `review`, `resume-review`, and `sync`, run from the coordinator's up-to-date `main` checkout in the usual form. Post PR thread replies through the writer identity using code from that checkout, not from the story branch.
+
 ## Runtime and commands
 
 GRAIT tooling uses Node.js 24 and the npm version recorded in its tooling `package.json`. This runtime supports the automation; the application may use any language. `.npmrc` keeps dependency install scripts disabled and requires package maturity.

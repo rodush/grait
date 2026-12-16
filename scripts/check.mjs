@@ -4,6 +4,7 @@ import { parse } from "yaml";
 import { parse as parseToml } from "smol-toml";
 import { conventionalTitle, validateConfig } from "./lib/policy.mjs";
 import { renderCodexConfig } from "./lib/harnesses.mjs";
+import { checkRepositoryCliForms } from "./lib/cli-form.mjs";
 
 const failures = [];
 /**
@@ -116,10 +117,13 @@ if (eventPath && process.env.GITHUB_EVENT_NAME === "pull_request") {
   const event = JSON.parse(await readFile(eventPath, "utf8"));
   assert(conventionalTitle(event.pull_request.title), "PR title must use Conventional Commits");
 }
+for (const finding of await checkRepositoryCliForms(".")) failures.push(finding.message);
 if (config.controllerRepository)
   assert(config.humanOperators.length > 0, "Configured repositories require human operators");
 if (failures.length) {
   console.error(failures.join("\n"));
   process.exitCode = 1;
 } else
-  console.log("Configuration, workflow boundaries, action pins, and documentation links passed.");
+  console.log(
+    "Configuration, workflow boundaries, action pins, documentation links, and CLI forms passed.",
+  );

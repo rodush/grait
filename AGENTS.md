@@ -16,6 +16,7 @@ Choose commands by the scope of the change. GRAIT tooling can be maintained in b
 
 - **Application work:** Follow the project's documented stack, scoped agent instructions, manifests, and CI for install, build, test, lint, and local-run commands. When introducing a stack, record its runtime versions, working directories, and exact commands in `docs/project/` and link them here. If no application stack is documented yet, establish it from the issue's requirements before choosing commands. GRAIT's automation checks do not validate application behavior.
 - **GRAIT tooling work:** Follow [GRAIT development](docs/grait-development.md) for tooling runtimes, commands, and regeneration rules. These apply to the automation in this template and in adopting projects.
+- **GRAIT CLI entry points:** Choose between the source scripts and the installed `grait` CLI, and run credentialed commands for an issue worktree, as described in [CLI entry points](docs/grait-development.md#cli-entry-points).
 - **Changes touching both:** Run the relevant tooling checks and application checks, and report their results separately. Preserve required repository-wide CI checks.
 
 ## GRAIT Build and Distribution Direction

@@ -157,7 +157,7 @@ Run the coordinator from current code on an up-to-date default branch. State-cha
 
 - With a `.grait/installation.json` pin, the running version must be at least the pinned version and, at that version, the running revision must equal the pinned revision. The refusal prints the `npm exec ... -- grait install-global` command for the pinned release or historical Git commit.
 - Source scripts from a checkout with a `rodush/grait` `origin` (unless the target's `workflow.config.json` names another `controllerRepository`) compare with the remote `main` `package.json` and tip. At the same version, a `HEAD` that equals or contains the tip is current, including a story branch ahead of `main`.
-- A packaged or global `grait` without a pin applies the same remote requirement when the target checkout's `workflow.config.json` names `rodush/grait` and its `origin` is that repository. Use `npm run orchestrator --` or `npm run github --` from an up-to-date checkout instead. Other unpinned repositories are not gated.
+- A packaged or global `grait` without a pin applies the same remote requirement when the target checkout's `workflow.config.json` names `rodush/grait` and its `origin` is that repository. Use `npm run orchestrator --` or `npm run github --` from an up-to-date checkout instead. Other unpinned repositories are not gated. <!-- cli-form: exception -->
 
 A claimed story branch is refused this way once `main` moves past it without a version bump. Keep the story `HEAD` as it is: merging or rebasing onto `main` changes the handoff diff and moves `HEAD` off recorded Green. Run the script from a separate checkout that contains the `main` tip, with the issue worktree as the working directory:
 
@@ -167,7 +167,7 @@ node /path/to/up-to-date-checkout/scripts/orchestrator.mjs verify --issue 123 --
 node /path/to/up-to-date-checkout/scripts/github.mjs push --issue 123
 ```
 
-The same form applies to `handoff`, `next`, `review`, and `github pr`. `npm run` from the other checkout would use that checkout as the working directory.
+The same form applies to `handoff`, `next`, `review`, and `github pr`. `npm run` from the other checkout would use that checkout as the working directory. GRAIT self-development uses this form for every credentialed command on an issue branch; see [CLI entry points](grait-development.md#credentialed-commands-in-grait-self-development).
 
 The running revision is the package manifest's `graitSourceRevision` for a packaged CLI, or the checkout's `HEAD` for source runs; an unknown running revision at the required version is current. The public `main` lookup disables credential helpers.
 
