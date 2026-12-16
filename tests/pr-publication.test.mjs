@@ -46,7 +46,6 @@ async function fixture(t, { tdd = "green", exempt = false, runner } = {}) {
     localEnabled: true,
     localApps: apps,
     variables,
-    localDefaultBranchFetch: true,
   });
   t.after(() => f.close());
   const configuration = {

@@ -67,7 +67,6 @@ async function fixture(t, { active = true, claimed = true, headState = "current"
     localEnabled: active,
     localApps: apps,
     variables,
-    localDefaultBranchFetch: true,
   });
   t.after(() => f.close());
   // The adopting application contains no GRAIT implementation or npm tooling.

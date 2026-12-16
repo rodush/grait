@@ -118,6 +118,8 @@ export async function setupFixture(overrides = {}) {
       fork: false,
     },
     variables: [{ name: "AUTOMATION_ENABLED", value: "false" }],
+    // Activated fixtures can publish reviews, which compare main with its remote.
+    localDefaultBranchFetch: Boolean(overrides.localApps && overrides.localEnabled),
     calls: [],
     commands: [],
     createdProjects: 0,
