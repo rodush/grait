@@ -1093,3 +1093,399 @@ test("init re-invocation names its command and options through CLI_COMMANDS and 
   );
   assertPublicEqual(offenders.join(", "), "", "src/installation-cli.mjs literal argv");
 });
+
+// Round-6 review corrections (findings 9, 12, 15, 16, 17, 19, 20, 21, 22).
+
+/**
+ * Lists every tooling module, constants module included, whose source matches a pattern.
+ * @param {RegExp|string} pattern Substring or regular expression.
+ * @returns {Promise<string[]>} Repository paths of matching modules.
+ */
+async function toolingModulesMatching(pattern) {
+  const { constants, others } = await readToolingModules();
+  const matches = (source) =>
+    typeof pattern === "string" ? source.includes(pattern) : pattern.test(source);
+  return [{ repositoryPath: constantsModulePath, source: constants }, ...others]
+    .filter(({ source }) => matches(source))
+    .map(({ repositoryPath }) => repositoryPath);
+}
+
+/**
+ * Reports cited modules whose source matches any banned pattern.
+ * @param {Object.<string, (RegExp|string)[]>} patternsByModule Banned patterns keyed by module.
+ * @returns {Promise<string>} Comma-separated `module:pattern` offenders.
+ */
+async function citedPatterns(patternsByModule) {
+  const offenders = [];
+  for (const [module, patterns] of Object.entries(patternsByModule)) {
+    const source = await readScriptModule(module);
+    for (const pattern of patterns)
+      if (typeof pattern === "string" ? source.includes(pattern) : pattern.test(source))
+        offenders.push(`${module}:${pattern}`);
+  }
+  return offenders.join(", ");
+}
+
+/**
+ * Reports cited modules that do not reference a shared identifier.
+ * @param {Object.<string, string[]>} namesByModule Required identifiers keyed by module.
+ * @returns {Promise<string>} Comma-separated `module:name` omissions.
+ */
+async function missingReferences(namesByModule) {
+  const missing = [];
+  for (const [module, names] of Object.entries(namesByModule)) {
+    const source = await readScriptModule(module);
+    for (const name of names)
+      if (!new RegExp(`\\b${escapeRegExp(name)}\\b`).test(source))
+        missing.push(`${module}:${name}`);
+  }
+  return missing.join(", ");
+}
+
+/**
+ * Plans a fresh installation in a temporary Git repository.
+ * @param {import("node:test").TestContext} t Test context owning the cleanup.
+ * @param {object} [overrides={}] Installation input overrides.
+ * @returns {Promise<object>} The installation plan.
+ */
+async function planFreshInstallation(t, overrides = {}) {
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { execFileSync } = await import("node:child_process");
+  const { planInstallation } = await import("../src/installer.mjs");
+  const root = await mkdtemp(join(tmpdir(), "grait-constants-plan-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  execFileSync("git", ["init", "-q"], { cwd: root });
+  return planInstallation({
+    root,
+    repo: "acme/service",
+    harness: "codex",
+    maintainers: ["operator"],
+    verifiedRevision: "b2".repeat(20),
+    version: "0.2.0",
+    ...overrides,
+  });
+}
+
+test("REVIEW_VERDICT_STATES maps each verdict to its review state and is the only mapping", async () => {
+  const constants = await loadConstantsModule();
+  const expected = {
+    APPROVE: "APPROVED",
+    REQUEST_CHANGES: "CHANGES_REQUESTED",
+    COMMENT: "COMMENTED",
+  };
+  for (const [verdict, state] of Object.entries(expected))
+    assertPublicEqual(
+      constants.REVIEW_VERDICT_STATES?.[verdict],
+      state,
+      `REVIEW_VERDICT_STATES.${verdict}`,
+    );
+  assertPublicEqual(
+    await missingReferences({
+      "scripts/lib/policy.mjs": ["REVIEW_VERDICT_STATES"],
+      "scripts/lib/orchestrator.mjs": ["REVIEW_VERDICT_STATES"],
+    }),
+    "",
+    "review verdict-state mapping not used",
+  );
+  assertPublicEqual(
+    await citedPatterns({
+      "scripts/lib/policy.mjs": [/\?\s*REVIEW_STATES\.(?:APPROVED|CHANGES_REQUESTED|COMMENTED)/],
+      "scripts/lib/orchestrator.mjs": [
+        /\b(?:APPROVE|REQUEST_CHANGES|COMMENT)\s*:\s*REVIEW_STATES\./,
+      ],
+    }),
+    "",
+    "local verdict-to-state mappings",
+  );
+});
+
+test("the installer workflow file is a REPOSITORY_FILES value shared with the freshness gate", async () => {
+  const record = await import("../src/installation-record.mjs");
+  assertPublicEqual(record.installerWorkflow, "grait.yml", "installerWorkflow value");
+  assertPublicEqual(
+    record.installerWorkflowPath,
+    ".github/workflows/grait.yml",
+    "installerWorkflowPath value",
+  );
+  const constants = await loadConstantsModule();
+  assertPublicEqual(
+    Object.values(constants.REPOSITORY_FILES ?? {}).includes("grait.yml"),
+    true,
+    "REPOSITORY_FILES includes grait.yml",
+  );
+  await assertConstantsDefineOnce(["grait.yml"], "standalone", "installer workflow file");
+  assertPublicEqual(
+    await citedPatterns({
+      "src/installation-record.mjs": [/(["'`])grait\.yml\1/],
+      "scripts/lib/freshness.mjs": ["grait.yml"],
+    }),
+    "",
+    "installer workflow file literals",
+  );
+});
+
+const configContractConstants = {
+  WORKFLOW_CONFIG_SCHEMA_VERSION: 2,
+  INSTALLATION_SCHEMA_VERSION: 1,
+  SETUP_STATE_VERSION: 1,
+  EXECUTION_MODE: "local",
+};
+
+const approvedLimits = {
+  MAX_IN_PROGRESS: 5,
+  MAX_REVIEW_ROUNDS: 10,
+  MAX_REPEATED_BLOCKING_REVIEWS: 3,
+};
+
+test("config schema versions, execution mode and approved limits are shared constants", async (t) => {
+  const plan = await planFreshInstallation(t, { projectOwner: "acme", projectNumber: "7" });
+  const config = JSON.parse(plan.artifacts["workflow.config.json"]);
+  assert.deepEqual(
+    [
+      config.schemaVersion,
+      config.execution,
+      config.maxInProgress,
+      config.maxReviewRounds,
+      config.maxRepeatedBlockingReviews,
+      config.maxConcurrentWorkers,
+    ],
+    [2, "local", 5, 10, 3, 5],
+  );
+  assertPublicEqual(
+    JSON.parse(plan.artifacts[".grait/installation.json"]).schemaVersion,
+    1,
+    "record schema",
+  );
+  const constants = await loadConstantsModule();
+  for (const [name, value] of Object.entries(configContractConstants))
+    assertPublicEqual(constants[name], value, `${name} value`);
+  for (const [key, value] of Object.entries(approvedLimits))
+    assertPublicEqual(constants.APPROVED_LIMITS?.[key], value, `APPROVED_LIMITS.${key} value`);
+  assertPublicEqual(
+    await missingReferences({
+      "src/installer.mjs": [
+        "WORKFLOW_CONFIG_SCHEMA_VERSION",
+        "INSTALLATION_SCHEMA_VERSION",
+        "EXECUTION_MODE",
+        "APPROVED_LIMITS",
+        "DEFAULT_MAX_CONCURRENT_WORKERS",
+      ],
+      "scripts/setup.mjs": ["WORKFLOW_CONFIG_SCHEMA_VERSION", "EXECUTION_MODE"],
+      "scripts/lib/policy.mjs": [
+        "WORKFLOW_CONFIG_SCHEMA_VERSION",
+        "EXECUTION_MODE",
+        "APPROVED_LIMITS",
+      ],
+      "src/migration.mjs": ["INSTALLATION_SCHEMA_VERSION"],
+      "src/installation-record.mjs": ["INSTALLATION_SCHEMA_VERSION"],
+      "scripts/lib/setup-state.mjs": ["SETUP_STATE_VERSION"],
+      "src/init-context.mjs": ["SETUP_STATE_VERSION"],
+      "scripts/lib/harnesses.mjs": ["EXECUTION_MODE"],
+    }),
+    "",
+    "config contract constants not used",
+  );
+  const localMode = /(["'`])local\1/;
+  assertPublicEqual(
+    await citedPatterns({
+      "src/installer.mjs": [
+        /schemaVersion\s*:\s*\d/,
+        /\b(?:maxInProgress|maxReviewRounds|maxRepeatedBlockingReviews|maxConcurrentWorkers)\s*:\s*\d/,
+        localMode,
+      ],
+      "scripts/setup.mjs": [/schemaVersion\s*=\s*\d/, localMode],
+      "scripts/lib/policy.mjs": [
+        /schemaVersion\s*!==?\s*\d/,
+        /\bAPPROVED_MAX_\w+\s*=\s*\d/,
+        localMode,
+      ],
+      "src/migration.mjs": [/schemaVersion\s*:\s*\d/],
+      "src/installation-record.mjs": [/schemaVersion\s*!==?\s*\d/],
+      "scripts/lib/setup-state.mjs": [/\bversion\s*(?::|!==?)\s*1\b/],
+      "src/init-context.mjs": [/\bversion\s*:\s*1\b/],
+      "scripts/lib/harnesses.mjs": [localMode],
+    }),
+    "",
+    "inline config contract values",
+  );
+});
+
+const issueNamingModules = [
+  "scripts/lib/orchestrator.mjs",
+  "scripts/lib/tdd.mjs",
+  "scripts/orchestrator.mjs",
+  "scripts/lib/setup-state.mjs",
+];
+
+test("issue branch, worktree directory and issue directory names each come from one helper", async () => {
+  const fragments = ["agent/issue-", "-worktrees", "issue-${"];
+  const problems = [];
+  for (const fragment of fragments) {
+    const modules = await toolingModulesMatching(fragment);
+    if (modules.length > 1) problems.push(`${fragment} built in ${modules.length} modules`);
+    for (const module of issueNamingModules)
+      if (modules.includes(module)) problems.push(`${module}:${fragment}`);
+  }
+  assertPublicEqual(problems.join(", "), "", "issue naming built outside one helper module");
+});
+
+test("managed-policy markers and block patterns are defined once", async () => {
+  const modules = await toolingModulesMatching("grait:policy:");
+  const cited = [
+    "src/project-policy.mjs",
+    "src/installation-record.mjs",
+    "src/migration.mjs",
+    "src/upgrade.mjs",
+  ].filter((module) => modules.includes(module));
+  assertPublicEqual(
+    `${modules.length} defining; cited: ${cited.join(", ")}`,
+    "1 defining; cited: ",
+    "managed-policy marker definitions",
+  );
+});
+
+test("the agent-controller Project binding has one builder and parser", async () => {
+  const modules = await toolingModulesMatching("agent-controller");
+  const cited = ["scripts/bootstrap.mjs", "scripts/lib/project.mjs"].filter((module) =>
+    modules.includes(module),
+  );
+  assertPublicEqual(
+    `${modules.length} defining; cited: ${cited.join(", ")}`,
+    "1 defining; cited: ",
+    "agent-controller binding definitions",
+  );
+});
+
+test("role names and skill paths are built by shared helpers", async () => {
+  const roleNameSites = [
+    "scripts/orchestrator.mjs",
+    "scripts/lib/harness-runtime.mjs",
+    "src/project-policy.mjs",
+  ];
+  const skillPathSites = [
+    "scripts/orchestrator.mjs",
+    "src/project-policy.mjs",
+    "scripts/lib/harnesses.mjs",
+  ];
+  const skillModules = await toolingModulesMatching("SKILL.md");
+  const problems = [
+    await citedPatterns(Object.fromEntries(roleNameSites.map((module) => [module, ["grait-${"]]))),
+    ...skillPathSites.filter((module) => skillModules.includes(module)).map((m) => `${m}:SKILL.md`),
+    skillModules.length === 1 ? "" : `SKILL.md built in ${skillModules.length} modules`,
+  ];
+  assertPublicEqual(problems.filter(Boolean).join(", "), "", "role name and skill path builders");
+});
+
+test("write-access permission levels are one shared list", async () => {
+  const modules = await toolingModulesMatching(/(["'`])maintain\1/);
+  const cited = ["scripts/release.mjs", "scripts/lib/orchestrator.mjs"].filter((module) =>
+    modules.includes(module),
+  );
+  assertPublicEqual(
+    `${modules.length} defining; cited: ${cited.join(", ")}`,
+    "1 defining; cited: ",
+    "write-access permission lists",
+  );
+  assertPublicEqual(
+    await citedPatterns({
+      "scripts/release.mjs": [/(["'`])admin\1/],
+      "scripts/lib/orchestrator.mjs": [/(["'`])admin\1/],
+    }),
+    "",
+    "inline admin permission",
+  );
+});
+
+test("clone URLs and git+ package specs come from one helper each", async () => {
+  const { canonicalPackage } = await import("../src/installation-revision.mjs");
+  assertPublicEqual(
+    canonicalPackage,
+    "git+https://github.com/rodush/grait.git",
+    "canonical package spec",
+  );
+  const cloneUrl = /\$\{GITHUB_URL\}\/\$\{[^}]*\}\.git/;
+  const cloneModules = await toolingModulesMatching(cloneUrl);
+  const specModules = await toolingModulesMatching("`git+${");
+  const problems = [
+    cloneModules.length <= 1 ? "" : `clone URL built in ${cloneModules.join(" ")}`,
+    specModules.length <= 1 ? "" : `git+ spec built in ${specModules.join(" ")}`,
+    await citedPatterns({
+      "scripts/lib/freshness.mjs": [/\bconst\s+repositoryUrl\s*=/, "`git+${"],
+      "src/installation-revision.mjs": ["`git+${"],
+    }),
+  ];
+  assertPublicEqual(problems.filter(Boolean).join(", "), "", "clone URL and package spec builders");
+});
+
+test("full SHA and Project-number validators are shared", async (t) => {
+  const { validateLegacyRevision } = await import("../src/legacy-template.mjs");
+  assertPublicEqual(validateLegacyRevision("AB".repeat(20)), "ab".repeat(20), "legacy revision");
+  const base = { projectOwner: "acme" };
+  await planFreshInstallation(t, { ...base, projectNumber: "2147483647" });
+  for (const projectNumber of ["2147483648", "0", "07", "1.5"])
+    await assert.rejects(planFreshInstallation(t, { ...base, projectNumber }), {
+      message: "Invalid Project number",
+    });
+  const problems = [
+    await missingReferences({
+      "src/installation-merge.mjs": ["fullSha"],
+      "src/legacy-template.mjs": ["fullSha"],
+    }),
+    await citedPatterns({
+      "src/installation-merge.mjs": ["{40}"],
+      "src/legacy-template.mjs": ["{40}"],
+      "src/init-context.mjs": ["2147483647", "[1-9]\\d*"],
+      "src/installer.mjs": ["2147483647", "[1-9]\\d*"],
+    }),
+  ];
+  assertPublicEqual(problems.filter(Boolean).join(", "), "", "local SHA and Project-number rules");
+});
+
+test("artifact operations name init through CLI_COMMANDS.INIT with unchanged messages", async () => {
+  const { pendingArtifactTransaction } = await import("../src/artifact-transaction.mjs");
+  assert.throws(
+    () => pendingArtifactTransaction({ state: { artifactTransaction: {} } }, "upgrade"),
+    {
+      message:
+        "Another artifact operation is interrupted. Retry grait init from its original worktree and pinned package.",
+    },
+  );
+  const offenders = await literalsInModules(
+    ["src/installer.mjs", "src/artifact-transaction.mjs"],
+    ["init"],
+  );
+  assertPublicEqual(offenders, "", "inline init artifact operation");
+});
+
+test("installation provenance kinds are one shared group", async () => {
+  const constants = await loadConstantsModule();
+  const groups = Object.values(constants).filter(
+    (value) =>
+      value &&
+      typeof value === "object" &&
+      !Array.isArray(value) &&
+      Object.values(value).sort().join(",") === "global,npm,registry",
+  );
+  assertPublicEqual(groups.length, 1, "exported provenance-kind groups");
+  await assertConstantsDefineOnce(["global"], "standalone", "provenance kind");
+  const kindLiteral = /\bkind\s*(?:[!=]==?|:)\s*(["'`])(?:global|npm|registry)\1/;
+  assertPublicEqual(
+    await citedPatterns({
+      "src/installation-revision.mjs": [kindLiteral],
+      "src/installation-cli.mjs": [kindLiteral],
+    }),
+    "",
+    "inline provenance kinds",
+  );
+});
+
+test("the assertion test-failure kind is one shared constant", async () => {
+  await assertExported(["assertion"], "assertion failure kind");
+  await assertConstantsDefineOnce(["assertion"], "standalone", "assertion failure kind");
+  const offenders = await literalsInModules(
+    ["scripts/adapters/node-test-reporter.mjs", "scripts/lib/tdd.mjs"],
+    ["assertion"],
+  );
+  assertPublicEqual(offenders, "", "inline assertion failure kind");
+});
