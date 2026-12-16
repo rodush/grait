@@ -7,8 +7,20 @@ import { publicNpm } from "./package-distribution.mjs";
 import { PACKAGE_NAME } from "./constants.mjs";
 
 export const UPDATE_NOTICE_OPT_OUT = "GRAIT_NO_UPDATE_NOTIFIER";
-/** Registry metadata URL; the scope separator is encoded as the npm registry expects. */
-export const UPDATE_NOTICE_REGISTRY_URL = `${publicNpm}/${PACKAGE_NAME.replace("/", "%2f")}`;
+const PATH_SEPARATOR = "/";
+const ENCODED_PATH_SEPARATOR = "%2f";
+
+/**
+ * Builds the npm registry metadata URL, encoding every path separator as the registry expects.
+ * @param {string} packageName - Package name, optionally scoped.
+ * @returns {string} Registry document URL.
+ */
+export function registryDocumentUrl(packageName) {
+  return `${publicNpm}/${packageName.replaceAll(PATH_SEPARATOR, ENCODED_PATH_SEPARATOR)}`;
+}
+
+/** Registry metadata URL of the published package. */
+export const UPDATE_NOTICE_REGISTRY_URL = registryDocumentUrl(PACKAGE_NAME);
 export const UPDATE_NOTICE_TTL_MS = 24 * 60 * 60 * 1000;
 export const UPDATE_NOTICE_TIMEOUT_MS = 1000;
 
