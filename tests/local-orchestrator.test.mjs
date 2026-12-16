@@ -451,6 +451,11 @@ test("scope recovery verifies revised tests after an interrupted Red handoff", a
 
   await mkdir(join(cwd, "tests"));
   await writeFile(join(cwd, "outcome.mjs"), "export const outcome = 1;\n");
+  // Declare the fixture's own controller so the CLI freshness gate never targets the source repository.
+  await writeFile(
+    join(cwd, "workflow.config.json"),
+    JSON.stringify({ controllerRepository: repo }),
+  );
   async function commitTest(name, expected) {
     await writeFile(
       join(cwd, testFile),
@@ -465,7 +470,7 @@ test(${JSON.stringify(name)}, () => strictEqual(outcome, ${expected}));
     await writeFile(expectedPath, JSON.stringify([`${testFile}::${name}`]));
     return git("rev-parse", "HEAD");
   }
-  git("add", "outcome.mjs");
+  git("add", "outcome.mjs", "workflow.config.json");
   const passingBaseline = await commitTest("Original passing behavior", 1);
 
   // Substitute the live GitHub context while exercising the CLI against real committed snapshots.
@@ -502,6 +507,9 @@ test(${JSON.stringify(name)}, () => strictEqual(outcome, ${expected}));
 
   await f.orchestrator.ready(1, f.assessment());
   await f.orchestrator.claim(1);
+  // Refuse every non-local Git transport: the CLI under test must never consult a live remote.
+  const initialAllowedProtocols = process.env.GIT_ALLOW_PROTOCOL;
+  process.env.GIT_ALLOW_PROTOCOL = "file";
   process.chdir(cwd);
   try {
     await run("worktree");
@@ -524,6 +532,8 @@ test(${JSON.stringify(name)}, () => strictEqual(outcome, ${expected}));
     output.mock.restore();
     process.argv = initialArgv;
     process.chdir(initialCwd);
+    if (initialAllowedProtocols === undefined) delete process.env.GIT_ALLOW_PROTOCOL;
+    else process.env.GIT_ALLOW_PROTOCOL = initialAllowedProtocols;
     delete globalThis[Symbol.for(contextKey)];
   }
 });
