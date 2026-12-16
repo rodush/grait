@@ -2,7 +2,19 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { withoutCredentials } from "./setup-process.mjs";
 import { bundledRuntime, runtimeDirectory } from "./runtime-resources.mjs";
-import { TDD_STAGES, WORKFLOW_CONFIG_FILE } from "./constants.mjs";
+import {
+  GITHUB_URL,
+  INSTALLATION_FILE,
+  NO_CREDENTIAL_HELPERS,
+  PACKAGE_NAME,
+  SOURCE_DEFAULT_BRANCH,
+  SOURCE_REPOSITORY,
+  TDD_STAGES,
+  TOKEN_CREDENTIAL_HELPER,
+  WORKFLOW_CONFIG_FILE,
+} from "./constants.mjs";
+
+export { INSTALLATION_FILE, SOURCE_DEFAULT_BRANCH, SOURCE_REPOSITORY };
 
 export const STATE_CHANGING_COMMANDS = new Set([
   "orchestrator ready",
@@ -21,14 +33,7 @@ export const STATE_CHANGING_COMMANDS = new Set([
   "github pr",
 ]);
 export const READ_ONLY_COMMANDS = new Set(["orchestrator status", "github checks"]);
-export const INSTALLATION_FILE = ".grait/installation.json";
-export const SOURCE_REPOSITORY = "rodush/grait";
-export const SOURCE_DEFAULT_BRANCH = "main";
 
-const PACKAGE_NAME = "@rodush/grait";
-const GITHUB_URL = "https://github.com";
-const NO_CREDENTIAL_HELPERS = ["-c", "credential.helper="];
-const TOKEN_CREDENTIAL_HELPER = ["-c", "credential.helper=!gh auth git-credential"];
 const UNSHALLOW = "--unshallow";
 
 /**

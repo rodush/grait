@@ -20,7 +20,13 @@ import {
 import { gateCliFreshness, missingGreenMessage } from "./lib/freshness.mjs";
 import { reviewGit } from "./lib/review-recovery.mjs";
 import { assertApplicationRunner, selectTestFiles, verifyCommits } from "./lib/verification.mjs";
-import { ENGINES, ORCHESTRATOR_COMMANDS, ROLES, TDD_STAGES } from "./lib/constants.mjs";
+import { GITHUB_URL, HARNESS, ORCHESTRATOR_COMMANDS, ROLES, TDD_STAGES } from "./lib/constants.mjs";
+
+/** CLI task that publishes an exact-head review through the reviewer App. */
+const REVIEW_TASK = "review";
+
+/** CLI task that starts a review-driven or CI-recovery correction. */
+const NEXT_TASK = "next";
 
 /**
  * Resolves the canonical path for the requested skill.
@@ -75,16 +81,16 @@ export async function orchestratorMain() {
       "worker",
       "verify",
       "handoff",
-      "next",
+      NEXT_TASK,
       "ready-pr",
-      "review",
+      REVIEW_TASK,
       ORCHESTRATOR_COMMANDS.RESUME_REVIEW,
       "sync",
       "status",
     ].includes(task)
   )
     throw new Error("Unknown orchestrator operation; use --help");
-  if (values.ci && (task !== "next" || !values.issue))
+  if (values.ci && (task !== NEXT_TASK || !values.issue))
     throw new Error("Use --ci only with next --issue N --pr N");
   if (values["release-assignment"] !== undefined && task !== ORCHESTRATOR_COMMANDS.RESUME_REVIEW)
     throw new Error("Use --release-assignment only with resume-review --pr N");
@@ -98,7 +104,7 @@ export async function orchestratorMain() {
     const config = context.config;
     const env = {
       ...withoutCredentials(),
-      ...(config.engine === ENGINES.COPILOT
+      ...(config.engine === HARNESS.COPILOT
         ? { COPILOT_SUBAGENT_MAX_CONCURRENT: String(config.maxConcurrentWorkers) }
         : {}),
     };
@@ -120,7 +126,7 @@ export async function orchestratorMain() {
     (!/^[1-9]\d*$/.test(values.issue || values.pr || "") || !Number.isSafeInteger(number))
   )
     throw new Error("Provide a positive --issue or --pr number");
-  if (values["setup-review"] && task !== "review")
+  if (values["setup-review"] && task !== REVIEW_TASK)
     throw new Error(
       "--setup-review only publishes an operator-authorized setup review; it cannot start agent work",
     );
@@ -130,10 +136,12 @@ export async function orchestratorMain() {
     throw new Error("Use resume-review --pr N");
   await gateCliFreshness(`orchestrator ${task}`, { git: command });
   const review =
-    task === "review" && values.file ? JSON.parse(await readFile(values.file, "utf8")) : undefined;
+    task === REVIEW_TASK && values.file
+      ? JSON.parse(await readFile(values.file, "utf8"))
+      : undefined;
   const context = await localContext({
     trustedConfig: task === ORCHESTRATOR_COMMANDS.RESUME_REVIEW || review?.assignment !== undefined,
-    reviewer: task === "review",
+    reviewer: task === REVIEW_TASK,
     setupReview: values["setup-review"],
   });
   let launch;
@@ -164,13 +172,13 @@ export async function orchestratorMain() {
         values["release-assignment"] === undefined
           ? await orchestrator.resumeReview(number)
           : await orchestrator.releaseReview(number, values["release-assignment"]);
-    } else if (["ready", "rescope", "review"].includes(task)) {
+    } else if (["ready", "rescope", REVIEW_TASK].includes(task)) {
       if (!values.file) throw new Error("Provide --file with the triage assessment or review JSON");
       result = await orchestrator[task](
         number,
-        task === "review" ? review : JSON.parse(await readFile(values.file, "utf8")),
+        task === REVIEW_TASK ? review : JSON.parse(await readFile(values.file, "utf8")),
       );
-    } else if (["verify", "handoff", "next"].includes(task)) {
+    } else if (["verify", "handoff", NEXT_TASK].includes(task)) {
       await orchestrator.claim(number);
       const { state } = await orchestrator.ledger.load(number);
       const tdd = state.tdd;
@@ -190,7 +198,7 @@ export async function orchestratorMain() {
         .map((filename) => ({
           filename,
         }));
-      if (task === "next") {
+      if (task === NEXT_TASK) {
         const prNumber = Number(values.pr);
         if (!/^[1-9]\d*$/.test(values.pr || "") || !Number.isSafeInteger(prNumber))
           throw new Error("Provide a positive --pr number for the correction");
@@ -413,7 +421,7 @@ export async function orchestratorMain() {
           const repository = await context.api.request(`repos/${context.repo}`);
           await command(
             "git",
-            ["fetch", `https://github.com/${context.repo}.git`, repository.default_branch],
+            ["fetch", `${GITHUB_URL}/${context.repo}.git`, repository.default_branch],
             { env: withoutCredentials() },
           );
           await command("git", ["worktree", "add", "-b", claim.branch, path, "FETCH_HEAD"]);
@@ -485,7 +493,7 @@ export async function orchestratorMain() {
         interactive: true,
         env: {
           ...withoutCredentials(),
-          ...(context.config.engine === ENGINES.COPILOT
+          ...(context.config.engine === HARNESS.COPILOT
             ? { COPILOT_SUBAGENT_MAX_CONCURRENT: String(context.config.maxConcurrentWorkers) }
             : {}),
         },

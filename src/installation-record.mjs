@@ -1,8 +1,9 @@
 import { digest, sameLogin, validateConfig } from "../scripts/lib/policy.mjs";
 import { readArtifact } from "./artifact-stage.mjs";
 import { managedRoleFrontmatter } from "./role-frontmatter.mjs";
+import { INSTALLATION_FILE } from "../scripts/lib/constants.mjs";
 
-export const installationPath = ".grait/installation.json";
+export const installationPath = INSTALLATION_FILE;
 export const installerWorkflow = "grait.yml";
 export const installers = ["codex", "claude", "copilot"];
 export const projectOwnedPaths = new Set(["workflow.config.json", ".github/CODEOWNERS"]);

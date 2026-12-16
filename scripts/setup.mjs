@@ -13,13 +13,34 @@ import {
 } from "./lib/local-auth.mjs";
 import { githubRequest } from "./lib/setup-apps.mjs";
 import {
+  CLI_OPTIONS,
+  DEFAULT_MAX_CONCURRENT_WORKERS,
+  GITHUB_URL,
+  NO_CREDENTIAL_HELPERS,
   PUBLISHING_IDENTITIES,
   REPOSITORY_VARIABLES,
   ROLES,
   SETUP_STATE_KEYS,
-  SUPPORTED_ENGINES,
+  SUPPORTED_HARNESSES,
+  TOKEN_CREDENTIAL_HELPER,
   WORKFLOW_CONFIG_FILE,
 } from "./lib/constants.mjs";
+
+/** Command-line options that only `setup` accepts. */
+const SETUP_OPTIONS = Object.freeze({
+  HELP: "help",
+  PLAN: "plan",
+  YES: "yes",
+  NO_BROWSER: "no-browser",
+  ACTIVATE: "activate",
+  PUBLISH: "publish",
+  HARNESS: "harness",
+  WRITER_KEY: "writer-key",
+  REVIEWER_KEY: "reviewer-key",
+});
+
+/** Git arguments that authenticate pushes with the `GH_TOKEN` of the publishing identity. */
+const TOKEN_PUSH_ARGUMENTS = Object.freeze([...NO_CREDENTIAL_HELPERS, ...TOKEN_CREDENTIAL_HELPER]);
 
 /**
  * Loads publishing variables from the target repository.
@@ -64,16 +85,7 @@ async function publishConfiguration(repo, repository, store, operatorToken) {
   const env = { ...withoutCredentials(), GH_TOKEN: token, GIT_TERMINAL_PROMPT: "0" };
   const pushed = await command(
     "git",
-    [
-      "-c",
-      "credential.helper=",
-      "-c",
-      "credential.helper=!gh auth git-credential",
-      "push",
-      "--set-upstream",
-      `https://github.com/${repo}.git`,
-      branch,
-    ],
+    [...TOKEN_PUSH_ARGUMENTS, "push", "--set-upstream", `${GITHUB_URL}/${repo}.git`, branch],
     { allowFailure: true, env },
   );
   if (pushed.code !== 0)
@@ -153,23 +165,23 @@ async function requireSetupWorkspace() {
 async function main() {
   const { values } = parseArgs({
     options: {
-      help: { type: "boolean" },
-      plan: { type: "boolean" },
-      yes: { type: "boolean" },
-      "acknowledge-unenforced-rules": { type: "boolean" },
-      "no-browser": { type: "boolean" },
-      activate: { type: "boolean" },
-      publish: { type: "boolean" },
-      repo: { type: "string" },
-      harness: { type: "string" },
-      maintainers: { type: "string" },
+      [SETUP_OPTIONS.HELP]: { type: "boolean" },
+      [SETUP_OPTIONS.PLAN]: { type: "boolean" },
+      [SETUP_OPTIONS.YES]: { type: "boolean" },
+      [CLI_OPTIONS.ACKNOWLEDGE_UNENFORCED_RULES]: { type: "boolean" },
+      [SETUP_OPTIONS.NO_BROWSER]: { type: "boolean" },
+      [SETUP_OPTIONS.ACTIVATE]: { type: "boolean" },
+      [SETUP_OPTIONS.PUBLISH]: { type: "boolean" },
+      [CLI_OPTIONS.REPO]: { type: "string" },
+      [SETUP_OPTIONS.HARNESS]: { type: "string" },
+      [CLI_OPTIONS.MAINTAINERS]: { type: "string" },
       [SETUP_STATE_KEYS.PROJECT_OWNER]: { type: "string" },
       [SETUP_STATE_KEYS.PROJECT_NUMBER]: { type: "string" },
-      "writer-key": { type: "string" },
-      "reviewer-key": { type: "string" },
+      [SETUP_OPTIONS.WRITER_KEY]: { type: "string" },
+      [SETUP_OPTIONS.REVIEWER_KEY]: { type: "string" },
     },
   });
-  if (values.help) {
+  if (values[SETUP_OPTIONS.HELP]) {
     console.log(
       "GRAIT local setup\n\nnpm run setup -- [--plan] [--repo OWNER/REPO] [--harness codex|claude|copilot]\n  --yes              Accept the displayed configuration plan\n  --acknowledge-unenforced-rules   Explicitly continue if GitHub rulesets cannot be configured\n  --no-browser       Print approval URLs (forward the localhost callback port over SSH)\n  --project-owner LOGIN --project-number NUMBER   Bind an existing Project\n  --maintainers LOGIN,LOGIN   Human code owners (default: signed-in GitHub user)\n  --writer-key PATH --reviewer-key PATH   Import private keys for existing Apps\n  --publish          Retry only the saved configuration push/PR after a failure\n  --activate         Activate after human merge and successful default-branch CI\n\nAll AI runs in your native harness using its own login. No provider API keys are requested. See docs/installation.md.",
     );
@@ -179,13 +191,13 @@ async function main() {
   const originalConfigText = await readFile(WORKFLOW_CONFIG_FILE, "utf8");
   const config = JSON.parse(originalConfigText);
   const repo =
-    values.repo ||
+    values[CLI_OPTIONS.REPO] ||
     config.controllerRepository ||
     JSON.parse((await command("gh", ["repo", "view", "--json", "nameWithOwner"])).stdout)
       .nameWithOwner;
-  const harness = values.harness || config.engine;
+  const harness = values[SETUP_OPTIONS.HARNESS] || config.engine;
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo || "")) throw new Error("Provide --repo OWNER/REPO");
-  if (!SUPPORTED_ENGINES.includes(harness))
+  if (!SUPPORTED_HARNESSES.includes(harness))
     throw new Error("Choose --harness codex, --harness claude, or --harness copilot");
   if (
     config.controllerRepository &&
@@ -198,7 +210,7 @@ async function main() {
   )
     throw new Error("Invalid Project number");
   let defaultMaintainers = config.humanOperators || [];
-  if (!values.repo && !defaultMaintainers.length)
+  if (!values[CLI_OPTIONS.REPO] && !defaultMaintainers.length)
     defaultMaintainers = [JSON.parse((await command("gh", ["api", "user"])).stdout).login];
   const plan = {
     repository: repo,
@@ -206,32 +218,34 @@ async function main() {
     harness,
     authentication: "native harness subscription",
     identities: [...PUBLISHING_IDENTITIES],
-    maintainers: values.maintainers
-      ? values.maintainers.split(",")
+    maintainers: values[CLI_OPTIONS.MAINTAINERS]
+      ? values[CLI_OPTIONS.MAINTAINERS].split(",")
       : defaultMaintainers.length
         ? defaultMaintainers
         : ["signed-in GitHub user"],
     project: values[SETUP_STATE_KEYS.PROJECT_NUMBER] || "reuse recorded Project or create one",
     projectOwner: values[SETUP_STATE_KEYS.PROJECT_OWNER] || repo.split("/")[0],
-    maxConcurrentWorkers: config.maxConcurrentWorkers || 5,
+    maxConcurrentWorkers: config.maxConcurrentWorkers || DEFAULT_MAX_CONCURRENT_WORKERS,
     providerApiKeys: false,
-    activate: Boolean(values.activate),
-    acknowledgeUnenforcedRules: Boolean(values["acknowledge-unenforced-rules"]),
+    activate: Boolean(values[SETUP_OPTIONS.ACTIVATE]),
+    acknowledgeUnenforcedRules: Boolean(values[CLI_OPTIONS.ACKNOWLEDGE_UNENFORCED_RULES]),
   };
   console.log(JSON.stringify(plan, null, 2));
-  if (values.plan) return;
-  if (values.activate) {
+  if (values[SETUP_OPTIONS.PLAN]) return;
+  if (values[SETUP_OPTIONS.ACTIVATE]) {
     await command(
       process.execPath,
       [
         "scripts/activate.mjs",
-        ...(values["acknowledge-unenforced-rules"] ? ["--acknowledge-unenforced-rules"] : []),
+        ...(values[CLI_OPTIONS.ACKNOWLEDGE_UNENFORCED_RULES]
+          ? [`--${CLI_OPTIONS.ACKNOWLEDGE_UNENFORCED_RULES}`]
+          : []),
       ],
       { interactive: true },
     );
     return;
   }
-  if (values.publish) {
+  if (values[SETUP_OPTIONS.PUBLISH]) {
     const token = await humanToken();
     const actor = await githubRequest("user", { token });
     const repository = await githubRequest(`repos/${repo}`, { token });
@@ -260,7 +274,7 @@ async function main() {
     );
   await confirm(
     "Apply this plan and prepare a configuration PR? GitHub App approvals and native logins remain interactive.",
-    values.yes,
+    values[SETUP_OPTIONS.YES],
   );
   let token;
   try {
@@ -275,7 +289,8 @@ async function main() {
     throw new Error(
       "An authorized human repository administrator must apply setup; prepare the integration branch and hand it to the owner (docs/installation.md)",
     );
-  const maintainers = values.maintainers || config.humanOperators?.join(",") || operator.login;
+  const maintainers =
+    values[CLI_OPTIONS.MAINTAINERS] || config.humanOperators?.join(",") || operator.login;
   if (
     !maintainers
       .split(",")
@@ -309,8 +324,11 @@ async function main() {
       store,
       token,
       variables: publishedVariables,
-      keys: { writer: values["writer-key"], reviewer: values["reviewer-key"] },
-      openBrowser: values["no-browser"]
+      keys: {
+        writer: values[SETUP_OPTIONS.WRITER_KEY],
+        reviewer: values[SETUP_OPTIONS.REVIEWER_KEY],
+      },
+      openBrowser: values[SETUP_OPTIONS.NO_BROWSER]
         ? null
         : async (url) => {
             const opened = await command("gh", ["browse", url], { allowFailure: true });
@@ -320,8 +338,8 @@ async function main() {
     config.engine = harness;
     config.schemaVersion = 2;
     config.execution = "local";
-    config.supportedEngines = [...SUPPORTED_ENGINES];
-    config.maxConcurrentWorkers ||= 5;
+    config.supportedEngines = [...SUPPORTED_HARNESSES];
+    config.maxConcurrentWorkers ||= DEFAULT_MAX_CONCURRENT_WORKERS;
     config.orchestrator ||= { reasoning: "medium" };
     for (const key of ["ghAwVersion", "ghAwActionsSha", "engineVersions", "budget"])
       delete config[key];
@@ -330,27 +348,28 @@ async function main() {
     await writeFile(WORKFLOW_CONFIG_FILE, preparedConfigText);
     const args = [
       "scripts/bootstrap.mjs",
-      "--apply",
-      "--repo",
+      `--${CLI_OPTIONS.APPLY}`,
+      `--${CLI_OPTIONS.REPO}`,
       repo,
-      "--maintainers",
+      `--${CLI_OPTIONS.MAINTAINERS}`,
       maintainers,
-      "--writer-login",
+      `--${SETUP_STATE_KEYS.WRITER_LOGIN}`,
       `${store.state.apps.writer.slug}[bot]`,
-      "--status-app-id",
+      `--${CLI_OPTIONS.STATUS_APP_ID}`,
       String(store.state.apps.writer.id),
-      "--writer-bot-user-id",
+      `--${CLI_OPTIONS.WRITER_BOT_USER_ID}`,
       String(store.state.apps.writer.botUserId),
-      "--reviewer-app-id",
+      `--${CLI_OPTIONS.REVIEWER_APP_ID}`,
       String(store.state.apps.reviewer.id),
-      "--reviewer-bot-user-id",
+      `--${CLI_OPTIONS.REVIEWER_BOT_USER_ID}`,
       String(store.state.apps.reviewer.botUserId),
-      "--reviewer-login",
+      `--${SETUP_STATE_KEYS.REVIEWER_LOGIN}`,
       `${store.state.apps.reviewer.slug}[bot]`,
     ];
     for (const option of [SETUP_STATE_KEYS.PROJECT_OWNER, SETUP_STATE_KEYS.PROJECT_NUMBER])
       if (values[option]) args.push(`--${option}`, values[option]);
-    if (values["acknowledge-unenforced-rules"]) args.push("--acknowledge-unenforced-rules");
+    if (values[CLI_OPTIONS.ACKNOWLEDGE_UNENFORCED_RULES])
+      args.push(`--${CLI_OPTIONS.ACKNOWLEDGE_UNENFORCED_RULES}`);
     const bootstrap = await command(process.execPath, args, {
       interactive: true,
       allowFailure: true,
@@ -397,12 +416,9 @@ async function main() {
       const result = await command(
         "git",
         [
-          "-c",
-          "credential.helper=",
-          "-c",
-          "credential.helper=!gh auth git-credential",
+          ...TOKEN_PUSH_ARGUMENTS,
           "push",
-          `https://github.com/${repo}.git`,
+          `${GITHUB_URL}/${repo}.git`,
           `${initialHead}:refs/heads/${initialBranch}`,
         ],
         {

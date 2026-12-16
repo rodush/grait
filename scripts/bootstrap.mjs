@@ -23,7 +23,15 @@ import { SetupState } from "./lib/setup-state.mjs";
 import { configureRepositoryRules } from "./lib/ruleset-setup.mjs";
 import { isEntrypoint } from "./lib/entrypoint.mjs";
 import { bundledRuntime } from "./lib/runtime-resources.mjs";
-import { REPOSITORY_VARIABLES, SETUP_STATE_KEYS, WORKFLOW_CONFIG_FILE } from "./lib/constants.mjs";
+import {
+  CLI_OPTIONS,
+  REPOSITORY_VARIABLES,
+  SETUP_STATE_KEYS,
+  WORKFLOW_CONFIG_FILE,
+} from "./lib/constants.mjs";
+
+/** Command-line option that names the local setup checkout holding recorded setup state. */
+const SETUP_ROOT_OPTION = "setup-root";
 
 /** Placeholder shown in the plan for values the operator has not supplied. */
 const UNCONFIGURED = "UNCONFIGURED";
@@ -44,26 +52,26 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
   const { values } = parseArgs({
     args,
     options: {
-      repo: { type: "string" },
+      [CLI_OPTIONS.REPO]: { type: "string" },
       [SETUP_STATE_KEYS.PROJECT_OWNER]: { type: "string" },
       [SETUP_STATE_KEYS.PROJECT_NUMBER]: { type: "string" },
-      maintainers: { type: "string" },
+      [CLI_OPTIONS.MAINTAINERS]: { type: "string" },
       [SETUP_STATE_KEYS.WRITER_LOGIN]: { type: "string" },
       [SETUP_STATE_KEYS.REVIEWER_LOGIN]: { type: "string" },
-      "writer-bot-user-id": { type: "string" },
-      "reviewer-app-id": { type: "string" },
-      "reviewer-bot-user-id": { type: "string" },
-      "setup-root": { type: "string" },
+      [CLI_OPTIONS.WRITER_BOT_USER_ID]: { type: "string" },
+      [CLI_OPTIONS.REVIEWER_APP_ID]: { type: "string" },
+      [CLI_OPTIONS.REVIEWER_BOT_USER_ID]: { type: "string" },
+      [SETUP_ROOT_OPTION]: { type: "string" },
       [SETUP_STATE_KEYS.RELEASE_APP_ID]: { type: "string" },
-      "status-app-id": { type: "string" },
-      apply: { type: "boolean", default: false },
-      "acknowledge-unenforced-rules": { type: "boolean" },
+      [CLI_OPTIONS.STATUS_APP_ID]: { type: "string" },
+      [CLI_OPTIONS.APPLY]: { type: "boolean", default: false },
+      [CLI_OPTIONS.ACKNOWLEDGE_UNENFORCED_RULES]: { type: "boolean" },
     },
   });
   const config = JSON.parse(await readFile(WORKFLOW_CONFIG_FILE, "utf8"));
-  const repo = values.repo || config.controllerRepository;
+  const repo = values[CLI_OPTIONS.REPO] || config.controllerRepository;
   let projectOwner = values[SETUP_STATE_KEYS.PROJECT_OWNER] || repo?.split("/")[0];
-  const maintainers = (values.maintainers || "")
+  const maintainers = (values[CLI_OPTIONS.MAINTAINERS] || "")
     .split(",")
     .map((name) => name.trim().replace(/^@/, ""))
     .filter(Boolean);
@@ -90,10 +98,10 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
     releaseEnvironment:
       "Selected human maintainers approve releases; the requesting human may approve",
     automationEnabled: false,
-    acknowledgeUnenforcedRules: Boolean(values["acknowledge-unenforced-rules"]),
+    acknowledgeUnenforcedRules: Boolean(values[CLI_OPTIONS.ACKNOWLEDGE_UNENFORCED_RULES]),
   };
 
-  if (!values.apply) {
+  if (!values[CLI_OPTIONS.APPLY]) {
     console.log(JSON.stringify(plan, null, 2));
     console.log(
       "Plan only. Supply all identities and use --apply to configure a derived repository.",
@@ -124,23 +132,23 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
         !/^[1-9]\d*$/.test(values[SETUP_STATE_KEYS.PROJECT_NUMBER])
       )
         throw new Error("Invalid project number");
-      const suppliedStatusAppId = values["status-app-id"];
+      const suppliedStatusAppId = values[CLI_OPTIONS.STATUS_APP_ID];
       if (suppliedStatusAppId !== undefined && !identityNumber(suppliedStatusAppId))
         throw new Error("Status App ID must be a positive safe integer");
       const hasNumericOptions = [
-        "writer-bot-user-id",
-        "reviewer-app-id",
-        "reviewer-bot-user-id",
+        CLI_OPTIONS.WRITER_BOT_USER_ID,
+        CLI_OPTIONS.REVIEWER_APP_ID,
+        CLI_OPTIONS.REVIEWER_BOT_USER_ID,
       ].some((name) => values[name] !== undefined);
       const suppliedBindings = hasNumericOptions
         ? publishingBindings({
             writer: {
               id: identityNumber(suppliedStatusAppId),
-              botUserId: identityNumber(values["writer-bot-user-id"]),
+              botUserId: identityNumber(values[CLI_OPTIONS.WRITER_BOT_USER_ID]),
             },
             reviewer: {
-              id: identityNumber(values["reviewer-app-id"]),
-              botUserId: identityNumber(values["reviewer-bot-user-id"]),
+              id: identityNumber(values[CLI_OPTIONS.REVIEWER_APP_ID]),
+              botUserId: identityNumber(values[CLI_OPTIONS.REVIEWER_BOT_USER_ID]),
             },
           })
         : null;
@@ -175,7 +183,7 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
         const partial = bindingNames.some((name) => !publishedVariables.has(name));
         const { state } =
           partial && suppliedBindings
-            ? await SetupState.read(repo, values["setup-root"])
+            ? await SetupState.read(repo, values[SETUP_ROOT_OPTION])
             : { state: {} };
         assertSetupPublishingBindings(publishedVariables, state);
         if (partial)
@@ -413,12 +421,12 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
           statusAppId,
           releaseAppId,
           actionsAppId,
-          values["setup-root"] ? configurationValidationCheckName : undefined,
+          values[SETUP_ROOT_OPTION] ? configurationValidationCheckName : undefined,
         ),
         phase: "stage",
-        preserveActiveBranchRules: Boolean(values["setup-root"]),
-        acknowledgeUnenforced: Boolean(values["acknowledge-unenforced-rules"]),
-        ...(values["setup-root"]
+        preserveActiveBranchRules: Boolean(values[SETUP_ROOT_OPTION]),
+        acknowledgeUnenforced: Boolean(values[CLI_OPTIONS.ACKNOWLEDGE_UNENFORCED_RULES]),
+        ...(values[SETUP_ROOT_OPTION]
           ? {
               prompt: () => askSetupRules(),
               log: rulesetSetupLog,

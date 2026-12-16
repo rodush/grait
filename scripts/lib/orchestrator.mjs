@@ -25,7 +25,12 @@ import {
   validateReview,
   validateTriage,
 } from "./policy.mjs";
-import { ORCHESTRATOR_COMMANDS, STATUS_CHECKS, TDD_STAGES } from "./constants.mjs";
+import {
+  DEFAULT_REVIEW_BODY,
+  ORCHESTRATOR_COMMANDS,
+  STATUS_CHECKS,
+  TDD_STAGES,
+} from "./constants.mjs";
 
 /**
  * Normalizes GitHub labels to an array of names.
@@ -1712,7 +1717,7 @@ export class LocalOrchestrator {
     delete metadata.comments;
     delete metadata.body;
     delete metadata.assignment;
-    const body = `${data.body || STATUS_CHECKS.AGENT_REVIEW}\n\n\`\`\`workflow-review\n${JSON.stringify(metadata)}\n\`\`\``;
+    const body = `${data.body || DEFAULT_REVIEW_BODY}\n\n\`\`\`workflow-review\n${JSON.stringify(metadata)}\n\`\`\``;
     if (Buffer.byteLength(body) > 50000) throw new Error("Review report is too large");
     if (!assignment) {
       const { default_branch: defaultBranch } = await this.api.request(`repos/${this.repo}`);

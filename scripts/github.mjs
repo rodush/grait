@@ -8,7 +8,12 @@ import { command, withoutCredentials } from "./lib/setup-process.mjs";
 import { conventionalTitle } from "./lib/policy.mjs";
 import { gateCliFreshness } from "./lib/freshness.mjs";
 import { assertRoleChanges } from "./lib/tdd.mjs";
-import { ROLES } from "./lib/constants.mjs";
+import {
+  GITHUB_URL,
+  NO_CREDENTIAL_HELPERS,
+  ROLES,
+  TOKEN_CREDENTIAL_HELPER,
+} from "./lib/constants.mjs";
 
 /**
  * Requires independent Green evidence for the exact current head before publishing.
@@ -98,12 +103,10 @@ export async function githubMain() {
       await command(
         "git",
         [
-          "-c",
-          "credential.helper=",
-          "-c",
-          "credential.helper=!gh auth git-credential",
+          ...NO_CREDENTIAL_HELPERS,
+          ...TOKEN_CREDENTIAL_HELPER,
           "push",
-          `https://github.com/${context.repo}.git`,
+          `${GITHUB_URL}/${context.repo}.git`,
           `${head}:refs/heads/${branch}`,
         ],
         {

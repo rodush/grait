@@ -26,7 +26,10 @@ import {
   setupWarning,
   verifyActiveRepositoryRules,
 } from "./lib/bootstrap.mjs";
-import { REPOSITORY_VARIABLES, WORKFLOW_CONFIG_FILE } from "./lib/constants.mjs";
+import { CLI_OPTIONS, REPOSITORY_VARIABLES, WORKFLOW_CONFIG_FILE } from "./lib/constants.mjs";
+
+/** Ruleset enforcement recorded while activation has not finished configuring rulesets. */
+const PENDING_ENFORCEMENT = "pending";
 
 /**
  * Runs the activation CLI workflow.
@@ -57,7 +60,7 @@ export async function activateMain(
   try {
     const { values } = parseArgs({
       args,
-      options: { "acknowledge-unenforced-rules": { type: "boolean" } },
+      options: { [CLI_OPTIONS.ACKNOWLEDGE_UNENFORCED_RULES]: { type: "boolean" } },
     });
     const installed = packaged ? await readInstalled(cwd) : null;
     const localText = installed
@@ -232,10 +235,13 @@ export async function activateMain(
     if (drifted && remotelyEnabled) {
       step = "pausing automation after ruleset drift";
       checkInterrupted();
-      await api.request("repos/" + repo + "/actions/variables/AUTOMATION_ENABLED", {
-        method: "PATCH",
-        body: { name: REPOSITORY_VARIABLES.AUTOMATION_ENABLED, value: "false" },
-      });
+      await api.request(
+        `repos/${repo}/actions/variables/${REPOSITORY_VARIABLES.AUTOMATION_ENABLED}`,
+        {
+          method: "PATCH",
+          body: { name: REPOSITORY_VARIABLES.AUTOMATION_ENABLED, value: "false" },
+        },
+      );
       remotelyEnabled = false;
       setupWarning(
         "The required repository rulesets changed or could not be verified. Automation is paused while you reconcile the rules.",
@@ -251,8 +257,8 @@ export async function activateMain(
       checkInterrupted();
       await api.request(
         variables.has(REPOSITORY_VARIABLES.RULESET_ENFORCEMENT)
-          ? "repos/" + repo + "/actions/variables/RULESET_ENFORCEMENT"
-          : "repos/" + repo + "/actions/variables",
+          ? `repos/${repo}/actions/variables/${REPOSITORY_VARIABLES.RULESET_ENFORCEMENT}`
+          : `repos/${repo}/actions/variables`,
         {
           method: variables.has(REPOSITORY_VARIABLES.RULESET_ENFORCEMENT) ? "PATCH" : "POST",
           body: { name: REPOSITORY_VARIABLES.RULESET_ENFORCEMENT, value },
@@ -285,12 +291,15 @@ export async function activateMain(
       };
       if (!remotelyEnabled) {
         checkInterrupted();
-        if (store.state.rulesetEnforcement !== "pending" || store.state.enabled !== false) {
-          store.state.rulesetEnforcement = "pending";
+        if (
+          store.state.rulesetEnforcement !== PENDING_ENFORCEMENT ||
+          store.state.enabled !== false
+        ) {
+          store.state.rulesetEnforcement = PENDING_ENFORCEMENT;
           store.state.enabled = false;
           await store.save();
         }
-        await recordEnforcement("pending");
+        await recordEnforcement(PENDING_ENFORCEMENT);
       }
       const result = await configureRepositoryRules({
         api: guardedApi,
@@ -298,7 +307,8 @@ export async function activateMain(
         rules,
         phase: "activate",
         acknowledgeUnenforced: Boolean(
-          values["acknowledge-unenforced-rules"] || checkpoint?.enforcement === "unenforced",
+          values[CLI_OPTIONS.ACKNOWLEDGE_UNENFORCED_RULES] ||
+          checkpoint?.enforcement === "unenforced",
         ),
         prompt: () => askSetupRules(controller.signal),
         log: packaged ? rulesetSetupLog : console.log,
@@ -311,10 +321,13 @@ export async function activateMain(
       step = "enabling repository automation";
       checkInterrupted();
       if (!remotelyEnabled)
-        await api.request("repos/" + repo + "/actions/variables/AUTOMATION_ENABLED", {
-          method: "PATCH",
-          body: { name: REPOSITORY_VARIABLES.AUTOMATION_ENABLED, value: "true" },
-        });
+        await api.request(
+          `repos/${repo}/actions/variables/${REPOSITORY_VARIABLES.AUTOMATION_ENABLED}`,
+          {
+            method: "PATCH",
+            body: { name: REPOSITORY_VARIABLES.AUTOMATION_ENABLED, value: "true" },
+          },
+        );
     }
     step = "recording local activation";
     checkInterrupted();

@@ -3,13 +3,15 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { readInstallationPin, runningCli, INSTALLATION_FILE } from "./freshness.mjs";
 import { command } from "./setup-process.mjs";
+import { publicNpm } from "./package-distribution.mjs";
+import { PACKAGE_NAME } from "./constants.mjs";
 
 export const UPDATE_NOTICE_OPT_OUT = "GRAIT_NO_UPDATE_NOTIFIER";
-export const UPDATE_NOTICE_REGISTRY_URL = "https://registry.npmjs.org/@rodush%2fgrait";
+/** Registry metadata URL; the scope separator is encoded as the npm registry expects. */
+export const UPDATE_NOTICE_REGISTRY_URL = `${publicNpm}/${PACKAGE_NAME.replace("/", "%2f")}`;
 export const UPDATE_NOTICE_TTL_MS = 24 * 60 * 60 * 1000;
 export const UPDATE_NOTICE_TIMEOUT_MS = 1000;
 
-const PACKAGE_NAME = "@rodush/grait";
 const OPT_OUT_VALUE = "1";
 const CI_VARIABLE = "CI";
 const CACHE_HOME_VARIABLE = "XDG_CACHE_HOME";

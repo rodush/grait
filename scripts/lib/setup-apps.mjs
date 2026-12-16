@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { randomBytes, sign, timingSafeEqual } from "node:crypto";
-import { ROLES } from "./constants.mjs";
+import { GITHUB_URL, ROLES } from "./constants.mjs";
 
 export const appRoles = {
   writer: {
@@ -41,10 +41,10 @@ export function rolePermissions(role, organizationProject = false) {
 export function appManifest({ role, repo, name, baseUrl, state, organizationProject = false }) {
   return {
     name,
-    url: `https://github.com/${repo}`,
+    url: `${GITHUB_URL}/${repo}`,
     description: `GRAIT ${role} publishing identity for ${repo}`,
     public: false,
-    hook_attributes: { url: `https://github.com/${repo}`, active: false },
+    hook_attributes: { url: `${GITHUB_URL}/${repo}`, active: false },
     redirect_url: `${baseUrl}/callback/${role}`,
     setup_url: `${baseUrl}/installed/${role}?state=${state}`,
     default_permissions: rolePermissions(role, organizationProject),
@@ -279,7 +279,7 @@ export async function registerApp({
     "Cache-Control": "no-store",
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
-    "Content-Security-Policy": `default-src 'none'; form-action https://github.com; base-uri 'none'; frame-ancestors 'none'; script-src 'nonce-${nonce}'`,
+    "Content-Security-Policy": `default-src 'none'; form-action ${GITHUB_URL}; base-uri 'none'; frame-ancestors 'none'; script-src 'nonce-${nonce}'`,
     "Content-Type": "text/html; charset=utf-8",
   };
   /**
@@ -287,7 +287,7 @@ export async function registerApp({
    * @returns {string} Installation URL.
    */
   const installationUrl = () =>
-    `https://github.com/apps/${app.slug}/installations/new?state=${app.state}`;
+    `${GITHUB_URL}/apps/${app.slug}/installations/new?state=${app.state}`;
   server.on("request", async (request, response) => {
     /**
      * Sends the setup browser response with the default headers and any overrides.
@@ -308,8 +308,8 @@ export async function registerApp({
         if (app.id) return answer(302, "Continue installation.", { Location: installationUrl() });
         const action =
           ownerType === "Organization"
-            ? `https://github.com/organizations/${encodeURIComponent(owner)}/settings/apps/new`
-            : "https://github.com/settings/apps/new";
+            ? `${GITHUB_URL}/organizations/${encodeURIComponent(owner)}/settings/apps/new`
+            : `${GITHUB_URL}/settings/apps/new`;
         const manifest = appManifest({
           role,
           repo,

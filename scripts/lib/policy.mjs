@@ -1,7 +1,12 @@
 import { validateTddConfig, validateTddExemption } from "./tdd.mjs";
 import { createHash } from "node:crypto";
 import { validateRoleProfiles } from "./role-profiles.mjs";
-import { DEFAULT_MAX_READY, ENGINES, SUPPORTED_ENGINES } from "./constants.mjs";
+import {
+  DEFAULT_MAX_CONCURRENT_WORKERS,
+  DEFAULT_MAX_READY,
+  HARNESS,
+  SUPPORTED_HARNESSES,
+} from "./constants.mjs";
 
 const ORCHESTRATOR_REASONING_LEVELS = ["low", "medium", "high"];
 const APPROVED_MAX_IN_PROGRESS = 5;
@@ -98,15 +103,15 @@ export function validateConfig(config) {
     throw new Error("Distinct admission and control labels are required");
   if (
     !Array.isArray(config.supportedEngines) ||
-    config.supportedEngines.length !== 3 ||
-    !SUPPORTED_ENGINES.every((engine) => config.supportedEngines.includes(engine)) ||
+    config.supportedEngines.length !== SUPPORTED_HARNESSES.length ||
+    !SUPPORTED_HARNESSES.every((engine) => config.supportedEngines.includes(engine)) ||
     !config.supportedEngines.includes(config.engine)
   )
     throw new Error("Choose the Codex, Claude Code, or GitHub Copilot CLI local harness");
   if (
     !Number.isInteger(config.maxConcurrentWorkers) ||
     config.maxConcurrentWorkers < 1 ||
-    config.maxConcurrentWorkers > 5
+    config.maxConcurrentWorkers > DEFAULT_MAX_CONCURRENT_WORKERS
   )
     throw new Error("Configure one to five concurrent local workers");
   if (
@@ -153,7 +158,7 @@ export function validateConfig(config) {
   if (config.tdd) {
     validateTddConfig(config);
     if (
-      config.engine === ENGINES.COPILOT &&
+      config.engine === HARNESS.COPILOT &&
       Object.values(config.tdd.profiles).some((profile) => profile.model?.includes("/"))
     )
       throw new Error(

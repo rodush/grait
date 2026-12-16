@@ -1,4 +1,4 @@
-import { ENGINES, ROLES } from "./constants.mjs";
+import { HARNESS, ROLES } from "./constants.mjs";
 export const workflowRoles = ["orchestrator", "triage", "test", "implement", "review", "fix"];
 
 const sharedEfforts = ["low", "medium", "high", "xhigh", "max"];
@@ -44,12 +44,12 @@ export function validateRoleProfiles(profiles) {
       for (const [field, value] of profileEntries(settings, path)) {
         if (field === "model") {
           const modelPattern =
-            engine === ENGINES.CLAUDE ? /^[\w][\w./:-]*(?:\[1m\])?$/ : /^[\w][\w./:-]*$/;
+            engine === HARNESS.CLAUDE ? /^[\w][\w./:-]*(?:\[1m\])?$/ : /^[\w][\w./:-]*$/;
           if (
             value !== null &&
             (typeof value !== "string" ||
               !modelPattern.test(value) ||
-              (engine === ENGINES.COPILOT && value.includes("/")))
+              (engine === HARNESS.COPILOT && value.includes("/")))
           )
             throw new Error(`Invalid native model at ${path}.model`);
         } else if (field === "reasoning") {
@@ -80,7 +80,7 @@ export function resolveRoleProfile(config, engine, role) {
   const defaultEffort =
     role === "review"
       ? "high"
-      : role === "orchestrator" || engine !== ENGINES.CODEX
+      : role === "orchestrator" || engine !== HARNESS.CODEX
         ? orchestratorEffort
         : undefined;
   return {

@@ -5,6 +5,7 @@ import {
   matchesRuleValue,
   releaseTagRulesetName,
 } from "./rulesets.mjs";
+import { GITHUB_URL } from "./constants.mjs";
 
 /**
  * Creates the error for a paused or incomplete ruleset setup.
@@ -130,7 +131,7 @@ export async function configureRepositoryRules({
         ? `GitHub ruleset configuration returned HTTP ${error.status}.`
         : "GitHub ruleset configuration could not be completed or verified.",
     );
-    log(`Manual configuration: https://github.com/${repo}/settings/rules`);
+    log(`Manual configuration: ${GITHUB_URL}/${repo}/settings/rules`);
     log(
       preserveActive
         ? "Keep existing active branch rulesets in place during staging. Use the branch ruleset JSON below only if that ruleset is missing or inactive. Create or update each tag ruleset using its JSON below."

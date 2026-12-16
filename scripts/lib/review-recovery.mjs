@@ -4,7 +4,13 @@ import { join } from "node:path";
 import { withoutCredentials } from "./setup-process.mjs";
 import { assertRoleChanges, assertTddWriteScopes, isTestPath, validateEvidence } from "./tdd.mjs";
 import { assertApplicationRunner, selectTestFiles } from "./verification.mjs";
-import { ROLES, TDD_STAGES } from "./constants.mjs";
+import {
+  GITHUB_URL,
+  NO_CREDENTIAL_HELPERS,
+  ROLES,
+  TDD_STAGES,
+  TOKEN_CREDENTIAL_HELPER,
+} from "./constants.mjs";
 
 /**
  * Makes exact GitHub commits available to read in the coordinator checkout.
@@ -32,14 +38,12 @@ export async function reviewGit({ root, git, repo, token }, remoteCommits) {
     await git(
       "git",
       [
-        "-c",
-        "credential.helper=",
-        "-c",
-        "credential.helper=!gh auth git-credential",
+        ...NO_CREDENTIAL_HELPERS,
+        ...TOKEN_CREDENTIAL_HELPER,
         "fetch",
         "--no-tags",
         "--no-write-fetch-head",
-        `https://github.com/${repo}.git`,
+        `${GITHUB_URL}/${repo}.git`,
         ...remoteCommits,
       ],
       { cwd: root, env: { ...env, GH_TOKEN: token } },

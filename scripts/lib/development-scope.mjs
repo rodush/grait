@@ -1,8 +1,6 @@
 import { sameLogin, validateConfig } from "./policy.mjs";
 import { assertApplicationRunner } from "./verification.mjs";
-import { WORKFLOW_CONFIG_FILE } from "./constants.mjs";
-
-const sourceRepository = "rodush/grait";
+import { SOURCE_REPOSITORY, WORKFLOW_CONFIG_FILE } from "./constants.mjs";
 
 /**
  * Loads the trusted source-repository development configuration.
@@ -13,7 +11,7 @@ const sourceRepository = "rodush/grait";
  */
 export async function repositoryDevelopmentConfig(config, api, { trustedConfig = false } = {}) {
   const { controllerRepository: repository } = config;
-  const source = sameLogin(repository, sourceRepository);
+  const source = sameLogin(repository, SOURCE_REPOSITORY);
   if (!source && !trustedConfig) return { config, development: false };
   const trustedBranch = source ? "the GRAIT default branch" : "the repository default branch";
 

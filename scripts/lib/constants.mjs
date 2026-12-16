@@ -9,15 +9,39 @@
 /** Repository-relative workflow configuration file. */
 export const WORKFLOW_CONFIG_FILE = "workflow.config.json";
 
-/** Supported agent harness engines. */
-export const ENGINES = Object.freeze({
+/** GitHub repository that publishes GRAIT itself. */
+export const SOURCE_REPOSITORY = "rodush/grait";
+
+/** Default branch of the GRAIT source repository. */
+export const SOURCE_DEFAULT_BRANCH = "main";
+
+/** Package name that both registries publish GRAIT under. */
+export const PACKAGE_NAME = "@rodush/grait";
+
+/** Repository-relative record of the installed GRAIT release. */
+export const INSTALLATION_FILE = ".grait/installation.json";
+
+/** Base URL of the GitHub web interface and HTTPS Git remotes. */
+export const GITHUB_URL = "https://github.com";
+
+/** Git arguments that clear every configured credential helper. */
+export const NO_CREDENTIAL_HELPERS = Object.freeze(["-c", "credential.helper="]);
+
+/** Git arguments that authenticate HTTPS remotes through the GitHub CLI token. */
+export const TOKEN_CREDENTIAL_HELPER = Object.freeze([
+  "-c",
+  "credential.helper=!gh auth git-credential",
+]);
+
+/** Supported AI agent harnesses; configured through the `engine` field. */
+export const HARNESS = Object.freeze({
   CODEX: "codex",
   CLAUDE: "claude",
   COPILOT: "copilot",
 });
 
-/** Supported engines in their canonical configuration order. */
-export const SUPPORTED_ENGINES = Object.freeze([ENGINES.CODEX, ENGINES.CLAUDE, ENGINES.COPILOT]);
+/** Supported harnesses in their canonical `supportedEngines` configuration order. */
+export const SUPPORTED_HARNESSES = Object.freeze([HARNESS.CODEX, HARNESS.CLAUDE, HARNESS.COPILOT]);
 
 /** TDD worker roles and GitHub publishing identity roles. */
 export const ROLES = Object.freeze({
@@ -48,7 +72,11 @@ export const REPOSITORY_VARIABLES = Object.freeze({
   REVIEW_LOGIN: "REVIEW_LOGIN",
 });
 
-/** Setup and bootstrap command-line options recorded in setup state. */
+/**
+ * Project and publishing-identity command-line option names (`--<name>`) that `setup` and
+ * `bootstrap` accept and `setup` forwards to `bootstrap`. They are CLI option names only; setup
+ * state does not persist values under these keys.
+ */
 export const SETUP_STATE_KEYS = Object.freeze({
   PROJECT_NUMBER: "project-number",
   WRITER_LOGIN: "writer-login",
@@ -57,10 +85,28 @@ export const SETUP_STATE_KEYS = Object.freeze({
   RELEASE_APP_ID: "release-app-id",
 });
 
+/** Other command-line option names shared by `setup`, `bootstrap`, and `activate`. */
+export const CLI_OPTIONS = Object.freeze({
+  REPO: "repo",
+  MAINTAINERS: "maintainers",
+  APPLY: "apply",
+  ACKNOWLEDGE_UNENFORCED_RULES: "acknowledge-unenforced-rules",
+  STATUS_APP_ID: "status-app-id",
+  WRITER_BOT_USER_ID: "writer-bot-user-id",
+  REVIEWER_APP_ID: "reviewer-app-id",
+  REVIEWER_BOT_USER_ID: "reviewer-bot-user-id",
+});
+
 /** GitHub commit status contexts published by GRAIT. */
 export const STATUS_CHECKS = Object.freeze({
   AGENT_REVIEW: "Agent review",
 });
+
+/**
+ * Body of a published review whose reviewer supplied no text. It is independent of the
+ * `STATUS_CHECKS.AGENT_REVIEW` status context, although both currently read the same.
+ */
+export const DEFAULT_REVIEW_BODY = "Agent review";
 
 /** Phases of the tester-first TDD state machine and its verification evidence. */
 export const TDD_STAGES = Object.freeze({
@@ -81,3 +127,6 @@ export const STATE_MARKER = "<!-- workflow-state:v1 -->";
 
 /** Default Project-wide Ready limit when `maxReady` is not configured. */
 export const DEFAULT_MAX_READY = 5;
+
+/** Default and maximum `maxConcurrentWorkers` value. */
+export const DEFAULT_MAX_CONCURRENT_WORKERS = 5;

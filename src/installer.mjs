@@ -19,8 +19,8 @@ import {
 import { installerStore, provision } from "./installer-services.mjs";
 import { assertIntegrationBranch } from "./init-context.mjs";
 import { generateProjectArtifacts } from "./project-policy.mjs";
-import { resolveInstallProvenance } from "./installation-revision.mjs";
-import { ciTarball, publicNpm } from "../scripts/lib/package-distribution.mjs";
+import { canonicalPackage, resolveInstallProvenance } from "./installation-revision.mjs";
+import { ciTarball, packageName, publicNpm } from "../scripts/lib/package-distribution.mjs";
 
 const configPath = "workflow.config.json";
 const ownersPath = ".github/CODEOWNERS";
@@ -90,8 +90,8 @@ function defaultConfig() {
  */
 export function pinnedValidationWorkflow(revision, version) {
   const validate = version
-    ? `npm exec --yes --ignore-scripts --registry=${publicNpm} --@rodush:registry=${publicNpm} --package='@rodush/grait@${version}' -- grait validate --revision ${revision}`
-    : `npm exec --yes --allow-git=root --ignore-scripts --package='git+https://github.com/rodush/grait.git#${revision}' -- grait validate`;
+    ? `npm exec --yes --ignore-scripts --registry=${publicNpm} --@rodush:registry=${publicNpm} --package='${packageName}@${version}' -- grait validate --revision ${revision}`
+    : `npm exec --yes --allow-git=root --ignore-scripts --package='${canonicalPackage}#${revision}' -- grait validate`;
   return `name: GRAIT validation
 on:
   push:

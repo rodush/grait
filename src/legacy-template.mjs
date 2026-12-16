@@ -3,8 +3,9 @@ import { lstat, readFile, realpath, rm } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { command, withoutCredentials } from "../scripts/lib/setup-process.mjs";
 import { privateStagingDirectory } from "./installer-services.mjs";
+import { GITHUB_URL, NO_CREDENTIAL_HELPERS, SOURCE_REPOSITORY } from "../scripts/lib/constants.mjs";
 
-const templateRemote = "https://github.com/rodush/grait.git";
+const templateRemote = `${GITHUB_URL}/${SOURCE_REPOSITORY}.git`;
 const role = "(?:fix|implement|orchestrator|review|test|triage)";
 const rolePath = new RegExp(
   `^(?:(?:automation|\\.agents|\\.claude|\\.github)/skills/grait-${role}/SKILL\\.md|\\.claude/agents/grait-${role}\\.md|\\.codex/agents/grait-${role}\\.toml|\\.github/agents/grait-${role}\\.agent\\.md)$`,
@@ -127,8 +128,7 @@ export async function loadLegacyTemplate(root, revision) {
   try {
     await git(["init", "--bare", "--object-format=sha1", "--template="]);
     await git([
-      "-c",
-      "credential.helper=",
+      ...NO_CREDENTIAL_HELPERS,
       "-c",
       "http.extraHeader=",
       "fetch",

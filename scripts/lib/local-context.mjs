@@ -72,7 +72,9 @@ export async function localContext({
      * @returns {Promise<void>} Resolves while local automation remains enabled and bound.
      */
     const refreshReviewControls = async () => {
-      const variable = await humanApi.request(`repos/${repo}/actions/variables/AUTOMATION_ENABLED`);
+      const variable = await humanApi.request(
+        `repos/${repo}/actions/variables/${REPOSITORY_VARIABLES.AUTOMATION_ENABLED}`,
+      );
       if (variable.value !== "true") throw new Error("Repository automation is paused");
       await project.load();
       if (!sameLogin(project.controller, repo))

@@ -4,7 +4,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { issueDigest } from "./policy.mjs";
 import { command } from "./setup-process.mjs";
 import { testerWritePatterns } from "./tdd.mjs";
-import { ROLES, TDD_STAGES } from "./constants.mjs";
+import { GITHUB_URL, ROLES, TDD_STAGES } from "./constants.mjs";
 
 const inlineIssueLimit = 12_000;
 const promptLimit = 64 * 1024;
@@ -56,7 +56,7 @@ export function workerHandoff({ assignment, config, issue, state, skill }, snaps
     `Apply the grait-${role} skill at ${skill}.`,
     roleTasks[role],
     `Repository: ${repo}`,
-    `Assignment for claimed issue #${number} https://github.com/${repo}/issues/${number}`,
+    `Assignment for claimed issue #${number} ${GITHUB_URL}/${repo}/issues/${number}`,
     `Role: ${role} (exclusive ${owner} ownership)`,
     `Worktree: ${worktree}`,
     `Branch: ${branch}`,
@@ -65,7 +65,7 @@ export function workerHandoff({ assignment, config, issue, state, skill }, snaps
     `Allowed write paths: ${JSON.stringify(allowedPaths)}`,
     `Protected paths: ${JSON.stringify(config.protectedPaths)}`,
     ...(tester ? [] : [`Excluded test paths: ${JSON.stringify(testPatterns)}`]),
-    ...(fixPR ? [`Related PR: https://github.com/${repo}/pull/${fixPR}`] : []),
+    ...(fixPR ? [`Related PR: ${GITHUB_URL}/${repo}/pull/${fixPR}`] : []),
     "Apply all path limits and inherited harness permissions together.",
     "Verify the committed checkout and current ownership before editing. Use this worktree for every command and release ownership when you hand back the committed result.",
   ];

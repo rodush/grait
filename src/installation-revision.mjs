@@ -14,15 +14,16 @@ import {
 } from "../scripts/lib/package-distribution.mjs";
 import { command, withoutCredentials } from "../scripts/lib/setup-process.mjs";
 import { bundledRuntime, runtimeFile } from "../scripts/lib/runtime-resources.mjs";
+import { GITHUB_URL } from "../scripts/lib/constants.mjs";
 
-export const canonicalPackage = "git+https://github.com/rodush/grait.git";
-export const globalInstallCommand = "npm install --global --ignore-scripts @rodush/grait@VERSION";
+export const canonicalPackage = `git+${GITHUB_URL}/${repository}.git`;
+export const globalInstallCommand = `npm install --global --ignore-scripts ${registryPackage}@VERSION`;
 const gitSource =
   /^git\+(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com[:/])rodush\/grait(?:\.git)?#([a-f0-9]{40})$/i;
 const pinPattern = /^(?:[a-f0-9]{12}|[a-f0-9]{40})$/i;
 const tagPattern = /^v\d+\.\d+\.\d+$/;
 const receiptName = "grait-provenance.json";
-const canonicalRaw = "https://raw.githubusercontent.com/rodush/grait";
+const canonicalRaw = `https://raw.githubusercontent.com/${repository}`;
 
 /**
  * Locates both the current scoped and the historical unscoped npm installations.

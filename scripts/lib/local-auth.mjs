@@ -9,7 +9,7 @@ import {
 } from "./setup-apps.mjs";
 import { SetupState } from "./setup-state.mjs";
 import { sameLogin } from "./policy.mjs";
-import { PUBLISHING_IDENTITIES } from "./constants.mjs";
+import { PUBLISHING_IDENTITIES, REPOSITORY_VARIABLES } from "./constants.mjs";
 
 /**
  * Reads the configured human authentication token.
@@ -61,12 +61,12 @@ export const publishingRoles = {
   writer: {
     app: "AUTOMATION_APP_ID",
     bot: "AUTOMATION_BOT_USER_ID",
-    login: "AUTOMATION_LOGIN",
+    login: REPOSITORY_VARIABLES.AUTOMATION_LOGIN,
   },
   reviewer: {
     app: "REVIEW_APP_ID",
     bot: "REVIEW_BOT_USER_ID",
-    login: "REVIEW_LOGIN",
+    login: REPOSITORY_VARIABLES.REVIEW_LOGIN,
   },
 };
 
