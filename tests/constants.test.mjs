@@ -407,3 +407,441 @@ for (const module of ["scripts/orchestrator.mjs", "scripts/github.mjs"]) {
     );
   });
 }
+
+const sourceDirectory = join(repositoryRoot, "src");
+
+/**
+ * Reads every comment-stripped tooling module under `scripts/` and `src/`, separating the
+ * constants module from the others.
+ * @returns {Promise<{constants: string, others: {repositoryPath: string, source: string}[]}>}
+ */
+async function readToolingModules() {
+  const paths = [...(await listScriptModules()), ...(await listScriptModules(sourceDirectory))];
+  let constants = "";
+  const others = [];
+  for (const path of paths) {
+    const repositoryPath = relative(repositoryRoot, path).replaceAll("\\", "/");
+    const source = stripComments(await readFile(path, "utf8"));
+    if (repositoryPath === constantsModulePath) constants = source;
+    else others.push({ repositoryPath, source });
+  }
+  return { constants, others };
+}
+
+/**
+ * Blanks argument arrays passed to the Git and GitHub CLIs, whose tokens are external command
+ * syntax rather than GRAIT names.
+ * @param {string} source Comment-stripped module source.
+ * @returns {string} Source without Git and GitHub CLI argument arrays.
+ */
+function withoutExternalCommandArguments(source) {
+  let result = source;
+  const calls = /(?:(["'`])(?:git|gh)\1\s*,\s*|\bgit\(\s*)\[/g;
+  for (const call of source.matchAll(calls)) {
+    const open = call.index + call[0].length - 1;
+    let depth = 0;
+    let close = open;
+    for (; close < source.length; close++) {
+      if (source[close] === "[") depth++;
+      else if (source[close] === "]" && --depth === 0) break;
+    }
+    result = result.slice(0, open) + " ".repeat(close - open + 1) + result.slice(close + 1);
+  }
+  return result;
+}
+
+function countSubstring(source, value) {
+  return source.split(value).length - 1;
+}
+
+function countTemplateToken(source, value) {
+  const token = new RegExp(`(?<![\\w-])${escapeRegExp(value)}(?![\\w-])`, "g");
+  let count = 0;
+  for (const [template] of source.matchAll(/`(?:[^`\\]|\\.)*`/g))
+    count += template.match(token)?.length ?? 0;
+  return count;
+}
+
+const literalCounters = {
+  standalone: countStandaloneLiteral,
+  substring: countSubstring,
+  flag: (source, value) =>
+    countStandaloneLiteral(source, value) + countTemplateToken(source, value),
+};
+
+/**
+ * Reports values the constants module does not define exactly once, or that another tooling
+ * module repeats.
+ * @param {string[]} values Shared static values.
+ * @param {keyof literalCounters} kind How an occurrence is recognized.
+ * @returns {Promise<string>} Comma-separated problems, empty when the values are defined once.
+ */
+async function singleDefinitionProblems(values, kind) {
+  const count = literalCounters[kind];
+  const { constants, others } = await readToolingModules();
+  const problems = [];
+  for (const value of values) {
+    const defined = count(constants, value);
+    if (defined !== 1) problems.push(`${value} defined ${defined}x in constants`);
+    for (const { repositoryPath, source } of others)
+      if (count(source, value)) problems.push(`${value} in ${repositoryPath}`);
+  }
+  return problems.join(", ");
+}
+
+async function assertSingleDefinition(values, kind, label) {
+  assertPublicEqual(await singleDefinitionProblems(values, kind), "", `${label} not defined once`);
+}
+
+async function literalsInModules(modules, values, prepare = (source) => source) {
+  const offenders = [];
+  for (const module of modules) {
+    const source = prepare(await readScriptModule(module));
+    for (const value of values)
+      if (countStandaloneLiteral(source, value)) offenders.push(`${module}:${value}`);
+  }
+  return offenders.join(", ");
+}
+
+function exportedValues(constants) {
+  return Object.values(constants).flatMap((value) =>
+    value && typeof value === "object" ? [value, ...Object.values(value)] : [value],
+  );
+}
+
+const optionParsingModules = [
+  "scripts/setup.mjs",
+  "scripts/bootstrap.mjs",
+  "scripts/activate.mjs",
+  "scripts/orchestrator.mjs",
+  "scripts/github.mjs",
+  "scripts/pack-package.mjs",
+  "scripts/publish-package.mjs",
+  "scripts/validate-local.mjs",
+  "src/installation-cli.mjs",
+  "src/upgrade.mjs",
+  "src/migration.mjs",
+  "src/installation-revision.mjs",
+];
+
+const sharedOptionKeys = [
+  "revision",
+  "help",
+  "show-diff",
+  "plan",
+  "yes",
+  "no-browser",
+  "harness",
+  "writer-key",
+  "reviewer-key",
+  "repo",
+  "maintainers",
+  "acknowledge-unenforced-rules",
+  "project-owner",
+  "project-number",
+];
+
+test("CLI modules declare every parseArgs option key through a computed constant", async () => {
+  const literalKey = /(?:^|[{,(])\s*(?:"[^"\n]*"|'[^'\n]*'|[A-Za-z_$][\w$]*)\s*:\s*\{\s*type\s*:/gm;
+  const offenders = [];
+  for (const module of optionParsingModules) {
+    const count = (await readScriptModule(module)).match(literalKey)?.length ?? 0;
+    if (count) offenders.push(`${module}:${count}`);
+  }
+  assertPublicEqual(offenders.join(", "), "", "modules with literal option keys");
+});
+
+test("CLI modules read parsed option values only through computed constants", async () => {
+  const literalRead = /(?<![.\w$])values\s*(?:\??\.\s*[A-Za-z_$]|\[\s*["'`])/g;
+  const offenders = [];
+  for (const module of optionParsingModules) {
+    const source = await readScriptModule(module);
+    let count = source.match(literalRead)?.length ?? 0;
+    for (const [, pattern] of source.matchAll(/\{([^{}]*)\}\s*=\s*values\b/g))
+      count += pattern
+        .split(",")
+        .map((part) => part.trim())
+        .filter((part) => part && !part.startsWith("[") && !part.startsWith("...")).length;
+    if (count) offenders.push(`${module}:${count}`);
+  }
+  assertPublicEqual(offenders.join(", "), "", "modules with literal option reads");
+});
+
+test("constants module defines every shared CLI option key exactly once as an exported value", async () => {
+  const constants = await loadConstantsModule();
+  const exported = exportedValues(constants);
+  const { constants: source } = await readToolingModules();
+  const problems = sharedOptionKeys.filter(
+    (key) => countStandaloneLiteral(source, key) !== 1 || !exported.includes(key),
+  );
+  assertPublicEqual(problems.join(", "), "", "shared option keys not defined once");
+});
+
+test("CLI modules contain no shared option key literal", async () => {
+  const offenders = await literalsInModules(
+    optionParsingModules,
+    sharedOptionKeys,
+    withoutExternalCommandArguments,
+  );
+  assertPublicEqual(offenders, "", "shared option key literals in CLI modules");
+});
+
+const topLevelCommands = {
+  ORCHESTRATOR: "orchestrator",
+  GITHUB: "github",
+  BOOTSTRAP: "bootstrap",
+  ACTIVATE: "activate",
+  INIT: "init",
+  VALIDATE: "validate",
+  UPGRADE: "upgrade",
+  MIGRATE: "migrate",
+  INSTALL_GLOBAL: "install-global",
+};
+
+test("constants module exports CLI_COMMANDS with every top-level grait command", async () => {
+  const group = (await loadConstantsModule()).CLI_COMMANDS;
+  for (const [key, value] of Object.entries(topLevelCommands))
+    assertPublicEqual(group?.[key], value, `CLI_COMMANDS.${key} value`);
+});
+
+test("top-level dispatch modules name grait commands only through CLI_COMMANDS", async () => {
+  const offenders = await literalsInModules(
+    ["src/cli.mjs", "src/runtime.mjs", "src/legacy-template.mjs"],
+    Object.values(topLevelCommands),
+    withoutExternalCommandArguments,
+  );
+  assertPublicEqual(offenders, "", "top-level command literals in dispatch modules");
+});
+
+test("internal runtime dispatch flags are defined once in the constants module", async () => {
+  await assertSingleDefinition(
+    ["--grait-internal-runtime", "--grait-internal-node-adapter"],
+    "substring",
+    "internal dispatch flags",
+  );
+});
+
+test("npm install safety and transport flags are defined once in the constants module", async () => {
+  await assertSingleDefinition(
+    [
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+      "--no-package-lock",
+      "--prefer-online",
+      "--prefix",
+    ],
+    "flag",
+    "npm flags",
+  );
+});
+
+test("npm registry hosts are defined once in the constants module", async () => {
+  await assertSingleDefinition(
+    ["https://registry.npmjs.org", "https://npm.pkg.github.com"],
+    "substring",
+    "registry hosts",
+  );
+});
+
+test("the npm scope is derived from PACKAGE_NAME and exported by the constants module", async () => {
+  const constants = await loadConstantsModule();
+  assertPublicEqual(constants.PACKAGE_NAME, "@rodush/grait", "PACKAGE_NAME value");
+  assertPublicEqual(exportedValues(constants).includes("@rodush"), true, "exported npm scope");
+  assertPublicEqual(
+    await singleDefinitionProblems(["@rodush"], "substring"),
+    "",
+    "npm scope literals",
+  );
+});
+
+test("the bare package name and packaged entry path are defined once in the constants module", async () => {
+  const constants = await loadConstantsModule();
+  const exported = exportedValues(constants);
+  assertPublicEqual(exported.includes("grait"), true, "exported bare package name");
+  assertPublicEqual(exported.includes("dist/cli.mjs"), true, "exported packaged entry path");
+  const { constants: source } = await readToolingModules();
+  assertPublicEqual(countStandaloneLiteral(source, "grait") <= 1, true, "bare name definitions");
+  assertPublicEqual(
+    await singleDefinitionProblems(["dist/cli.mjs"], "substring"),
+    "",
+    "packaged entry path literals",
+  );
+  assertPublicEqual(
+    await literalsInModules(
+      ["src/installation-revision.mjs", "scripts/pack-package.mjs"],
+      ["grait"],
+    ),
+    "",
+    "bare package name literals",
+  );
+});
+
+test("no tooling module aliases PACKAGE_NAME under another name", async () => {
+  const distribution = await import("../scripts/lib/package-distribution.mjs");
+  const aliases = Object.entries(distribution)
+    .filter(([name, value]) => value === "@rodush/grait" && name !== "PACKAGE_NAME")
+    .map(([name]) => `package-distribution:${name}`);
+  for (const { repositoryPath, source } of (await readToolingModules()).others)
+    if (/\bregistryPackage\b|\bPACKAGE_NAME\s+as\b/.test(source)) aliases.push(repositoryPath);
+  assertPublicEqual(aliases.join(", "), "", "PACKAGE_NAME aliases");
+});
+
+const workflowRoleValues = {
+  ORCHESTRATOR: "orchestrator",
+  TRIAGE: "triage",
+  TEST: "test",
+  IMPLEMENT: "implement",
+  REVIEW: "review",
+  FIX: "fix",
+};
+const decisionActionValues = { FIX: "fix", RETHINK: "rethink", REVIEW: "review", PAUSE: "pause" };
+
+test("constants module exports WORKFLOW_ROLES, WORKER_ROLES and DECISION_ACTIONS", async () => {
+  const constants = await loadConstantsModule();
+  for (const [key, value] of Object.entries(workflowRoleValues))
+    assertPublicEqual(constants.WORKFLOW_ROLES?.[key], value, `WORKFLOW_ROLES.${key} value`);
+  for (const [key, value] of Object.entries(decisionActionValues))
+    assertPublicEqual(constants.DECISION_ACTIONS?.[key], value, `DECISION_ACTIONS.${key} value`);
+  assertPublicEqual(
+    Array.isArray(constants.WORKER_ROLES) && constants.WORKER_ROLES.join(","),
+    "test,implement,fix",
+    "WORKER_ROLES order",
+  );
+});
+
+test("workflowRoles derives from WORKFLOW_ROLES and role modules use no role literals", async () => {
+  const { workflowRoles } = await import("../scripts/lib/role-profiles.mjs");
+  assertPublicEqual(
+    workflowRoles.join(","),
+    "orchestrator,triage,test,implement,review,fix",
+    "workflowRoles order",
+  );
+  const offenders = await literalsInModules(
+    [
+      "scripts/lib/role-profiles.mjs",
+      "scripts/lib/worker-handoff.mjs",
+      "scripts/lib/harnesses.mjs",
+      "scripts/lib/harness-runtime.mjs",
+      "scripts/orchestrator.mjs",
+    ],
+    Object.values(workflowRoleValues),
+    withoutExternalCommandArguments,
+  );
+  assertPublicEqual(offenders, "", "workflow role literals");
+});
+
+test("orchestrator decision actions are named only through DECISION_ACTIONS", async () => {
+  const offenders = await literalsInModules(
+    ["scripts/lib/policy.mjs", "scripts/lib/orchestrator.mjs", "scripts/orchestrator.mjs"],
+    Object.values(decisionActionValues),
+    withoutExternalCommandArguments,
+  );
+  assertPublicEqual(offenders, "", "decision action literals");
+});
+
+const skillRoots = {
+  codex: ".agents/skills",
+  claude: ".claude/skills",
+  copilot: ".github/skills",
+};
+
+test("constants module maps each harness to its skill root and defines each root once", async () => {
+  const constants = await loadConstantsModule();
+  const maps = Object.values(constants).filter(
+    (group) =>
+      group &&
+      typeof group === "object" &&
+      Object.entries(skillRoots).every(([harness, root]) => group[harness] === root),
+  );
+  assertPublicEqual(maps.length, 1, "harness-keyed skill root maps");
+  await assertSingleDefinition(Object.values(skillRoots), "standalone", "skill roots");
+});
+
+test("repository artifact paths are defined once in the constants module", async () => {
+  await assertSingleDefinition(
+    [
+      "workflow.config.json",
+      ".github/CODEOWNERS",
+      ".codex/config.toml",
+      ".github/copilot-instructions.md",
+      "AGENTS.md",
+      "CLAUDE.md",
+      "config/codex.toml",
+      "automation/agents.json",
+      "automation/policy/shared.md",
+    ],
+    "standalone",
+    "artifact paths",
+  );
+});
+
+test("src modules name repository variables and setup-state keys only through constants", async () => {
+  const offenders = [];
+  const names = Object.values(expectedGroups.REPOSITORY_VARIABLES).concat(
+    "PROJECT_OWNER",
+    "PROJECT_NUMBER",
+  );
+  const keys = Object.values(expectedGroups.SETUP_STATE_KEYS);
+  for (const { repositoryPath, source } of (await readToolingModules()).others) {
+    if (!repositoryPath.startsWith("src/")) continue;
+    for (const value of [...names, ...keys])
+      if (countStandaloneLiteral(source, value) || source.includes(`/variables/${value}`))
+        offenders.push(`${repositoryPath}:${value}`);
+  }
+  assertPublicEqual(offenders.join(", "), "", "src repository variable and setup-state literals");
+});
+
+test("setup error codes are defined once in the constants module", async () => {
+  await assertSingleDefinition(
+    ["RULESET_SETUP_PENDING", "SETUP_INTERRUPTED"],
+    "standalone",
+    "setup error codes",
+  );
+});
+
+test("setup exit codes 2 and 130 are named constants rather than inline numbers", async () => {
+  const { constants } = await readToolingModules();
+  assertPublicEqual(constants.match(/\b130\b/g)?.length ?? 0, 1, "constants 130 definitions");
+  const inlineExitCode =
+    /(?:status|exitCode)\s*=\s*(?:2|130)\b|\?\s*(?:2|130)\s*:|code\s*===?\s*(?:2|130)\b|\b130\b/;
+  const offenders = [];
+  for (const module of [
+    "src/cli.mjs",
+    "src/installer-services.mjs",
+    "scripts/activate.mjs",
+    "scripts/bootstrap.mjs",
+  ])
+    if (inlineExitCode.test(await readScriptModule(module))) offenders.push(module);
+  assertPublicEqual(offenders.join(", "), "", "inline setup exit codes");
+});
+
+test("GitHub REST API base URL, media type and version are defined once in the constants module", async () => {
+  await assertSingleDefinition(
+    ["https://api.github.com", "application/vnd.github+json", "2026-03-10"],
+    "substring",
+    "GitHub API protocol values",
+  );
+});
+
+test("GitHub review states are defined once in the constants module", async () => {
+  await assertSingleDefinition(
+    ["APPROVED", "CHANGES_REQUESTED", "COMMENTED"],
+    "standalone",
+    "review states",
+  );
+});
+
+test("shared CLI error messages and the test file placeholder are defined once in the constants module", async () => {
+  await assertSingleDefinition(
+    [
+      "Ten review rounds exhausted",
+      "Choose either --plan or --yes",
+      "Invalid Project number",
+      "Provide --repo OWNER/REPOSITORY",
+    ],
+    "substring",
+    "shared messages",
+  );
+  await assertSingleDefinition(["{testFiles}"], "standalone", "test file placeholder");
+});
