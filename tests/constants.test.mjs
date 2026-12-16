@@ -11,7 +11,7 @@ const constantsModuleUrl = new URL(`../${constantsModulePath}`, import.meta.url)
 
 const expectedGroups = {
   WORKFLOW_CONFIG_FILE: "workflow.config.json",
-  AI_HARNESS: { CODEX: "codex", CLAUDE: "claude", COPILOT: "copilot" },
+  HARNESS: { CODEX: "codex", CLAUDE: "claude", COPILOT: "copilot" },
   ROLES: { TESTER: "tester", IMPLEMENTER: "implementer", REVIEWER: "reviewer", WRITER: "writer" },
   REPOSITORY_VARIABLES: {
     AUTOMATION_ENABLED: "AUTOMATION_ENABLED",
@@ -189,24 +189,29 @@ function countStandaloneLiteral(source, value) {
   return source.match(new RegExp(`(["'\`])${escapeRegExp(value)}\\1`, "g"))?.length ?? 0;
 }
 
-test("constants module exports SUPPORTED_AI_HARNESSES in canonical order and no longer exports ENGINES", async () => {
+test("constants module exports SUPPORTED_HARNESSES in canonical order and no engine or AI harness names", async () => {
   const constants = await loadConstantsModule();
   assertPublicEqual(
-    Array.isArray(constants.SUPPORTED_AI_HARNESSES),
+    Array.isArray(constants.SUPPORTED_HARNESSES),
     true,
-    "SUPPORTED_AI_HARNESSES is an array",
+    "SUPPORTED_HARNESSES is an array",
   );
   assertPublicEqual(
-    constants.SUPPORTED_AI_HARNESSES.join(","),
+    constants.SUPPORTED_HARNESSES.join(","),
     "codex,claude,copilot",
-    "SUPPORTED_AI_HARNESSES order",
+    "SUPPORTED_HARNESSES order",
   );
-  assertPublicEqual("ENGINES" in constants, false, "constants module still exports ENGINES");
-  assertPublicEqual(
-    "SUPPORTED_ENGINES" in constants,
-    false,
-    "constants module still exports SUPPORTED_ENGINES",
-  );
+  for (const retiredName of [
+    "ENGINES",
+    "SUPPORTED_ENGINES",
+    "AI_HARNESS",
+    "SUPPORTED_AI_HARNESSES",
+  ])
+    assertPublicEqual(
+      retiredName in constants,
+      false,
+      `constants module still exports ${retiredName}`,
+    );
 });
 
 test("constants module exports the git credential helper arguments and no other scripts module inlines them", async () => {
