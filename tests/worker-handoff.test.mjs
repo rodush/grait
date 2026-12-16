@@ -40,6 +40,8 @@ async function workerFixture(t, acceptedIssue = issue) {
     PATH: [bin, process.env.PATH].join(delimiter),
     HOME: directory,
     TMPDIR: directory,
+    // Refuse every non-local Git transport: the CLI under test must never consult a live remote.
+    GIT_ALLOW_PROTOCOL: "file",
     GH_TOKEN: "test-writer-credential",
     OPENAI_API_KEY: "test-provider-credential",
   };
@@ -53,7 +55,13 @@ async function workerFixture(t, acceptedIssue = issue) {
   git(coordinator, "init", "--initial-branch=main");
   git(coordinator, "config", "user.email", "operator@example.invalid");
   git(coordinator, "config", "user.name", "Operator");
-  git(coordinator, "commit", "--allow-empty", "-m", "Accepted baseline");
+  // Declare the fixture's own controller so the CLI freshness gate never targets the source repository.
+  await writeFile(
+    join(coordinator, "workflow.config.json"),
+    JSON.stringify({ controllerRepository: repo }),
+  );
+  git(coordinator, "add", "workflow.config.json");
+  git(coordinator, "commit", "-m", "Accepted baseline");
   git(coordinator, "worktree", "add", "-b", branch, worktree);
   const baseline = git(worktree, "rev-parse", "HEAD");
   let accepted = createHandoff({
