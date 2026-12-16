@@ -18,12 +18,10 @@ import {
   CLI_OPTIONS,
   DEFAULT_MAX_CONCURRENT_WORKERS,
   DEFAULT_REASONING,
-  ERROR_MESSAGES,
   EXECUTION_MODE,
   EXIT_CODES,
   HARNESS,
   NO_CREDENTIAL_HELPERS,
-  NPM_FLAGS,
   PUBLISHING_IDENTITIES,
   REPOSITORY_FILES,
   REPOSITORY_VARIABLES,
@@ -207,12 +205,12 @@ async function main() {
     config.controllerRepository &&
     config.controllerRepository.toLowerCase() !== repo.toLowerCase()
   )
-    throw new Error(ERROR_MESSAGES.REPOSITORY_MISMATCH);
+    throw new Error("This checkout is configured for another repository");
   if (
     values[SETUP_STATE_KEYS.PROJECT_NUMBER] &&
     !/^[1-9]\d*$/.test(values[SETUP_STATE_KEYS.PROJECT_NUMBER])
   )
-    throw new Error(ERROR_MESSAGES.INVALID_PROJECT_NUMBER);
+    throw new Error("Invalid Project number");
   let defaultMaintainers = config.humanOperators || [];
   if (!values[CLI_OPTIONS.REPO] && !defaultMaintainers.length)
     defaultMaintainers = [JSON.parse((await command("gh", ["api", "user"])).stdout).login];
@@ -300,9 +298,9 @@ async function main() {
       .split(",")
       .some((login) => login.replace(/^@/, "").toLowerCase() === operator.login.toLowerCase())
   )
-    throw new Error(ERROR_MESSAGES.ADMINISTRATOR_NOT_MAINTAINER);
+    throw new Error("Include the applying administrator among --maintainers");
   await requireSubscription(harness, { login: true });
-  await command("npm", ["ci", NPM_FLAGS.IGNORE_SCRIPTS, NPM_FLAGS.NO_AUDIT, NPM_FLAGS.NO_FUND], {
+  await command("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], {
     interactive: true,
     env: withoutCredentials(),
   });

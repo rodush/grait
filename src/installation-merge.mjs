@@ -1,6 +1,5 @@
 import { sameLogin } from "../scripts/lib/policy.mjs";
-import { installationPath } from "./installation-record.mjs";
-import { GITHUB_STATES } from "../scripts/lib/constants.mjs";
+import { GITHUB_STATES, INSTALLATION_FILE } from "../scripts/lib/constants.mjs";
 import { fullSha } from "../scripts/lib/package-distribution.mjs";
 
 const mergeRequired =
@@ -38,8 +37,8 @@ async function pullsAvailable(api, path) {
  * @returns {Promise<boolean>} Whether the pull request changes the installation record.
  */
 async function pullListsRecord(api, repo, number) {
-  return (await pullsAvailable(api, "repos/" + repo + "/pulls/" + number + "/files")).some(
-    (file) => file.filename === installationPath && file.status !== "removed",
+  return (await pullsAvailable(api, `repos/${repo}/pulls/${number}/files`)).some(
+    (file) => file.filename === INSTALLATION_FILE && file.status !== "removed",
   );
 }
 
@@ -56,12 +55,7 @@ async function pendingConfiguration(api, repo, defaultBranch, associated) {
     ...associated,
     ...(await pullsAvailable(
       api,
-      "repos/" +
-        repo +
-        "/pulls?state=" +
-        GITHUB_STATES.OPEN +
-        "&base=" +
-        encodeURIComponent(defaultBranch),
+      `repos/${repo}/pulls?state=${GITHUB_STATES.OPEN}&base=${encodeURIComponent(defaultBranch)}`,
     )),
   ];
   const seen = new Set();
@@ -93,21 +87,15 @@ export async function verifyInstallationMerge({ api, repo, defaultBranch, head }
   // Current CI can be newer than the installation. Only the default-branch
   // commit that actually changed the record can prove a configuration merge.
   let commit = head;
-  if (!head.files?.some((file) => file.filename === installationPath)) {
+  if (!head.files?.some((file) => file.filename === INSTALLATION_FILE)) {
     const history = await api.request(
-      "repos/" +
-        repo +
-        "/commits?sha=" +
-        head.sha +
-        "&path=" +
-        encodeURIComponent(installationPath) +
-        "&per_page=1",
+      `repos/${repo}/commits?sha=${head.sha}&path=${encodeURIComponent(INSTALLATION_FILE)}&per_page=1`,
     );
     commit = history?.[0];
   }
   const changedRecord = fullSha.test(commit?.sha ?? "");
   const associated = changedRecord
-    ? await api.list("repos/" + repo + "/commits/" + commit.sha + "/pulls")
+    ? await api.list(`repos/${repo}/commits/${commit.sha}/pulls`)
     : [];
   const [owner, name] = repo.split("/");
   const otherMerges = [];
@@ -115,7 +103,7 @@ export async function verifyInstallationMerge({ api, repo, defaultBranch, head }
   for (const pull of associated) {
     if (pull.state === GITHUB_STATES.OPEN || !Number.isSafeInteger(pull.number) || pull.number < 1)
       continue;
-    // GitHub REST API 2026-03-10 omits merge_commit_sha.
+    // The pinned GitHub REST API version omits merge_commit_sha.
     const result = await api.graphql(pullRequestMergeQuery, { owner, name, number: pull.number });
     const details = result.repository?.pullRequest;
     if (
@@ -132,51 +120,25 @@ export async function verifyInstallationMerge({ api, repo, defaultBranch, head }
     }
   }
   if (invalidMerge)
-    throw new Error(
-      mergeRequired + ". PR #" + invalidMerge + " was merged by a non-human identity.",
-    );
+    throw new Error(`${mergeRequired}. PR #${invalidMerge} was merged by a non-human identity.`);
 
   const pending = await pendingConfiguration(api, repo, defaultBranch, associated);
   if (pending)
     throw new Error(
-      mergeRequired +
-        ". Configuration PR #" +
-        pending +
-        " still needs a human merge. Wait for GRAIT validation on " +
-        defaultBranch +
-        " after merge, then retry grait activate.",
+      `${mergeRequired}. Configuration PR #${pending} still needs a human merge. Wait for GRAIT validation on ${defaultBranch} after merge, then retry grait activate.`,
     );
   if (!changedRecord)
     throw new Error(
-      mergeRequired +
-        ". Push the integration branch and open a configuration PR targeting " +
-        defaultBranch +
-        ".",
+      `${mergeRequired}. Push the integration branch and open a configuration PR targeting ${defaultBranch}.`,
     );
 
   let laterMerge = "";
   for (const number of otherMerges) {
     if (!(await pullListsRecord(api, repo, number))) continue;
-    laterMerge =
-      " PR #" +
-      number +
-      " lists " +
-      installationPath +
-      " in its diff, but its merge commit did not establish the change to that file on " +
-      defaultBranch +
-      ". A no-op configuration PR cannot validate an earlier direct push.";
+    laterMerge = ` PR #${number} lists ${INSTALLATION_FILE} in its diff, but its merge commit did not establish the change to that file on ${defaultBranch}. A no-op configuration PR cannot validate an earlier direct push.`;
     break;
   }
   throw new Error(
-    mergeRequired +
-      ". The record " +
-      installationPath +
-      " at " +
-      commit.sha +
-      " appears to have been pushed directly to " +
-      defaultBranch +
-      " because GitHub shows no qualifying human merge for that change." +
-      laterMerge +
-      " If setup was pushed directly, use reviewed revert and reapplication PRs to preserve the existing Apps, Project, and local setup state. See docs/installation.md#recover-a-direct-push-of-the-installation-record.",
+    `${mergeRequired}. The record ${INSTALLATION_FILE} at ${commit.sha} appears to have been pushed directly to ${defaultBranch} because GitHub shows no qualifying human merge for that change.${laterMerge} If setup was pushed directly, use reviewed revert and reapplication PRs to preserve the existing Apps, Project, and local setup state. See docs/installation.md#recover-a-direct-push-of-the-installation-record.`,
   );
 }

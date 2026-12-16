@@ -4,7 +4,6 @@ import { mkdir, mkdtemp, open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs, stripVTControlCharacters } from "node:util";
-import { NPM_FLAGS } from "./lib/constants.mjs";
 
 /** Command-line options that only `validate-local` accepts. */
 const VALIDATE_OPTIONS = Object.freeze({ PACK: "pack" });
@@ -125,7 +124,7 @@ async function main() {
   const directory = await mkdtemp(join(tmpdir(), "grait-validation-"));
   const checks = requiredChecks.map((name) => [name, ["run", name]]);
   if (values[VALIDATE_OPTIONS.PACK])
-    checks.push([VALIDATE_OPTIONS.PACK, ["pack", "--dry-run", NPM_FLAGS.IGNORE_SCRIPTS]]);
+    checks.push([VALIDATE_OPTIONS.PACK, ["pack", "--dry-run", "--ignore-scripts"]]);
 
   const cache = join(directory, "npm-cache");
   const npmLogs = join(directory, "npm-logs");

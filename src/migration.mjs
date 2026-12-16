@@ -13,8 +13,6 @@ import {
 import { renderInstallationPlan } from "./installation-plan.mjs";
 import {
   artifactOwnership,
-  installationPath,
-  installerWorkflowPath,
   readInstallation,
   validateInstallation,
   validateTarget,
@@ -36,8 +34,9 @@ import { targetRoot } from "./runtime.mjs";
 import {
   CLI_COMMANDS,
   CLI_OPTIONS,
-  ERROR_MESSAGES,
+  INSTALLATION_FILE,
   INSTALLATION_SCHEMA_VERSION,
+  INSTALLER_WORKFLOW_PATH,
   REPOSITORY_FILES,
   WORKFLOW_CONFIG_FILE,
 } from "../scripts/lib/constants.mjs";
@@ -166,7 +165,7 @@ async function migrationPlan({
   const options = { harness, version, project, config: JSON.parse(config) };
   const generated = await generateProjectArtifacts(options);
   const indexed = await indexedFiles(root);
-  const before = { [WORKFLOW_CONFIG_FILE]: config, [installationPath]: null };
+  const before = { [WORKFLOW_CONFIG_FILE]: config, [INSTALLATION_FILE]: null };
   const existing = {};
   const replaced = [];
   for (const path of Object.keys(generated)) {
@@ -194,9 +193,9 @@ async function migrationPlan({
     owners = preserveCodeowners("", maintainers);
   }
 
-  before[installerWorkflowPath] = await readArtifact(root, installerWorkflowPath);
+  before[INSTALLER_WORKFLOW_PATH] = await readArtifact(root, INSTALLER_WORKFLOW_PATH);
   const workflow = pinnedValidationWorkflow(revision, registryVersion);
-  if (before[installerWorkflowPath] !== null && before[installerWorkflowPath] !== workflow)
+  if (before[INSTALLER_WORKFLOW_PATH] !== null && before[INSTALLER_WORKFLOW_PATH] !== workflow)
     throw new Error("The existing .github/workflows/grait.yml conflicts with the pinned workflow");
 
   const policy = await generateProjectArtifacts({ ...options, existing });
@@ -208,7 +207,7 @@ async function migrationPlan({
     ...policy,
     [WORKFLOW_CONFIG_FILE]: config,
     [REPOSITORY_FILES.CODEOWNERS]: owners,
-    [installerWorkflowPath]: workflow,
+    [INSTALLER_WORKFLOW_PATH]: workflow,
   };
   const record = {
     schemaVersion: INSTALLATION_SCHEMA_VERSION,
@@ -221,7 +220,7 @@ async function migrationPlan({
       Object.entries(artifacts).map(([path, content]) => [path, artifactOwnership(path, content)]),
     ),
   };
-  artifacts[installationPath] = `${JSON.stringify(record, null, 2)}\n`;
+  artifacts[INSTALLATION_FILE] = `${JSON.stringify(record, null, 2)}\n`;
 
   const retained = [];
   const removable = new Map();
@@ -413,7 +412,7 @@ export async function runMigration({ args, cwd, version }) {
     return 0;
   }
   if (values[CLI_OPTIONS.PLAN] && values[CLI_OPTIONS.YES])
-    throw new Error(ERROR_MESSAGES.PLAN_OR_YES);
+    throw new Error("Choose either --plan or --yes");
   const legacyRevision = validateLegacyRevision(values[MIGRATE_OPTIONS.LEGACY_REVISION]);
   const provenance = await resolveInstallProvenance(values[CLI_OPTIONS.REVISION], {
     requireInstalled: true,

@@ -10,11 +10,7 @@ import { installWorkflow, planInstallation } from "./installer.mjs";
 import { renderInstallationPlan } from "./installation-plan.mjs";
 import { assertIntegrationBranch, initContext } from "./init-context.mjs";
 import { preflightInstallation, privateStagingDirectory } from "./installer-services.mjs";
-import {
-  installerWorkflow,
-  readInstallation,
-  validateInstallation,
-} from "./installation-record.mjs";
+import { readInstallation, validateInstallation } from "./installation-record.mjs";
 import { verifyInstallationMerge } from "./installation-merge.mjs";
 import {
   fetchInitRevision,
@@ -27,8 +23,8 @@ import { confirmSetup } from "./setup-terminal.mjs";
 import {
   CLI_COMMANDS,
   CLI_OPTIONS,
-  ERROR_MESSAGES,
   PROVENANCE_KINDS,
+  REPOSITORY_FILES,
   SETUP_STATE_KEYS,
 } from "../scripts/lib/constants.mjs";
 
@@ -198,12 +194,12 @@ export async function runInstallation({ command: operation, args, cwd, version }
       cwd: root,
       readInstalled: validateInstallation,
       verifyMerge: verifyInstallationMerge,
-      workflow: installerWorkflow,
+      workflow: REPOSITORY_FILES.INSTALLER_WORKFLOW,
     });
   }
 
   if (values[CLI_OPTIONS.PLAN] && values[CLI_OPTIONS.YES])
-    throw new Error(ERROR_MESSAGES.PLAN_OR_YES);
+    throw new Error("Choose either --plan or --yes");
   const explicitSelector = initSelector(values[CLI_OPTIONS.REVISION]);
   const provenance = await requireInstalledProvenance();
   const { state: recordedState } = await SetupState.read(undefined, root);

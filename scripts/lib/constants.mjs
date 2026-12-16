@@ -18,16 +18,11 @@ export const SOURCE_DEFAULT_BRANCH = "main";
 /** Package name that both registries publish GRAIT under. */
 export const PACKAGE_NAME = "@rodush/grait";
 
-/** Separator between the npm scope and the bare name in a scoped package name. */
-const PACKAGE_SCOPE_SEPARATOR = "/";
-
 /** npm scope of the published package, derived from `PACKAGE_NAME`. */
-export const PACKAGE_SCOPE = PACKAGE_NAME.slice(0, PACKAGE_NAME.indexOf(PACKAGE_SCOPE_SEPARATOR));
+export const PACKAGE_SCOPE = PACKAGE_NAME.slice(0, PACKAGE_NAME.indexOf("/"));
 
 /** Unscoped package name, which is also the installed `grait` executable name. */
-export const PACKAGE_BASENAME = PACKAGE_NAME.slice(
-  PACKAGE_NAME.indexOf(PACKAGE_SCOPE_SEPARATOR) + PACKAGE_SCOPE_SEPARATOR.length,
-);
+export const PACKAGE_BASENAME = PACKAGE_NAME.slice(PACKAGE_NAME.indexOf("/") + 1);
 
 /** Package-relative path of the bundled `grait` command-line entry point. */
 export const PACKAGE_ENTRY = "dist/cli.mjs";
@@ -38,33 +33,11 @@ export const NPM_REGISTRIES = Object.freeze({
   GITHUB_PACKAGES: "https://npm.pkg.github.com",
 });
 
-/** npm command-line flags that enforce GRAIT's install policy and transport choices. */
-export const NPM_FLAGS = Object.freeze({
-  IGNORE_SCRIPTS: "--ignore-scripts",
-  NO_AUDIT: "--no-audit",
-  NO_FUND: "--no-fund",
-  NO_PACKAGE_LOCK: "--no-package-lock",
-  PREFER_ONLINE: "--prefer-online",
-  PREFIX: "--prefix",
-  ALLOW_GIT_ROOT: "--allow-git=root",
-  NO_GLOBAL: "--no-global",
-  JSON: "--json",
-  REGISTRY: "--registry",
-  SCOPED_REGISTRY: `--${PACKAGE_SCOPE}:registry`,
-});
-
 /** Repository-relative record of the installed GRAIT release. */
 export const INSTALLATION_FILE = ".grait/installation.json";
 
 /** Base URL of the GitHub web interface and HTTPS Git remotes. */
 export const GITHUB_URL = "https://github.com";
-
-/** GitHub REST API endpoint, media type, and pinned API version. */
-export const GITHUB_API = Object.freeze({
-  URL: "https://api.github.com",
-  MEDIA_TYPE: "application/vnd.github+json",
-  VERSION: "2026-03-10",
-});
 
 /** Pull request review states that GitHub records. */
 export const REVIEW_STATES = Object.freeze({
@@ -246,13 +219,14 @@ export const REPOSITORY_VARIABLES = Object.freeze({
 });
 
 /**
- * Values of the RULESET_ENFORCEMENT repository variable and activation checkpoints. `ACTIVE` is also
- * the enforcement value of an active GitHub ruleset.
+ * Values of the RULESET_ENFORCEMENT repository variable and activation checkpoints. `ACTIVE` and
+ * `DISABLED` are also GitHub ruleset enforcement values.
  */
 export const RULESET_ENFORCEMENT_STATES = Object.freeze({
   PENDING: "pending",
   STAGED: "staged",
   ACTIVE: "active",
+  DISABLED: "disabled",
   UNENFORCED: "unenforced",
 });
 
@@ -360,19 +334,6 @@ export const EXIT_CODES = Object.freeze({
   FAILURE: 1,
   SETUP_PENDING: 2,
   INTERRUPTED: 130,
-});
-
-/** Error messages that more than one GRAIT module reports. */
-export const ERROR_MESSAGES = Object.freeze({
-  REVIEW_ROUNDS_EXHAUSTED: "Ten review rounds exhausted",
-  PLAN_OR_YES: "Choose either --plan or --yes",
-  INVALID_PROJECT_NUMBER: "Invalid Project number",
-  REPOSITORY_REQUIRED: "Provide --repo OWNER/REPOSITORY",
-  REPOSITORY_MISMATCH: "This checkout is configured for another repository",
-  ADMINISTRATOR_NOT_MAINTAINER: "Include the applying administrator among --maintainers",
-  CONFIRMATION_REQUIRED:
-    "Interactive confirmation is required; inspect --plan and use --yes to authorize it explicitly",
-  SETUP_CANCELLED: "Setup cancelled before applying this step",
 });
 
 /** Failure kind that a test runner adapter reports for a failed assertion. */

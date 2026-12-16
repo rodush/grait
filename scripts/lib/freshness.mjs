@@ -8,7 +8,6 @@ import {
   INSTALLATION_FILE,
   INSTALLER_WORKFLOW_PATH,
   NO_CREDENTIAL_HELPERS,
-  NPM_FLAGS,
   ORCHESTRATOR_COMMANDS,
   PACKAGE_NAME,
   SOURCE_DEFAULT_BRANCH,
@@ -18,8 +17,6 @@ import {
   WORKFLOW_CONFIG_FILE,
 } from "./constants.mjs";
 import { gitPackageSpec, repositoryCloneUrl } from "./naming.mjs";
-
-export { INSTALLATION_FILE, SOURCE_DEFAULT_BRANCH, SOURCE_REPOSITORY };
 
 /**
  * Qualifies `grait orchestrator` tasks as freshness command names, such as `orchestrator claim`.
@@ -377,8 +374,8 @@ async function pinnedRemedy(root, pin) {
   const historical = `${gitPackageSpec(SOURCE_REPOSITORY)}#${pin.revision}`;
   const transport =
     pin.revision && workflow.includes(historical)
-      ? `--allow-git=all ${NPM_FLAGS.IGNORE_SCRIPTS} --package=${historical}`
-      : `${NPM_FLAGS.IGNORE_SCRIPTS} --package=${PACKAGE_NAME}@${pin.version}`;
+      ? `--allow-git=all --ignore-scripts --package=${historical}`
+      : `--ignore-scripts --package=${PACKAGE_NAME}@${pin.version}`;
   return `npm exec --yes ${transport} -- grait install-global to install the pinned CLI`;
 }
 

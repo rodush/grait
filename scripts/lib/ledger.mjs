@@ -1,8 +1,6 @@
 import { STATE_MARKER } from "./constants.mjs";
 import { parseBlock } from "./policy.mjs";
 
-export { STATE_MARKER };
-
 /**
  * Formats the operator blocker and required action for the ledger comment.
  * @param {{blocker: string, action: string}} attention Operator-facing blocker and action.

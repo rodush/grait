@@ -5,17 +5,15 @@ import { basename, dirname, join, relative, sep } from "node:path";
 import { parseArgs } from "node:util";
 import {
   ciTarball,
+  FULL_SHA_PATTERN,
   fullSha,
   registryVersion,
-  repository,
 } from "../scripts/lib/package-distribution.mjs";
 import { command, withoutCredentials } from "../scripts/lib/setup-process.mjs";
 import { bundledRuntime, runtimeFile } from "../scripts/lib/runtime-resources.mjs";
 import {
   CLI_OPTIONS,
-  GITHUB_API,
   GITHUB_URL,
-  NPM_FLAGS,
   NPM_REGISTRIES,
   PACKAGE_BASENAME,
   PACKAGE_ENTRY,
@@ -25,9 +23,10 @@ import {
   SOURCE_REPOSITORY,
 } from "../scripts/lib/constants.mjs";
 import { gitPackageSpec } from "../scripts/lib/naming.mjs";
+import { DEFAULT_API_URL } from "../scripts/lib/github.mjs";
 
-export const canonicalPackage = gitPackageSpec(repository);
-export const globalInstallCommand = `npm install --global ${NPM_FLAGS.IGNORE_SCRIPTS} ${PACKAGE_NAME}@VERSION`;
+export const canonicalPackage = gitPackageSpec(SOURCE_REPOSITORY);
+export const globalInstallCommand = `npm install --global --ignore-scripts ${PACKAGE_NAME}@VERSION`;
 /**
  * Escapes text for literal use in a regular expression.
  * @param {string} text - Literal text.
@@ -36,8 +35,7 @@ export const globalInstallCommand = `npm install --global ${NPM_FLAGS.IGNORE_SCR
 const escapePattern = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 const githubHost = escapePattern(new URL(GITHUB_URL).host);
 const gitSource = new RegExp(
-  `^git\\+(?:${escapePattern(GITHUB_URL)}\\/|ssh:\\/\\/git@${githubHost}[:/])` +
-    `${escapePattern(SOURCE_REPOSITORY)}(?:\\.git)?#([a-f0-9]{40})$`,
+  `^git\\+(?:${escapePattern(GITHUB_URL)}\\/|ssh:\\/\\/git@${githubHost}[:/])${escapePattern(SOURCE_REPOSITORY)}(?:\\.git)?#(${FULL_SHA_PATTERN})$`,
   "i",
 );
 
@@ -47,8 +45,8 @@ const gitSource = new RegExp(
  * @returns {string[]} npm registry options.
  */
 const registryOptions = (registry) => [
-  `${NPM_FLAGS.REGISTRY}=${registry}`,
-  `${NPM_FLAGS.SCOPED_REGISTRY}=${registry}`,
+  `--registry=${registry}`,
+  `--${PACKAGE_SCOPE}:registry=${registry}`,
 ];
 const pinPattern = /^(?:[a-f0-9]{12}|[a-f0-9]{40})$/i;
 const tagPattern = /^v\d+\.\d+\.\d+$/;
@@ -56,7 +54,7 @@ const receiptName = "grait-provenance.json";
 
 /** Command-line options that only `install-global` accepts. */
 const INSTALL_GLOBAL_OPTIONS = Object.freeze({ PREFIX: "prefix" });
-const canonicalRaw = `https://raw.githubusercontent.com/${repository}`;
+const canonicalRaw = `https://raw.githubusercontent.com/${SOURCE_REPOSITORY}`;
 
 /**
  * Locates both the current scoped and the historical unscoped npm installations.
@@ -176,14 +174,14 @@ async function installRegistryPackage(stage, registry, version) {
     "npm",
     [
       "install",
-      NPM_FLAGS.PREFIX,
+      "--prefix",
       stage,
-      NPM_FLAGS.NO_GLOBAL,
-      NPM_FLAGS.IGNORE_SCRIPTS,
-      NPM_FLAGS.NO_AUDIT,
-      NPM_FLAGS.NO_FUND,
-      NPM_FLAGS.NO_PACKAGE_LOCK,
-      NPM_FLAGS.PREFER_ONLINE,
+      "--no-global",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+      "--no-package-lock",
+      "--prefer-online",
       "--fetch-retries=0",
       "--cache",
       join(stage, "cache"),
@@ -464,10 +462,13 @@ export async function verifyFetchedGitPackage({ stage, selector }) {
 async function canonicalSelection(selector) {
   let revision = selector;
   if (!fullSha.test(selector)) {
-    const response = await fetch(`${GITHUB_API.URL}/repos/${repository}/commits/${selector}`, {
-      redirect: "error",
-      signal: AbortSignal.timeout(10_000),
-    });
+    const response = await fetch(
+      `${DEFAULT_API_URL}/repos/${SOURCE_REPOSITORY}/commits/${selector}`,
+      {
+        redirect: "error",
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
     if (!response.ok) throw new Error("Cannot resolve the canonical GRAIT source revision");
     ({ sha: revision } = await response.json());
     if (
@@ -521,14 +522,14 @@ export async function fetchInitRevision({ stage, selector }) {
       "npm",
       [
         "install",
-        NPM_FLAGS.PREFIX,
+        "--prefix",
         stage,
-        NPM_FLAGS.NO_GLOBAL,
-        NPM_FLAGS.IGNORE_SCRIPTS,
-        NPM_FLAGS.ALLOW_GIT_ROOT,
+        "--no-global",
+        "--ignore-scripts",
+        "--allow-git=root",
         "--package-lock",
-        NPM_FLAGS.NO_AUDIT,
-        NPM_FLAGS.NO_FUND,
+        "--no-audit",
+        "--no-fund",
         canonicalPackage + "#" + revision,
       ],
       { cwd: stage, env: withoutCredentials() },
@@ -570,7 +571,7 @@ export async function installGlobal({ args, cwd }) {
   const npmOptions = [
     "--global",
     ...(values[INSTALL_GLOBAL_OPTIONS.PREFIX]
-      ? [NPM_FLAGS.PREFIX, values[INSTALL_GLOBAL_OPTIONS.PREFIX]]
+      ? ["--prefix", values[INSTALL_GLOBAL_OPTIONS.PREFIX]]
       : []),
   ];
   const env = withoutCredentials();
@@ -581,7 +582,7 @@ export async function installGlobal({ args, cwd }) {
   const transport =
     kind === PROVENANCE_KINDS.REGISTRY
       ? [...registryOptions(registry), `${PACKAGE_NAME}@${version}`]
-      : [NPM_FLAGS.ALLOW_GIT_ROOT, `${canonicalPackage}#${revision}`];
+      : ["--allow-git=root", `${canonicalPackage}#${revision}`];
   const expected = await readFile(runtimeFile);
   const root = await command("npm", ["root", ...npmOptions], { cwd, env });
   const modules = root.stdout.trim();
@@ -589,14 +590,7 @@ export async function installGlobal({ args, cwd }) {
     throw new Error("npm did not report a global package directory");
   await command(
     "npm",
-    [
-      "install",
-      ...npmOptions,
-      NPM_FLAGS.IGNORE_SCRIPTS,
-      NPM_FLAGS.NO_AUDIT,
-      NPM_FLAGS.NO_FUND,
-      ...transport,
-    ],
+    ["install", ...npmOptions, "--ignore-scripts", "--no-audit", "--no-fund", ...transport],
     { cwd, env },
   );
   let packageRoot;

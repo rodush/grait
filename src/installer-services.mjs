@@ -19,7 +19,6 @@ import {
   AUTOMATION_ENABLED_VALUES,
   CLI_COMMANDS,
   CLI_OPTIONS,
-  ERROR_MESSAGES,
   EXIT_CODES,
   INTERNAL_FLAGS,
   PROJECT_SETUP_STATES,
@@ -122,7 +121,7 @@ export async function preflightInstallation(options) {
   await assertIntegrationBranch(root, defaultBranch);
   const maintainers = options.maintainers.length ? options.maintainers : [operator.login];
   if (!maintainers.some((login) => sameLogin(login, operator.login)))
-    throw new Error(ERROR_MESSAGES.ADMINISTRATOR_NOT_MAINTAINER);
+    throw new Error("Include the applying administrator among --maintainers");
   if (options.prior) return { ...options, defaultBranch, maintainers };
 
   const variables = publishingVariableMap(
@@ -183,7 +182,7 @@ export async function provision(options) {
   const { api, token, operator, repository } = await readProvisioningContext(repo);
   const maintainers = options.maintainers.length ? options.maintainers : [operator.login];
   if (!maintainers.some((login) => sameLogin(login, operator.login)))
-    throw new Error(ERROR_MESSAGES.ADMINISTRATOR_NOT_MAINTAINER);
+    throw new Error("Include the applying administrator among --maintainers");
   await requireSubscription(options.harness, { login: true });
   const variables = publishingVariableMap(
     await api.list("repos/" + repo + "/actions/variables", "variables"),

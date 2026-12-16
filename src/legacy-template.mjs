@@ -11,7 +11,7 @@ import {
   SOURCE_REPOSITORY,
 } from "../scripts/lib/constants.mjs";
 import { repositoryCloneUrl } from "../scripts/lib/naming.mjs";
-import { FULL_SHA_PATTERN, fullSha } from "../scripts/lib/package-distribution.mjs";
+import { FULL_SHA_PATTERN } from "../scripts/lib/package-distribution.mjs";
 
 const templateRemote = repositoryCloneUrl(SOURCE_REPOSITORY);
 const role = "(?:fix|implement|orchestrator|review|test|triage)";
@@ -76,7 +76,7 @@ export function isLegacyScaffold(path) {
  * @returns {string} Lowercase commit SHA.
  */
 export function validateLegacyRevision(revision) {
-  if (!fullSha.test(revision ?? ""))
+  if (!new RegExp(`^${FULL_SHA_PATTERN}$`, "i").test(revision ?? ""))
     throw new Error("Provide a full GRAIT template commit SHA with --legacy-revision");
   return revision.toLowerCase();
 }

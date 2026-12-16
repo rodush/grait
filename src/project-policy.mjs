@@ -115,13 +115,7 @@ function updateManaged(original, body, version, { comment = false, prepend = fal
  * @returns {string} Markdown instructions for the role.
  */
 function roleBody(role, instructions) {
-  return (
-    "# GRAIT " +
-    role +
-    `\n\nRead \`${REPOSITORY_FILES.AGENTS_INSTRUCTIONS}\` and the project's own stack and command reference. ` +
-    instructions +
-    "\n\nUse the packaged `grait orchestrator` and `grait github` commands from the target repository. This role grants no additional permissions."
-  );
+  return `# GRAIT ${role}\n\nRead \`${REPOSITORY_FILES.AGENTS_INSTRUCTIONS}\` and the project's own stack and command reference. ${instructions}\n\nUse the packaged \`grait orchestrator\` and \`grait github\` commands from the target repository. This role grants no additional permissions.`;
 }
 
 /**

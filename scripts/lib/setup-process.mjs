@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline/promises";
-import { ERROR_MESSAGES, HARNESS, SUPPORTED_HARNESSES } from "./constants.mjs";
+import { HARNESS, SUPPORTED_HARNESSES } from "./constants.mjs";
 
 /**
  * Runs a child process with bounded output and execution time.
@@ -87,11 +87,15 @@ export async function command(program, args = [], options = {}) {
  */
 export async function confirm(message, yes = false) {
   if (yes) return;
-  if (!process.stdin.isTTY) throw new Error(ERROR_MESSAGES.CONFIRMATION_REQUIRED);
+  if (!process.stdin.isTTY)
+    throw new Error(
+      "Interactive confirmation is required; inspect --plan and use --yes to authorize it explicitly",
+    );
   const terminal = createInterface({ input: process.stdin, output: process.stdout });
   try {
     const answer = await terminal.question(`${message} [y/N] `);
-    if (!/^y(?:es)?$/i.test(answer.trim())) throw new Error(ERROR_MESSAGES.SETUP_CANCELLED);
+    if (!/^y(?:es)?$/i.test(answer.trim()))
+      throw new Error("Setup cancelled before applying this step");
   } finally {
     terminal.close();
   }

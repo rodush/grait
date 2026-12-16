@@ -12,7 +12,7 @@ import { setupError, setupWarning } from "../scripts/lib/bootstrap.mjs";
 import { runUpgrade } from "./upgrade.mjs";
 import { runMigration } from "./migration.mjs";
 import { updateNotice } from "../scripts/lib/update-notice.mjs";
-import { installerWorkflow, validateInstallation } from "./installation-record.mjs";
+import { validateInstallation } from "./installation-record.mjs";
 import { verifyInstallationMerge } from "./installation-merge.mjs";
 import { bootstrapMain } from "../scripts/bootstrap.mjs";
 import { activateMain } from "../scripts/activate.mjs";
@@ -21,6 +21,7 @@ import {
   CLI_OPTIONS,
   EXIT_CODES,
   INTERNAL_FLAGS,
+  REPOSITORY_FILES,
   SETUP_ERROR_CODES,
 } from "../scripts/lib/constants.mjs";
 
@@ -50,7 +51,7 @@ async function main(args = process.argv.slice(2)) {
       return activateMain(options, {
         readInstalled: validateInstallation,
         verifyMerge: verifyInstallationMerge,
-        workflow: installerWorkflow,
+        workflow: REPOSITORY_FILES.INSTALLER_WORKFLOW,
       });
     process.argv = [process.execPath, process.argv[1], ...options];
     if (command === CLI_COMMANDS.ORCHESTRATOR) return orchestratorMain();

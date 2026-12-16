@@ -5,8 +5,6 @@ import {
   APPROVED_LIMITS,
   DECISION_ACTIONS,
   DEFAULT_MAX_CONCURRENT_WORKERS,
-  DEFAULT_MAX_READY,
-  ERROR_MESSAGES,
   EXECUTION_MODE,
   GITHUB_STATES,
   HARNESS,
@@ -66,8 +64,6 @@ export function parseBlock(body, name) {
   if (matches.length !== 1) throw new Error(`Expected exactly one ${name} metadata block`);
   return JSON.parse(matches[0][1]);
 }
-
-export const defaultMaxReady = DEFAULT_MAX_READY;
 
 /**
  * Loads the required CI check names and publisher IDs.
@@ -325,7 +321,7 @@ export function loopDecision(history, config) {
       reason: "Conflicting reviewer instructions require human judgment",
     };
   if (history.length >= config.maxReviewRounds && current.verdict !== REVIEW_VERDICTS.APPROVE)
-    return { action: DECISION_ACTIONS.PAUSE, reason: ERROR_MESSAGES.REVIEW_ROUNDS_EXHAUSTED };
+    return { action: DECISION_ACTIONS.PAUSE, reason: "Ten review rounds exhausted" };
   if (current.verdict === REVIEW_VERDICTS.APPROVE) return { action: DECISION_ACTIONS.HUMAN_MERGE };
   if (current.verdict === REVIEW_VERDICTS.COMMENT && !current.blockers.length && !current.rethink)
     return {

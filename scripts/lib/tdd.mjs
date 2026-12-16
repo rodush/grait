@@ -3,8 +3,6 @@ import { digest } from "./policy.mjs";
 import { ASSERTION_FAILURE_KIND, ROLES, TDD_ROLES, TDD_STAGES } from "./constants.mjs";
 import { issueBranch } from "./naming.mjs";
 
-export { TDD_ROLES };
-
 /**
  * Validates a repository path pattern and extracts its fixed path prefix.
  * @param {string} pattern Exact path or directory-wide path pattern.

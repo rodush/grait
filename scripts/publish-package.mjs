@@ -1,8 +1,8 @@
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { ciTarball, fullSha, registryVersion, repository } from "./lib/package-distribution.mjs";
+import { ciTarball, fullSha, registryVersion } from "./lib/package-distribution.mjs";
 import { command } from "./lib/setup-process.mjs";
-import { NPM_FLAGS, NPM_REGISTRIES, PACKAGE_NAME } from "./lib/constants.mjs";
+import { NPM_REGISTRIES, PACKAGE_NAME, SOURCE_REPOSITORY } from "./lib/constants.mjs";
 
 /** Command-line options that only `publish-package` accepts. */
 const PUBLISH_OPTIONS = Object.freeze({ REGISTRY: "registry", TARBALL: "tarball" });
@@ -40,14 +40,7 @@ function npmErrorCode({ stdout, stderr }) {
 async function versionPublished(spec, version, registry) {
   const result = await command(
     "npm",
-    [
-      "view",
-      spec,
-      "version",
-      NPM_FLAGS.JSON,
-      `${NPM_FLAGS.REGISTRY}=${registry}`,
-      NPM_FLAGS.PREFER_ONLINE,
-    ],
+    ["view", spec, "version", "--json", `--registry=${registry}`, "--prefer-online"],
     { allowFailure: true },
   );
   if (result.code !== 0) {
@@ -89,8 +82,8 @@ async function publishTarball(tarball, revision, version, registry) {
     [
       "publish",
       path,
-      `${NPM_FLAGS.REGISTRY}=${registry}`,
-      NPM_FLAGS.IGNORE_SCRIPTS,
+      `--registry=${registry}`,
+      "--ignore-scripts",
       `--tag=release-${version}`,
       ...(registry === NPM_REGISTRIES.PUBLIC ? ["--access=public", "--provenance"] : []),
     ],
@@ -119,11 +112,11 @@ async function publish() {
   const { GITHUB_REPOSITORY, GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_SHA, NODE_AUTH_TOKEN } =
     process.env;
   if (
-    GITHUB_REPOSITORY !== repository ||
+    GITHUB_REPOSITORY !== SOURCE_REPOSITORY ||
     GITHUB_EVENT_NAME !== "push" ||
     GITHUB_REF !== "refs/heads/main"
   )
-    throw new Error(`Publishing requires a push to main in ${repository}`);
+    throw new Error(`Publishing requires a push to main in ${SOURCE_REPOSITORY}`);
   const { stdout: head } = await command("git", ["rev-parse", "HEAD"]);
   if (!fullSha.test(GITHUB_SHA ?? "") || head.trim() !== GITHUB_SHA)
     throw new Error("Publish checkout does not match the validated GitHub commit");

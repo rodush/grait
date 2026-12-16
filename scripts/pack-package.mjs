@@ -3,15 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { ciTarball, fullSha, registryVersion } from "./lib/package-distribution.mjs";
 import { command, withoutCredentials } from "./lib/setup-process.mjs";
-import {
-  CLI_OPTIONS,
-  NPM_FLAGS,
-  PACKAGE_BASENAME,
-  PACKAGE_ENTRY,
-  PACKAGE_NAME,
-} from "./lib/constants.mjs";
-
-const packedFiles = ["LICENSE", "README.md", PACKAGE_ENTRY, "package.json"];
+import { CLI_OPTIONS, PACKAGE_BASENAME, PACKAGE_NAME } from "./lib/constants.mjs";
 
 /** Command-line options that only `pack-package` accepts. */
 const PACK_OPTIONS = Object.freeze({ OUTPUT: "output" });
@@ -33,13 +25,16 @@ async function pack() {
     throw new Error("Provide --output and --revision matching the checked-out source SHA");
   const { stdout: source } = await command("git", ["show", `${revision}:package.json`]);
   const manifest = JSON.parse(source);
+  const cliEntry = manifest.bin?.[PACKAGE_BASENAME];
   if (
     manifest.name !== PACKAGE_NAME ||
+    typeof cliEntry !== "string" ||
     !registryVersion.test(manifest.version ?? "") ||
     manifest.graitDistribution !== ciTarball ||
     manifest.private
   )
     throw new Error("Invalid GRAIT source package metadata");
+  const packedFiles = ["LICENSE", "README.md", cliEntry, "package.json"];
 
   const archive = resolve(output);
   await mkdir(dirname(archive), { recursive: true });
@@ -49,7 +44,7 @@ async function pack() {
   delete env.NPM_TOKEN;
   try {
     const stage = join(temporary, "package");
-    await mkdir(join(stage, dirname(PACKAGE_ENTRY)), { recursive: true });
+    await mkdir(join(stage, dirname(cliEntry)), { recursive: true });
     await Promise.all(
       packedFiles
         .filter((file) => file !== "package.json")
@@ -61,7 +56,7 @@ async function pack() {
 
     const { stdout } = await command(
       "npm",
-      ["pack", NPM_FLAGS.JSON, NPM_FLAGS.IGNORE_SCRIPTS, "--pack-destination", temporary],
+      ["pack", "--json", "--ignore-scripts", "--pack-destination", temporary],
       { cwd: stage, env },
     );
     const result = JSON.parse(stdout);
@@ -78,12 +73,12 @@ async function pack() {
       "npm",
       [
         "install",
-        NPM_FLAGS.PREFIX,
+        "--prefix",
         prefix,
-        NPM_FLAGS.IGNORE_SCRIPTS,
-        NPM_FLAGS.NO_AUDIT,
-        NPM_FLAGS.NO_FUND,
-        NPM_FLAGS.NO_PACKAGE_LOCK,
+        "--ignore-scripts",
+        "--no-audit",
+        "--no-fund",
+        "--no-package-lock",
         tarball,
       ],
       { cwd: temporary, env },

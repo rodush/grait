@@ -86,7 +86,7 @@ export async function configureRepositoryRules({
         {
           ...rule,
           enforcement: stagingBranch
-            ? existing?.enforcement || "disabled"
+            ? existing?.enforcement || RULESET_ENFORCEMENT_STATES.DISABLED
             : RULESET_ENFORCEMENT_STATES.ACTIVE,
         },
       ];

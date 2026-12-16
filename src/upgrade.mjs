@@ -12,13 +12,7 @@ import {
   recoverArtifactTransaction,
 } from "./artifact-transaction.mjs";
 import { renderInstallationPlan } from "./installation-plan.mjs";
-import {
-  artifactOwnership,
-  installationPath,
-  installerWorkflowPath,
-  validateInstallation,
-  validateTarget,
-} from "./installation-record.mjs";
+import { artifactOwnership, validateInstallation, validateTarget } from "./installation-record.mjs";
 import {
   fetchInitRevision,
   installedProvenance,
@@ -32,7 +26,8 @@ import { targetRoot } from "./runtime.mjs";
 import {
   CLI_COMMANDS,
   CLI_OPTIONS,
-  ERROR_MESSAGES,
+  INSTALLATION_FILE,
+  INSTALLER_WORKFLOW_PATH,
   WORKFLOW_CONFIG_FILE,
 } from "../scripts/lib/constants.mjs";
 
@@ -102,7 +97,7 @@ async function buildUpgrade({ root, repo, revision, version, registryVersion }) 
   const artifacts = {
     ...Object.fromEntries(Object.keys(record.artifacts).map((path) => [path, before[path]])),
     ...managed,
-    [installerWorkflowPath]: pinnedValidationWorkflow(revision, registryVersion),
+    [INSTALLER_WORKFLOW_PATH]: pinnedValidationWorkflow(revision, registryVersion),
   };
   const upgraded = {
     ...record,
@@ -112,8 +107,8 @@ async function buildUpgrade({ root, repo, revision, version, registryVersion }) 
       Object.entries(artifacts).map(([path, content]) => [path, artifactOwnership(path, content)]),
     ),
   };
-  artifacts[installationPath] = isDeepStrictEqual(upgraded, record)
-    ? before[installationPath]
+  artifacts[INSTALLATION_FILE] = isDeepStrictEqual(upgraded, record)
+    ? before[INSTALLATION_FILE]
     : `${JSON.stringify(upgraded, null, 2)}\n`;
   const changes = Object.keys(artifacts)
     .sort()
@@ -152,7 +147,7 @@ export async function runUpgrade({ args, cwd, version }) {
     return 0;
   }
   if (values[CLI_OPTIONS.PLAN] && values[CLI_OPTIONS.YES])
-    throw new Error(ERROR_MESSAGES.PLAN_OR_YES);
+    throw new Error("Choose either --plan or --yes");
   const pin =
     values[CLI_OPTIONS.REVISION] === undefined
       ? undefined

@@ -14,7 +14,6 @@ import { assertDefaultBranchCurrent, missingGreenMessage } from "./freshness.mjs
 import {
   availableSlots,
   assertAcyclic,
-  defaultMaxReady,
   dependencyComplete,
   issueDigest,
   loopDecision,
@@ -27,16 +26,16 @@ import {
 } from "./policy.mjs";
 import {
   DECISION_ACTIONS,
+  DEFAULT_MAX_READY,
   DEFAULT_REVIEW_BODY,
-  ERROR_MESSAGES,
   GITHUB_STATES,
   ORCHESTRATOR_COMMANDS,
   REVIEW_STATES,
   REVIEW_VERDICT_STATES,
-  WRITE_PERMISSIONS,
   SETUP_DIRECTORIES,
   STATUS_CHECKS,
   TDD_STAGES,
+  WRITE_PERMISSIONS,
 } from "./constants.mjs";
 import { issueBranch, issueDirectory, worktreesDirectory } from "./naming.mjs";
 
@@ -67,11 +66,7 @@ const closingIssues = (pr) => [
  * @returns {boolean} Whether the value is a full commit SHA.
  */
 const exactHead = (head) => typeof head === "string" && /^[a-f0-9]{40}$/.test(head);
-/**
- * Builds the branch name for a claimed issue.
- * @param {number} issue - The issue number.
- * @returns {string} The issue branch name.
- */
+
 /**
  * Normalizes dependency references for set comparison.
  * @param {string[]} refs - The repository issue references.
@@ -798,7 +793,7 @@ export class LocalOrchestrator {
           item.content?.__typename !== "PullRequest" &&
           item.status === this.config.statuses.ready,
       ).length;
-      const maxReady = this.config.maxReady ?? defaultMaxReady;
+      const maxReady = this.config.maxReady ?? DEFAULT_MAX_READY;
       if (readyCount >= maxReady)
         throw new Error(`The Ready capacity is exhausted at ${maxReady} stories (maxReady)`);
     }
@@ -1232,7 +1227,7 @@ export class LocalOrchestrator {
       throw new Error("Conflicting local and legacy review histories require human reconciliation");
     const history = state.reviews || state.history || [];
     if (history.length >= this.config.maxReviewRounds)
-      throw new Error(ERROR_MESSAGES.REVIEW_ROUNDS_EXHAUSTED);
+      throw new Error("Ten review rounds exhausted");
     const decision = loopDecision(history, this.config);
     if (decision.action === DECISION_ACTIONS.PAUSE) throw new Error(decision.reason);
     return history;
@@ -1650,7 +1645,7 @@ export class LocalOrchestrator {
       throw new Error("Conflicting local and legacy review histories require human reconciliation");
     const history = state.reviews || state.history || [];
     if (history.length >= this.config.maxReviewRounds)
-      throw new Error(ERROR_MESSAGES.REVIEW_ROUNDS_EXHAUSTED);
+      throw new Error("Ten review rounds exhausted");
     if (history.some((entry) => entry.head === data.head))
       throw new Error("This PR head was already reviewed");
     if (data.round !== history.length + 1)
