@@ -331,3 +331,79 @@ for (const module of ["scripts/bootstrap.mjs", "scripts/setup.mjs"]) {
     );
   });
 }
+
+const commandGroups = {
+  ORCHESTRATOR_COMMANDS: {
+    module: "scripts/orchestrator.mjs",
+    commands: {
+      START: "start",
+      READY: "ready",
+      RESCOPE: "rescope",
+      CLAIM: "claim",
+      WORKTREE: "worktree",
+      WORKER: "worker",
+      VERIFY: "verify",
+      HANDOFF: "handoff",
+      NEXT: "next",
+      READY_PR: "ready-pr",
+      RESUME_REVIEW: "resume-review",
+      REVIEW: "review",
+      SYNC: "sync",
+      STATUS: "status",
+    },
+  },
+  GITHUB_COMMANDS: {
+    module: "scripts/github.mjs",
+    commands: { PUSH: "push", PR: "pr", CHECKS: "checks" },
+  },
+};
+
+/**
+ * Blanks the argument arrays passed to `command("git", [...])`, whose tokens are Git
+ * subcommands rather than CLI task names.
+ * @param {string} source Comment-stripped module source.
+ * @returns {string} Source without Git argument arrays.
+ */
+function withoutGitArguments(source) {
+  let result = source;
+  for (const call of source.matchAll(/command\(\s*(["'`])git\1\s*,\s*\[/g)) {
+    const open = call.index + call[0].length - 1;
+    let depth = 0;
+    let close = open;
+    for (; close < source.length; close++) {
+      if (source[close] === "[") depth++;
+      else if (source[close] === "]" && --depth === 0) break;
+    }
+    result = result.slice(0, open) + " ".repeat(close - open + 1) + result.slice(close + 1);
+  }
+  return result;
+}
+
+for (const [groupName, { module, commands }] of Object.entries(commandGroups)) {
+  test(`constants module exports ${groupName} with every ${module} task name`, async () => {
+    const constants = await loadConstantsModule();
+    const group = constants[groupName];
+    assertPublicEqual(typeof group, "object", `${groupName} must be an object`);
+    for (const [key, value] of Object.entries(commands))
+      assertPublicEqual(group?.[key], value, `${groupName}.${key} value`);
+  });
+
+  test(`${module} names every task through ${groupName} instead of a string literal`, async () => {
+    const source = withoutGitArguments(await readScriptModule(module));
+    const offenders = Object.values(commands).filter((value) =>
+      countStandaloneLiteral(source, value),
+    );
+    assertPublicEqual(offenders.length, 0, `${module} task name literals: ${offenders.join(", ")}`);
+  });
+}
+
+for (const module of ["scripts/orchestrator.mjs", "scripts/github.mjs"]) {
+  test(`${module} names every parseArgs option through a constant`, async () => {
+    const keys = literalParseArgsOptionKeys(await readScriptModule(module));
+    assertPublicEqual(
+      keys.length,
+      0,
+      `${module} literal parseArgs option keys: ${keys.join(", ")}`,
+    );
+  });
+}
