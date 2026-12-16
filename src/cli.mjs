@@ -11,6 +11,7 @@ import { installGlobal } from "./installation-revision.mjs";
 import { setupError, setupWarning } from "../scripts/lib/bootstrap.mjs";
 import { runUpgrade } from "./upgrade.mjs";
 import { runMigration } from "./migration.mjs";
+import { updateNotice } from "../scripts/lib/update-notice.mjs";
 import { installerWorkflow, validateInstallation } from "./installation-record.mjs";
 import { verifyInstallationMerge } from "./installation-merge.mjs";
 import { bootstrapMain } from "../scripts/bootstrap.mjs";
@@ -24,6 +25,9 @@ const version =
   typeof GRAIT_VERSION === "string"
     ? GRAIT_VERSION
     : JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
+
+/** Pending update notice lookup, started once the target directory is known. */
+let pendingUpdateNotice = Promise.resolve(null);
 
 /**
  * Runs the command-line entry point and reports failures.
@@ -54,6 +58,7 @@ async function main(args = process.argv.slice(2)) {
     cwd = args.shift().slice("--cwd=".length);
     if (!cwd) throw new Error("Provide --cwd PATH");
   }
+  pendingUpdateNotice = updateNotice({ version, cwd });
   if (!args.length || (args.length === 1 && ["--help", "-h"].includes(args[0]))) {
     console.log(
       `GRAIT ${version}\n\nUsage: grait [--cwd PATH] COMMAND [OPTIONS]\n\nCommands:\n  install-global   Install the selected Git package into the global npm prefix\n  init             Preview and install a pinned GRAIT workflow\n  activate         Enable an installed workflow after human merge\n  validate         Validate installed project artifacts\n  upgrade          Preview and apply a pinned workflow upgrade\n  migrate          Migrate a configured GRAIT template repository\n  orchestrator     Coordinate the local Project workflow\n  github           Publish through the configured writer identity\n\nOptions:\n  --cwd PATH       Select a target Git repository or subdirectory\n  --help, -h       Show this help\n  --version, -v    Show the installed package version`,
@@ -82,4 +87,6 @@ if (isEntrypoint(import.meta.url)) {
     process.exitCode =
       error.code === "SETUP_INTERRUPTED" ? 130 : error.code === "RULESET_SETUP_PENDING" ? 2 : 1;
   }
+  const notice = await pendingUpdateNotice;
+  if (notice) process.stderr.write(`\n${notice}\n`);
 }
