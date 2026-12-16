@@ -29,6 +29,14 @@ const baseConfig = JSON.parse(await readFile(resolve(sourceRoot, "workflow.confi
 const repo = "acme/service";
 const head = "a".repeat(40);
 
+/** Answers default-branch lookups with one matching revision and delegates other Git reads. */
+async function currentDefaultBranchGit(program, args, options) {
+  if (args.includes("fetch")) return { stdout: "", stderr: "", code: 0 };
+  if (args.includes("rev-parse") && args.some((arg) => /FETCH_HEAD|refs\/heads\//.test(arg)))
+    return { stdout: `${"c".repeat(40)}\n`, stderr: "", code: 0 };
+  return command(program, args, options);
+}
+
 function fixture({
   store,
   ci,
@@ -230,8 +238,8 @@ function fixture({
       return response;
     },
   };
-  const newOrchestrator = (orchestratorStore = store) =>
-    new LocalOrchestrator({
+  const newOrchestrator = (orchestratorStore = store) => {
+    const orchestrator = new LocalOrchestrator({
       api,
       reviewerApi,
       project,
@@ -243,6 +251,12 @@ function fixture({
       config,
       store: orchestratorStore,
     });
+    // Keep reviews offline: unless a test supplies Git, the default branch is current.
+    const review = orchestrator.review.bind(orchestrator);
+    orchestrator.review = (number, data, options = {}) =>
+      review(number, data, { git: currentDefaultBranchGit, ...options });
+    return orchestrator;
+  };
   const assessment = (overrides = {}) => ({
     version: 1,
     issue: 1,
@@ -2662,3 +2676,137 @@ test("review recovery proceeds when the local default branch matches the remote"
   assert.equal(result.action, "review");
   assert.equal(result.head, f.candidate);
 });
+
+/** Creates a coordinator checkout whose local default branch may differ from its remote. */
+async function coordinatorCheckout(t, mode) {
+  const directory = await mkdtemp(join(tmpdir(), "grait-review-delegation-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const remote = join(directory, "remote");
+  const root = join(directory, "checkout");
+  const gitIn = (cwd, ...args) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=T",
+        "-c",
+        "user.email=t@example.test",
+        "-c",
+        "commit.gpgsign=false",
+        ...args,
+      ],
+      { cwd, encoding: "utf8" },
+    ).trim();
+  const commitIn = async (cwd, name) => {
+    await writeFile(join(cwd, name), `${name}\n`);
+    gitIn(cwd, "add", name);
+    gitIn(cwd, "commit", "-q", "-m", name);
+    return gitIn(cwd, "rev-parse", "HEAD");
+  };
+  await mkdir(remote);
+  gitIn(remote, "init", "-q", "--initial-branch=main");
+  await commitIn(remote, "base.md");
+  gitIn(directory, "clone", "-q", remote, root);
+  if (mode === "diverged") await commitIn(root, "local-only.md");
+  if (mode !== "equal") await commitIn(remote, "remote-only.md");
+  const git = (program, args, options) =>
+    command(
+      program,
+      args.map((arg) => (arg === `https://github.com/${repo}.git` ? remote : arg)),
+      { cwd: root, ...options },
+    );
+  return {
+    root,
+    git,
+    localTip: gitIn(root, "rev-parse", "refs/heads/main"),
+    remoteTip: gitIn(remote, "rev-parse", "refs/heads/main"),
+  };
+}
+
+for (const [mode, description] of [
+  ["behind", "is behind"],
+  ["diverged", "has diverged from"],
+]) {
+  test(`ordinary review refuses before any write when the local default branch ${description} the remote`, async (t) => {
+    const f = fixture();
+    const { root, git, localTip, remoteTip } = await coordinatorCheckout(t, mode);
+    assert.notEqual(localTip, remoteTip);
+    const refusal = await f
+      .newOrchestrator()
+      .review(7, f.review(), { root, git })
+      .then(
+        () => "",
+        (error) => error.message,
+      );
+    assert.ok(refusal, "Review must refuse an outdated default branch");
+    assert.ok(refusal.includes(localTip), `local SHA in ${refusal}`);
+    assert.ok(refusal.includes(remoteTip), `remote SHA in ${refusal}`);
+    assert.equal(f.publishedReviews.length, 0);
+    assert.equal(f.comments.size, 0, "No ledger state is recorded");
+    assert.ok(!f.requests.some(({ method }) => method && method !== "GET"));
+  });
+}
+
+test("ordinary review publishes when the local default branch matches the remote", async (t) => {
+  const f = fixture();
+  const { root, git } = await coordinatorCheckout(t, "equal");
+  await f.newOrchestrator().review(7, f.review(), { root, git });
+  assert.equal(f.publishedReviews.length, 1);
+});
+
+test("review recovery checks the default branch with the writer token so private adopters can fetch", async (t) => {
+  const f = await reviewRecoveryFixture(t, "docs");
+  f.api.token = "synthetic-writer-token";
+  const fetches = [];
+  const git = (program, args, options) => {
+    // A private repository answers only the token-scoped credential helper.
+    if (args.includes("fetch") && args.includes(`https://github.com/${repo}.git`)) {
+      fetches.push(args);
+      const reset = args.indexOf("credential.helper=");
+      const helper = args.indexOf("credential.helper=!gh auth git-credential");
+      const authorized =
+        reset !== -1 &&
+        helper > reset &&
+        helper < args.indexOf("fetch") &&
+        options?.env?.GH_TOKEN === f.api.token;
+      if (!authorized)
+        return Promise.reject(new Error("Synthetic private repository: auth failed"));
+    }
+    return f.git(program, args, options);
+  };
+  const outcome = await f
+    .newOrchestrator()
+    .resumeReview(7, { root: f.root, git, verify: verifyCommits })
+    .then(
+      (result) => result.action,
+      () => "refused",
+    );
+  assert.ok(fetches.length, "The remote default branch is fetched");
+  assert.equal(outcome, "review");
+  assert.ok(
+    !fetches.flat().some((arg) => arg.includes(f.api.token)),
+    "The token stays out of argv",
+  );
+});
+
+for (const [phase, owner] of [
+  ["implementation", "implementer"],
+  ["tests", "tester"],
+]) {
+  test(`review omits resume-review guidance while the recorded ${owner} handoff is unfinished`, async (t) => {
+    const f = await reviewRecoveryFixture(t, "docs");
+    const state = await f.ledger(1);
+    seedState(f, 1, { ...state, tdd: { ...state.tdd, phase, owner } });
+    const refusal = await f
+      .newOrchestrator()
+      .review(7, f.review({ head: f.candidate, round: 2 }), { root: f.root, git: f.git })
+      .then(
+        () => "",
+        (error) => error.message,
+      );
+    assert.match(refusal, /Current-head Green evidence is required/);
+    assert.doesNotMatch(refusal, /resume-review/);
+    assert.doesNotMatch(refusal, /recorded Green [a-f0-9]{40}/);
+    assert.equal(f.publishedReviews.length, 1);
+  });
+}

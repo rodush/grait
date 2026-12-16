@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -431,4 +432,427 @@ test("an unknown running revision does not excuse an older version or a known re
       false,
       JSON.stringify(running),
     );
+});
+
+const sourceVersion = JSON.parse(await readFile(join(sourceRoot, "package.json"), "utf8")).version;
+const sourceManifest = (version) => JSON.stringify({ type: "module", version });
+
+/**
+ * Creates a rodush/grait-like remote and a checkout of it that runs its own copied scripts.
+ * The source repository URL resolves to the local remote, so no test reaches the network.
+ */
+async function sourceCheckout(t) {
+  const directory = await scratch(t);
+  const remote = join(directory, "remote");
+  const root = join(directory, "checkout");
+  await mkdir(remote);
+  await initRepository(remote);
+  await cp(join(sourceRoot, "scripts"), join(remote, "scripts"), { recursive: true });
+  await writeFile(join(remote, "package.json"), sourceManifest(sourceVersion));
+  await writeFile(
+    join(remote, "workflow.config.json"),
+    JSON.stringify({ controllerRepository: "rodush/grait" }),
+  );
+  git(remote, "add", "--all");
+  git(remote, "commit", "-m", "Source main");
+  git(directory, "clone", "--quiet", remote, root);
+  git(root, "config", "user.name", "Freshness Test");
+  git(root, "config", "user.email", "freshness@example.test");
+  git(root, "config", "commit.gpgsign", "false");
+  git(root, "remote", "set-url", "origin", sourceRemoteUrl);
+  const { gateCliFreshness } = await import(
+    pathToFileURL(join(root, "scripts/lib/freshness.mjs")).href
+  );
+  const run = (program, args, options) =>
+    command(
+      program,
+      args.map((arg) => (arg === sourceRemoteUrl ? remote : arg)),
+      options,
+    );
+  t.mock.method(console, "error", () => {});
+  const gate = (commandName) => gateCliFreshness(commandName, { root, git: run });
+  return { remote, root, gate };
+}
+
+const storyCommands = ["github push", "github pr", "orchestrator next", "orchestrator review"];
+
+test("a same-version story branch ahead of the source default branch passes the freshness gate", async (t) => {
+  const f = await sourceCheckout(t);
+  git(f.root, "switch", "--quiet", "-c", "agent/issue-7");
+  await commitFile(f.root, "docs/story.md", "story work\n");
+  await commitFile(f.root, "docs/more.md", "more story work\n");
+  for (const commandName of storyCommands)
+    await assert.doesNotReject(() => f.gate(commandName), commandName);
+});
+
+test("a same-version story branch containing a merged source default-branch tip passes the freshness gate", async (t) => {
+  const f = await sourceCheckout(t);
+  git(f.root, "switch", "--quiet", "-c", "agent/issue-7");
+  await commitFile(f.root, "docs/story.md", "story work\n");
+  await commitFile(f.remote, "docs/main.md", "main moved\n");
+  git(f.root, "fetch", "--quiet", f.remote, "main");
+  git(f.root, "merge", "--quiet", "--no-edit", "FETCH_HEAD");
+  for (const commandName of storyCommands)
+    await assert.doesNotReject(() => f.gate(commandName), commandName);
+});
+
+test("a source checkout equal to the default-branch tip passes the freshness gate", async (t) => {
+  const f = await sourceCheckout(t);
+  await assert.doesNotReject(() => f.gate("github push"));
+});
+
+test("a same-version source checkout behind the default-branch tip stays refused", async (t) => {
+  const f = await sourceCheckout(t);
+  const tip = await commitFile(f.remote, "docs/main.md", "main moved\n");
+  for (const commandName of storyCommands)
+    await assert.rejects(
+      () => f.gate(commandName),
+      (error) => error.message.includes(tip),
+      commandName,
+    );
+});
+
+test("a same-version story branch lacking the source default-branch tip stays refused", async (t) => {
+  const f = await sourceCheckout(t);
+  git(f.root, "switch", "--quiet", "-c", "agent/issue-7");
+  await commitFile(f.root, "docs/story.md", "story work\n");
+  const tip = await commitFile(f.remote, "docs/main.md", "main moved\n");
+  for (const commandName of storyCommands)
+    await assert.rejects(
+      () => f.gate(commandName),
+      (error) => error.message.includes(tip),
+      commandName,
+    );
+});
+
+/** Loads the gate as a packaged runtime outside any checkout, aimed at the given target repository. */
+async function packagedGate(t, targetRepository) {
+  const directory = await scratch(t);
+  const remote = join(directory, "remote");
+  const root = join(directory, "target");
+  const installed = join(directory, "package");
+  await mkdir(remote);
+  await mkdir(root);
+  await initRepository(remote);
+  await commitFile(remote, "package.json", sourceManifest("99.0.0"));
+  await initRepository(root);
+  await commitFile(
+    root,
+    "workflow.config.json",
+    JSON.stringify({ controllerRepository: targetRepository }),
+  );
+  git(root, "remote", "add", "origin", `https://github.com/${targetRepository}.git`);
+  await cp(join(sourceRoot, "scripts"), join(installed, "dist"), { recursive: true });
+  for (const path of ["package.json", "dist/package.json"])
+    await writeFile(join(installed, path), sourceManifest(sourceVersion));
+  globalThis.GRAIT_BUNDLED = true;
+  let gateCliFreshness;
+  try {
+    ({ gateCliFreshness } = await import(
+      pathToFileURL(join(installed, "dist/lib/freshness.mjs")).href
+    ));
+  } finally {
+    delete globalThis.GRAIT_BUNDLED;
+  }
+  const run = (program, args, options) =>
+    command(
+      program,
+      args.map((arg) => (arg === sourceRemoteUrl ? remote : arg)),
+      options,
+    );
+  const warnings = [];
+  t.mock.method(console, "error", (...args) => warnings.push(args.join(" ")));
+  const gate = (commandName) => gateCliFreshness(commandName, { root, git: run });
+  return { gate, warnings };
+}
+
+test("a packaged CLI older than the source default branch refuses state-changing commands in rodush/grait", async (t) => {
+  const { gate } = await packagedGate(t, "rodush/grait");
+  for (const commandName of stateChanging)
+    await assert.rejects(
+      () => gate(commandName),
+      (error) => {
+        assert.ok(error.message.includes(sourceVersion), `${commandName}: running version`);
+        assert.match(error.message, /99\.0\.0/, `${commandName}: required version`);
+        assert.match(error.message, /npm run (orchestrator|github) --/, commandName);
+        return true;
+      },
+      commandName,
+    );
+});
+
+test("a packaged CLI older than the source default branch warns for read-only commands in rodush/grait", async (t) => {
+  const { gate, warnings } = await packagedGate(t, "rodush/grait");
+  for (const commandName of readOnly) await gate(commandName);
+  assert.equal(warnings.length, readOnly.length);
+  for (const warning of warnings) assert.match(warning, /99\.0\.0/);
+});
+
+test("a packaged CLI stays ungated in an unrelated repository without an installation pin", async (t) => {
+  const { gate, warnings } = await packagedGate(t, repo);
+  for (const commandName of [...stateChanging, ...readOnly])
+    await assert.doesNotReject(() => gate(commandName), commandName);
+  assert.deepEqual(warnings, []);
+});
+
+test("the outdated-CLI refusal for a pinned adopter names a command that install-global accepts", async (t) => {
+  const root = await adopter(t, { version: "99.0.0", revision: revisionB });
+  const result = runCli("orchestrator.mjs", ["claim", "--issue", "1"], root);
+  assert.notEqual(result.status, 0);
+  assert.doesNotMatch(result.stderr, /install-global\s+--revision/);
+  assert.match(
+    result.stderr,
+    /npm exec --yes --ignore-scripts --package=["']?@rodush\/grait@99\.0\.0["']? -- grait install-global/,
+  );
+});
+
+for (const [name, args] of [
+  ["ready", ["--issue", "1", "--file", "missing.json"]],
+  ["rescope", ["--issue", "1", "--file", "missing.json"]],
+  ["worktree", ["--issue", "1"]],
+  ["worker", ["--issue", "1", "--role", "test"]],
+  ["verify", ["--issue", "1", "--phase", "green"]],
+  ["handoff", ["--issue", "1", "--reason", "Correction"]],
+]) {
+  test(`orchestrator ${name} refuses an outdated CLI before reading configuration or calling GitHub`, async (t) => {
+    const root = await adopter(t, { version: "99.0.0", revision: revisionB });
+    const result = runCli("orchestrator.mjs", [name, ...args], root);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /99\.0\.0/);
+    assert.ok(result.stderr.includes(revisionB));
+    assert.doesNotMatch(result.stderr, /workflow\.config\.json/);
+  });
+}
+
+test("the public default-branch lookup disables credential helpers", async (t) => {
+  const directory = await scratch(t);
+  const remote = join(directory, "remote");
+  const root = join(directory, "checkout");
+  await mkdir(remote);
+  await mkdir(root);
+  await initRepository(remote);
+  await initRepository(root);
+  await commitFile(remote, "package.json", sourceManifest("0.12.0"));
+  const fetches = [];
+  const run = localRemote(root, remote);
+  await exported("trustedDefaultBranchCli")({
+    root,
+    repo,
+    defaultBranch: "main",
+    git: (program, args, options) => {
+      if (args.includes("fetch")) fetches.push({ args, env: options?.env });
+      return run(program, args, options);
+    },
+  });
+  assert.ok(fetches.length, "The lookup fetches the default branch");
+  for (const { args, env } of fetches) {
+    const options = args.slice(0, args.indexOf("fetch"));
+    assert.ok(
+      options.some((arg, index) => arg === "credential.helper=" && options[index - 1] === "-c"),
+      "The fetch resets credential helpers",
+    );
+    assert.ok(
+      !options.some((arg) => /^credential\.helper=.+/.test(arg)),
+      "No helper is configured for the public fetch",
+    );
+    for (const name of ["GH_TOKEN", "GITHUB_TOKEN"]) assert.ok(!env?.[name], name);
+  }
+});
+
+test("a failed default-branch lookup names the repository and branch", async (t) => {
+  const root = await scratch(t);
+  await initRepository(root);
+  await assert.rejects(
+    () =>
+      exported("assertDefaultBranchCurrent")({
+        root,
+        repo,
+        defaultBranch: "trunk",
+        git: localRemote(root, join(root, "does-not-exist")),
+      }),
+    (error) => {
+      assert.ok(error.message.includes(repo), "repository");
+      assert.match(error.message, /\btrunk\b/, "branch");
+      return true;
+    },
+  );
+});
+
+test("stale-Green guidance omits resume-review when the head equals the recorded head", async (t) => {
+  const f = await branchFixture(t);
+  const message = await exported("missingGreenMessage")({
+    root: f.root,
+    git: localRemote(f.root, f.remote),
+    pr: 115,
+    recordedHead: f.base,
+    head: f.base,
+  });
+  assert.match(message, /Current-head Green evidence is required/);
+  assert.doesNotMatch(message, /resume-review/);
+  assert.doesNotMatch(message, /advanced past/);
+});
+
+test("the default-branch update command targets the default branch when another branch is checked out", async (t) => {
+  const f = await branchFixture(t);
+  git(f.root, "switch", "--quiet", "-c", "agent/issue-7");
+  const ahead = await commitFile(f.remote, "docs.md", "new\n");
+  await assert.rejects(f.check, (error) => {
+    assert.ok(error.message.includes(f.base), "local SHA");
+    assert.ok(error.message.includes(ahead), "remote SHA");
+    assert.match(
+      error.message,
+      /\bgit (?:switch|checkout) main\b|\bmain:main\b/,
+      "The command switches to main or updates it by refspec",
+    );
+    return true;
+  });
+});
+
+test("a missing local default branch is refused with the remote SHA and a command", async (t) => {
+  const f = await branchFixture(t);
+  git(f.root, "switch", "--quiet", "-c", "agent/issue-7");
+  git(f.root, "branch", "--quiet", "-D", "main");
+  await assert.rejects(f.check, (error) => {
+    assert.ok(error.message.includes(f.base), "remote SHA");
+    assert.match(error.message, /\bgit (fetch|switch|checkout|branch)\b/);
+    assert.match(error.message, /\bmain\b/);
+    return true;
+  });
+});
+
+// `next` runs against a real checkout; only the GitHub context, ledger, and freshness gate are substituted.
+const nextKey = "grait.freshness.next-context";
+
+async function loadNextCommand() {
+  const cli = pathToFileURL(join(sourceRoot, "scripts/orchestrator.mjs"));
+  const library = (name) => pathToFileURL(join(sourceRoot, "scripts/lib", name)).href;
+  const stubs = {
+    "./lib/local-context.mjs": `export const localContext = async () => globalThis[Symbol.for("${nextKey}")].context;`,
+    "./lib/freshness.mjs": `export * from ${JSON.stringify(library("freshness.mjs"))};
+export const gateCliFreshness = async () => {};`,
+    "./lib/orchestrator.mjs": `export { hasCurrentGreen } from ${JSON.stringify(library("orchestrator.mjs"))};
+export class LocalOrchestrator {
+  constructor() { return globalThis[Symbol.for("${nextKey}")].orchestrator; }
+}`,
+  };
+  const hook = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (context.parentURL === cli.href && Object.hasOwn(stubs, specifier))
+        return {
+          shortCircuit: true,
+          url: `data:text/javascript,${encodeURIComponent(stubs[specifier])}`,
+        };
+      return nextResolve(specifier, context);
+    },
+  });
+  try {
+    return (await import(cli)).orchestratorMain;
+  } finally {
+    hook.deregister();
+  }
+}
+
+async function nextRefusal(t, shape) {
+  const directory = await scratch(t);
+  const remote = join(directory, "remote");
+  const root = join(directory, "checkout");
+  const branch = "agent/issue-1";
+  await mkdir(remote);
+  await initRepository(remote);
+  git(remote, "config", "uploadpack.allowAnySHA1InWant", "true");
+  const base = await commitFile(remote, "README.md", "base\n");
+  git(remote, "switch", "--quiet", "-c", branch);
+  const green = await commitFile(remote, "green.md", "green\n");
+  git(directory, "clone", "--quiet", "--branch", branch, remote, root);
+  // Every fetch of the repository URL or of origin stays on disk.
+  git(root, "remote", "set-url", "origin", remoteUrl);
+  git(root, "config", `url.${remote}.insteadOf`, remoteUrl);
+  if (shape === "update-branch") {
+    git(remote, "switch", "--quiet", "main");
+    await commitFile(remote, "main.md", "main moved\n");
+    git(remote, "switch", "--quiet", branch);
+    git(remote, "merge", "--quiet", "--no-edit", "main");
+  } else {
+    git(remote, "reset", "--quiet", "--hard", base);
+    await commitFile(remote, "rewritten.md", "rewritten\n");
+  }
+  const remoteHead = git(remote, "rev-parse", "HEAD");
+  git(remote, "update-ref", "refs/pull/7/head", remoteHead);
+  const state = {
+    tdd: { issue: 1, branch, head: green, phase: "review", owner: null, evidence: ["green"] },
+  };
+  const saved = [];
+  const workflowConfig = JSON.parse(
+    await readFile(join(sourceRoot, "workflow.config.json"), "utf8"),
+  );
+  globalThis[Symbol.for(nextKey)] = {
+    orchestrator: {
+      claim: async () => ({ issue: 1, branch }),
+      ledger: {
+        load: async (number) => ({ state: number === 1 ? state : {} }),
+        save: async (number) => saved.push(number),
+      },
+      githubReviewAllowsFix: async () => false,
+    },
+    context: {
+      repo,
+      config: {
+        ...workflowConfig,
+        allowedWritePaths: ["tests/**", "src/**"],
+        protectedPaths: [],
+        tdd: {
+          ...workflowConfig.tdd,
+          testPaths: undefined,
+          testPatterns: ["tests/*.test.mjs"],
+          implementationPaths: ["src/**"],
+          runner: { command: [process.execPath, "{nodeAdapter}", "{testFiles}"] },
+        },
+      },
+      api: {
+        token: "synthetic-writer-token",
+        async request(path) {
+          if (path === `repos/${repo}`) return { full_name: repo, default_branch: "main" };
+          assert.equal(path, `repos/${repo}/pulls/7`);
+          return {
+            number: 7,
+            body: "Closes #1",
+            head: { sha: remoteHead, ref: branch, repo: { full_name: repo } },
+          };
+        },
+      },
+      store: { release() {} },
+    },
+  };
+  const orchestratorMain = await loadNextCommand();
+  const cwd = process.cwd();
+  const argv = process.argv;
+  process.chdir(root);
+  process.argv = [process.execPath, "orchestrator.mjs", "next", "--issue", "1", "--pr", "7"];
+  let message;
+  try {
+    message = await orchestratorMain().then(
+      () => "",
+      (error) => error.message,
+    );
+  } finally {
+    process.argv = argv;
+    process.chdir(cwd);
+    delete globalThis[Symbol.for(nextKey)];
+  }
+  assert.ok(message, "next must refuse");
+  assert.equal(git(root, "rev-parse", "HEAD"), green);
+  assert.equal(state.tdd.head, green);
+  assert.deepEqual(saved, []);
+  return { message, green };
+}
+
+test("next points to resume-review when only the remote PR head advanced past recorded Green", async (t) => {
+  const { message, green } = await nextRefusal(t, "update-branch");
+  assert.ok(message.includes("grait orchestrator resume-review --pr 7"), message);
+  assert.ok(message.includes(green), message);
+});
+
+test("next omits resume-review when the remote PR head does not descend from recorded Green", async (t) => {
+  const { message } = await nextRefusal(t, "rewritten");
+  assert.doesNotMatch(message, /resume-review/);
 });
