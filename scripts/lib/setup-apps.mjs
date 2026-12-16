@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import { randomBytes, sign, timingSafeEqual } from "node:crypto";
+import { ROLES } from "./constants.mjs";
 
 export const appRoles = {
   writer: {
@@ -28,7 +29,7 @@ export function rolePermissions(role, organizationProject = false) {
   if (!definition) throw new Error("Unsupported setup App role");
   return {
     ...definition.permissions,
-    ...(role === "writer" && organizationProject ? { organization_projects: "write" } : {}),
+    ...(role === ROLES.WRITER && organizationProject ? { organization_projects: "write" } : {}),
   };
 }
 

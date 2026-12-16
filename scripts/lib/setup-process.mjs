@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline/promises";
+import { ENGINES, SUPPORTED_ENGINES } from "./constants.mjs";
 
 /**
  * Runs a child process with bounded output and execution time.
@@ -142,31 +143,31 @@ export function withoutCredentials(environment = process.env) {
  * @returns {Promise<void>} Resolves after checking the harness or completing sign-in.
  */
 export async function requireSubscription(harness, { login = false } = {}) {
-  if (!["codex", "claude", "copilot"].includes(harness))
+  if (!SUPPORTED_ENGINES.includes(harness))
     throw new Error("Choose Codex, Claude Code, or GitHub Copilot CLI");
-  if (harness === "copilot") {
+  if (harness === ENGINES.COPILOT) {
     // Copilot exposes native OAuth login, but no documented auth-status command.
     // Its interactive client owns account/plan validation; a version is not proof
     // of entitlement and no model request is made to probe one here.
-    await command("copilot", ["--version"], { env: withoutCredentials() });
+    await command(ENGINES.COPILOT, ["--version"], { env: withoutCredentials() });
     if (login)
-      await command("copilot", ["login"], { interactive: true, env: withoutCredentials() });
+      await command(ENGINES.COPILOT, ["login"], { interactive: true, env: withoutCredentials() });
     return;
   }
-  const statusArgs = harness === "codex" ? ["login", "status"] : ["auth", "status"];
+  const statusArgs = harness === ENGINES.CODEX ? ["login", "status"] : ["auth", "status"];
   let status = await command(harness, statusArgs, {
     allowFailure: true,
     env: withoutCredentials(),
   });
   if (status.code !== 0 && login) {
-    await command(harness, harness === "codex" ? ["login"] : ["auth", "login"], {
+    await command(harness, harness === ENGINES.CODEX ? ["login"] : ["auth", "login"], {
       interactive: true,
       env: withoutCredentials(),
     });
     status = await command(harness, statusArgs, { allowFailure: true, env: withoutCredentials() });
   }
   let subscription = false;
-  if (harness === "codex")
+  if (harness === ENGINES.CODEX)
     subscription = /logged in using ChatGPT/i.test(status.stdout + status.stderr);
   else {
     try {

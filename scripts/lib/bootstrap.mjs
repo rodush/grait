@@ -7,6 +7,7 @@ import {
   releaseTagPolicy,
   releaseTagRulesetName,
 } from "./rulesets.mjs";
+import { STATUS_CHECKS } from "./constants.mjs";
 
 const legacyValidationCheckName = "Template validation";
 export const configurationValidationCheckName = "GRAIT configuration validation";
@@ -94,7 +95,7 @@ export function repositoryRules(
             required_status_checks: [
               { context: validationCheckName, integration_id: actionsAppId },
               {
-                context: "Agent review",
+                context: STATUS_CHECKS.AGENT_REVIEW,
                 ...(statusAppId ? { integration_id: Number(statusAppId) } : {}),
               },
             ],

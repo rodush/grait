@@ -4,6 +4,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { issueDigest } from "./policy.mjs";
 import { command } from "./setup-process.mjs";
 import { testerWritePatterns } from "./tdd.mjs";
+import { ROLES, TDD_STAGES } from "./constants.mjs";
 
 const inlineIssueLimit = 12_000;
 const promptLimit = 64 * 1024;
@@ -33,7 +34,7 @@ export function workerHandoff({ assignment, config, issue, state, skill }, snaps
   const { repo, role, branch, head, digest, worktree } = assignment;
   const { tdd, triage, fixPR } = state;
   const tester = role === "test";
-  const owner = tester ? "tester" : "implementer";
+  const owner = tester ? ROLES.TESTER : ROLES.IMPLEMENTER;
   const number = assignment.issue;
   if (digest !== state.triagedDigest || digest !== issueDigest(issue))
     throw new Error("Worker handoff requires the current accepted issue digest");
@@ -75,7 +76,7 @@ export function workerHandoff({ assignment, config, issue, state, skill }, snaps
     if (!tester) {
       const evidence = tdd.evidence?.at(-1);
       if (
-        tdd.phase !== "implementation" ||
+        tdd.phase !== TDD_STAGES.IMPLEMENTATION ||
         tdd.redHead !== head ||
         !/^[a-f0-9]{64}$/.test(evidence || "") ||
         !tdd.expectedFailures?.length

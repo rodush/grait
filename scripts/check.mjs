@@ -4,6 +4,7 @@ import { parse } from "yaml";
 import { parse as parseToml } from "smol-toml";
 import { conventionalTitle, validateConfig } from "./lib/policy.mjs";
 import { renderCodexConfig } from "./lib/harnesses.mjs";
+import { WORKFLOW_CONFIG_FILE } from "./lib/constants.mjs";
 
 const failures = [];
 /**
@@ -15,7 +16,7 @@ const failures = [];
 const assert = (condition, message) => {
   if (!condition) failures.push(message);
 };
-const config = validateConfig(JSON.parse(await readFile("workflow.config.json", "utf8")));
+const config = validateConfig(JSON.parse(await readFile(WORKFLOW_CONFIG_FILE, "utf8")));
 const npmrc = await readFile(".npmrc", "utf8");
 assert(/^min-release-age=3$/m.test(npmrc), "npm packages must mature for at least three days");
 assert(/^engine-strict=true$/m.test(npmrc), "npm must enforce engine support for the age gate");

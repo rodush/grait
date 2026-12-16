@@ -20,6 +20,7 @@ import {
 import { gateCliFreshness, missingGreenMessage } from "./lib/freshness.mjs";
 import { reviewGit } from "./lib/review-recovery.mjs";
 import { assertApplicationRunner, selectTestFiles, verifyCommits } from "./lib/verification.mjs";
+import { ENGINES, ORCHESTRATOR_COMMANDS, ROLES, TDD_STAGES } from "./lib/constants.mjs";
 
 /**
  * Resolves the canonical path for the requested skill.
@@ -77,7 +78,7 @@ export async function orchestratorMain() {
       "next",
       "ready-pr",
       "review",
-      "resume-review",
+      ORCHESTRATOR_COMMANDS.RESUME_REVIEW,
       "sync",
       "status",
     ].includes(task)
@@ -85,7 +86,7 @@ export async function orchestratorMain() {
     throw new Error("Unknown orchestrator operation; use --help");
   if (values.ci && (task !== "next" || !values.issue))
     throw new Error("Use --ci only with next --issue N --pr N");
-  if (values["release-assignment"] !== undefined && task !== "resume-review")
+  if (values["release-assignment"] !== undefined && task !== ORCHESTRATOR_COMMANDS.RESUME_REVIEW)
     throw new Error("Use --release-assignment only with resume-review --pr N");
   if (task === "start") {
     const context = await localContext();
@@ -97,7 +98,7 @@ export async function orchestratorMain() {
     const config = context.config;
     const env = {
       ...withoutCredentials(),
-      ...(config.engine === "copilot"
+      ...(config.engine === ENGINES.COPILOT
         ? { COPILOT_SUBAGENT_MAX_CONCURRENT: String(config.maxConcurrentWorkers) }
         : {}),
     };
@@ -125,13 +126,13 @@ export async function orchestratorMain() {
     );
   if (task === "rescope" && (!values.issue || values.pr || !values.file))
     throw new Error("Use rescope --issue N --file with the current ready triage JSON");
-  if (task === "resume-review" && (!values.pr || values.issue))
+  if (task === ORCHESTRATOR_COMMANDS.RESUME_REVIEW && (!values.pr || values.issue))
     throw new Error("Use resume-review --pr N");
   await gateCliFreshness(`orchestrator ${task}`, { git: command });
   const review =
     task === "review" && values.file ? JSON.parse(await readFile(values.file, "utf8")) : undefined;
   const context = await localContext({
-    trustedConfig: task === "resume-review" || review?.assignment !== undefined,
+    trustedConfig: task === ORCHESTRATOR_COMMANDS.RESUME_REVIEW || review?.assignment !== undefined,
     reviewer: task === "review",
     setupReview: values["setup-review"],
   });
@@ -158,7 +159,7 @@ export async function orchestratorMain() {
           ...(reviewRecovery && { reviewRecovery }),
         };
       });
-    } else if (task === "resume-review") {
+    } else if (task === ORCHESTRATOR_COMMANDS.RESUME_REVIEW) {
       result =
         values["release-assignment"] === undefined
           ? await orchestrator.resumeReview(number)
@@ -209,7 +210,7 @@ export async function orchestratorMain() {
             const root = process.cwd();
             const prHead = pr.head.sha;
             // Ancestry of a remote-only PR head needs its commit locally.
-            if (state.tdd.phase === "review" && ![head, state.tdd.head].includes(prHead))
+            if (state.tdd.phase === TDD_STAGES.REVIEW && ![head, state.tdd.head].includes(prHead))
               await reviewGit(
                 { root, git: command, repo: context.repo, token: context.api.token },
                 [prHead],
@@ -287,15 +288,19 @@ export async function orchestratorMain() {
           state.tdd = returnToTester({ ...tdd, head }, values.reason);
         } else {
           const phase =
-            tdd.owner === "tester" ? "red" : tdd.owner === "implementer" ? "green" : null;
+            tdd.owner === ROLES.TESTER
+              ? TDD_STAGES.RED
+              : tdd.owner === ROLES.IMPLEMENTER
+                ? TDD_STAGES.GREEN
+                : null;
           if (!phase || values.phase !== phase)
             throw new Error("Verification phase must match the current exclusive role owner");
-          if (phase === "red" && !values.expected)
+          if (phase === TDD_STAGES.RED && !values.expected)
             throw new Error(
               "Provide --expected with the JSON array of named assertion-failing acceptance test IDs",
             );
           const expectedFailures =
-            phase === "red"
+            phase === TDD_STAGES.RED
               ? JSON.parse(await readFile(values.expected, "utf8"))
               : tdd.expectedFailures;
           const runner = context.config.tdd.runner;
@@ -303,12 +308,12 @@ export async function orchestratorMain() {
             ? await selectTestFiles({
                 root: process.cwd(),
                 baseline: tdd.baseline,
-                redHead: phase === "red" ? head : tdd.redHead,
+                redHead: phase === TDD_STAGES.RED ? head : tdd.redHead,
                 config: context.config,
               })
             : undefined;
           if (
-            phase === "green" &&
+            phase === TDD_STAGES.GREEN &&
             tdd.testFiles &&
             JSON.stringify(tdd.testFiles) !== JSON.stringify(testFiles)
           )
@@ -318,17 +323,17 @@ export async function orchestratorMain() {
             issue: number,
             acceptanceDigest: tdd.acceptanceDigest,
             head,
-            baseline: phase === "red" ? tdd.baseline : tdd.redHead,
+            baseline: phase === TDD_STAGES.RED ? tdd.baseline : tdd.redHead,
             phase,
             expectedFailures,
             runner,
             testFiles,
           });
           state.tdd =
-            phase === "red"
+            phase === TDD_STAGES.RED
               ? handoffToImplementer({ ...tdd, head, expectedFailures }, report, expectedFailures)
               : completeImplementation({ ...tdd, head }, report);
-          if (phase === "green" && state.fixPR) {
+          if (phase === TDD_STAGES.GREEN && state.fixPR) {
             const { state: reviewState } = await orchestrator.ledger.load(state.fixPR);
             reviewState.completedFixHeads ||= [];
             if (!reviewState.completedFixHeads.includes(head)) {
@@ -480,7 +485,7 @@ export async function orchestratorMain() {
         interactive: true,
         env: {
           ...withoutCredentials(),
-          ...(context.config.engine === "copilot"
+          ...(context.config.engine === ENGINES.COPILOT
             ? { COPILOT_SUBAGENT_MAX_CONCURRENT: String(context.config.maxConcurrentWorkers) }
             : {}),
         },

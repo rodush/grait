@@ -1,6 +1,13 @@
 import { validateTddConfig, validateTddExemption } from "./tdd.mjs";
 import { createHash } from "node:crypto";
 import { validateRoleProfiles } from "./role-profiles.mjs";
+import { DEFAULT_MAX_READY, ENGINES, SUPPORTED_ENGINES } from "./constants.mjs";
+
+const ORCHESTRATOR_REASONING_LEVELS = ["low", "medium", "high"];
+const APPROVED_MAX_IN_PROGRESS = 5;
+const APPROVED_MAX_REVIEW_ROUNDS = 10;
+const APPROVED_MAX_REPEATED_BLOCKING_REVIEWS = 3;
+const REQUIRED_STATUS_COUNT = 5;
 
 /**
  * Computes a stable digest for the supplied workflow data.
@@ -45,7 +52,7 @@ export function parseBlock(body, name) {
   return JSON.parse(matches[0][1]);
 }
 
-export const defaultMaxReady = 5;
+export const defaultMaxReady = DEFAULT_MAX_READY;
 
 /**
  * Loads the required CI check names and publisher IDs.
@@ -92,7 +99,7 @@ export function validateConfig(config) {
   if (
     !Array.isArray(config.supportedEngines) ||
     config.supportedEngines.length !== 3 ||
-    !["codex", "claude", "copilot"].every((engine) => config.supportedEngines.includes(engine)) ||
+    !SUPPORTED_ENGINES.every((engine) => config.supportedEngines.includes(engine)) ||
     !config.supportedEngines.includes(config.engine)
   )
     throw new Error("Choose the Codex, Claude Code, or GitHub Copilot CLI local harness");
@@ -107,16 +114,16 @@ export function validateConfig(config) {
     (!Number.isSafeInteger(config.maxReady) || config.maxReady < 1)
   )
     throw new Error("Configure maxReady as a positive safe integer");
-  if (!["low", "medium", "high"].includes(config.orchestrator?.reasoning))
+  if (!ORCHESTRATOR_REASONING_LEVELS.includes(config.orchestrator?.reasoning))
     throw new Error("Configure the orchestrator reasoning level");
   if (
-    config.maxInProgress !== 5 ||
-    config.maxReviewRounds !== 10 ||
-    config.maxRepeatedBlockingReviews !== 3
+    config.maxInProgress !== APPROVED_MAX_IN_PROGRESS ||
+    config.maxReviewRounds !== APPROVED_MAX_REVIEW_ROUNDS ||
+    config.maxRepeatedBlockingReviews !== APPROVED_MAX_REPEATED_BLOCKING_REVIEWS
   ) {
     throw new Error("Workflow limits must match the approved five-story, ten-round policy");
   }
-  if (new Set(Object.values(config.statuses)).size !== 5)
+  if (new Set(Object.values(config.statuses)).size !== REQUIRED_STATUS_COUNT)
     throw new Error("Exactly five distinct statuses are required");
   if (
     !Array.isArray(config.allowedWritePaths) ||
@@ -146,7 +153,7 @@ export function validateConfig(config) {
   if (config.tdd) {
     validateTddConfig(config);
     if (
-      config.engine === "copilot" &&
+      config.engine === ENGINES.COPILOT &&
       Object.values(config.tdd.profiles).some((profile) => profile.model?.includes("/"))
     )
       throw new Error(

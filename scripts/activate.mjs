@@ -26,6 +26,7 @@ import {
   setupWarning,
   verifyActiveRepositoryRules,
 } from "./lib/bootstrap.mjs";
+import { REPOSITORY_VARIABLES, WORKFLOW_CONFIG_FILE } from "./lib/constants.mjs";
 
 /**
  * Runs the activation CLI workflow.
@@ -59,10 +60,9 @@ export async function activateMain(
       options: { "acknowledge-unenforced-rules": { type: "boolean" } },
     });
     const installed = packaged ? await readInstalled(cwd) : null;
-    const configPath = "workflow.config.json";
     const localText = installed
-      ? installed.artifacts[configPath]
-      : await readFile(resolve(cwd, configPath), "utf8");
+      ? installed.artifacts[WORKFLOW_CONFIG_FILE]
+      : await readFile(resolve(cwd, WORKFLOW_CONFIG_FILE), "utf8");
     const config = installed?.config || validateConfig(JSON.parse(localText));
     if (!config.controllerRepository || !config.humanOperators.length)
       throw new Error("Run bootstrap and configure human operators first");
@@ -94,7 +94,7 @@ export async function activateMain(
       `repos/${repo}/commits/${encodeURIComponent(repository.default_branch)}`,
     );
     const ref = packaged ? head.sha : repository.default_branch;
-    const committedFiles = installed?.artifacts || { [configPath]: localText };
+    const committedFiles = installed?.artifacts || { [WORKFLOW_CONFIG_FILE]: localText };
     /**
      * Verifies the remote configuration files match their committed contents.
      * @param {string} at Branch name or commit SHA to inspect.
@@ -156,7 +156,7 @@ export async function activateMain(
     const variables = publishingVariableMap(
       await api.list(`repos/${repo}/actions/variables`, "variables"),
     );
-    if (!variables.get("PROJECT_ID"))
+    if (!variables.get(REPOSITORY_VARIABLES.PROJECT_ID))
       throw new Error(
         "Missing repository variable PROJECT_ID for " +
           repo +
@@ -168,7 +168,7 @@ export async function activateMain(
     const projectToken = process.env.PROJECT_TOKEN || token;
     const project = await new Project(
       new GitHub(projectToken),
-      variables.get("PROJECT_ID"),
+      variables.get(REPOSITORY_VARIABLES.PROJECT_ID),
       config.statuses,
     ).load();
     if (!sameLogin(project.controller, repo))
@@ -198,7 +198,7 @@ export async function activateMain(
     const rules = repositoryRules(
       actors,
       state.apps.writer.id,
-      variables.get("RELEASE_APP_ID"),
+      variables.get(REPOSITORY_VARIABLES.RELEASE_APP_ID),
       actionsAppId,
       installed
         ? installedValidationCheckName(committedFiles[`.github/workflows/${workflow}`])
@@ -209,7 +209,7 @@ export async function activateMain(
         repo,
         branch: repository.default_branch,
         artifacts: committedFiles,
-        project: variables.get("PROJECT_ID"),
+        project: variables.get(REPOSITORY_VARIABLES.PROJECT_ID),
         publishing: Object.values(publishingRoles).map(({ app, bot }) => [
           variables.get(app),
           variables.get(bot),
@@ -219,8 +219,8 @@ export async function activateMain(
       }),
     );
     const checkpoint = state.activation?.fingerprint === fingerprint ? state.activation : null;
-    const remoteEnforcement = variables.get("RULESET_ENFORCEMENT");
-    let remotelyEnabled = variables.get("AUTOMATION_ENABLED") === "true";
+    const remoteEnforcement = variables.get(REPOSITORY_VARIABLES.RULESET_ENFORCEMENT);
+    let remotelyEnabled = variables.get(REPOSITORY_VARIABLES.AUTOMATION_ENABLED) === "true";
     const matchedCheckpoint = checkpoint && remoteEnforcement === checkpoint.enforcement;
     step = "verifying the active repository rulesets";
     const drifted = Boolean(
@@ -234,7 +234,7 @@ export async function activateMain(
       checkInterrupted();
       await api.request("repos/" + repo + "/actions/variables/AUTOMATION_ENABLED", {
         method: "PATCH",
-        body: { name: "AUTOMATION_ENABLED", value: "false" },
+        body: { name: REPOSITORY_VARIABLES.AUTOMATION_ENABLED, value: "false" },
       });
       remotelyEnabled = false;
       setupWarning(
@@ -247,18 +247,18 @@ export async function activateMain(
      * @returns {Promise<void>}
      */
     async function recordEnforcement(value) {
-      if (variables.get("RULESET_ENFORCEMENT") === value) return;
+      if (variables.get(REPOSITORY_VARIABLES.RULESET_ENFORCEMENT) === value) return;
       checkInterrupted();
       await api.request(
-        variables.has("RULESET_ENFORCEMENT")
+        variables.has(REPOSITORY_VARIABLES.RULESET_ENFORCEMENT)
           ? "repos/" + repo + "/actions/variables/RULESET_ENFORCEMENT"
           : "repos/" + repo + "/actions/variables",
         {
-          method: variables.has("RULESET_ENFORCEMENT") ? "PATCH" : "POST",
-          body: { name: "RULESET_ENFORCEMENT", value },
+          method: variables.has(REPOSITORY_VARIABLES.RULESET_ENFORCEMENT) ? "PATCH" : "POST",
+          body: { name: REPOSITORY_VARIABLES.RULESET_ENFORCEMENT, value },
         },
       );
-      variables.set("RULESET_ENFORCEMENT", value);
+      variables.set(REPOSITORY_VARIABLES.RULESET_ENFORCEMENT, value);
     }
     let enforcement = checkpoint?.enforcement;
     if (!resumed) {
@@ -313,7 +313,7 @@ export async function activateMain(
       if (!remotelyEnabled)
         await api.request("repos/" + repo + "/actions/variables/AUTOMATION_ENABLED", {
           method: "PATCH",
-          body: { name: "AUTOMATION_ENABLED", value: "true" },
+          body: { name: REPOSITORY_VARIABLES.AUTOMATION_ENABLED, value: "true" },
         });
     }
     step = "recording local activation";

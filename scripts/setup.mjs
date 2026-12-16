@@ -12,6 +12,14 @@ import {
   verifyPublishingIdentity,
 } from "./lib/local-auth.mjs";
 import { githubRequest } from "./lib/setup-apps.mjs";
+import {
+  PUBLISHING_IDENTITIES,
+  REPOSITORY_VARIABLES,
+  ROLES,
+  SETUP_STATE_KEYS,
+  SUPPORTED_ENGINES,
+  WORKFLOW_CONFIG_FILE,
+} from "./lib/constants.mjs";
 
 /**
  * Loads publishing variables from the target repository.
@@ -51,7 +59,7 @@ async function publishConfiguration(repo, repository, store, operatorToken) {
   assertPublishingBindings(variables, store.state.apps);
   const { token } = await verifyPublishingIdentity(store.state.apps.writer, {
     repo,
-    role: "writer",
+    role: ROLES.WRITER,
   });
   const env = { ...withoutCredentials(), GH_TOKEN: token, GIT_TERMINAL_PROMPT: "0" };
   const pushed = await command(
@@ -100,7 +108,7 @@ async function publishConfiguration(repo, repository, store, operatorToken) {
  * @throws {Error} If workflow.config.json is missing or is not a regular file.
  */
 async function requireRegularConfig() {
-  const info = await lstat("workflow.config.json");
+  const info = await lstat(WORKFLOW_CONFIG_FILE);
   if (!info.isFile() || info.isSymbolicLink())
     throw new Error("workflow.config.json must be a regular file, not a symbolic link");
 }
@@ -124,7 +132,7 @@ async function requireSetupWorkspace() {
     const status = record.slice(0, 2);
     if (
       record[2] !== " " ||
-      record.slice(3) !== "workflow.config.json" ||
+      record.slice(3) !== WORKFLOW_CONFIG_FILE ||
       !/^[ M]{2}$/.test(status) ||
       !status.includes("M")
     )
@@ -132,7 +140,7 @@ async function requireSetupWorkspace() {
         "Only tracked workflow.config.json edits may be included in setup. Commit or preserve all other changes first; the wizard prepares a focused configuration commit",
       );
   }
-  const index = await command("git", ["ls-files", "--stage", "-z", "--", "workflow.config.json"]);
+  const index = await command("git", ["ls-files", "--stage", "-z", "--", WORKFLOW_CONFIG_FILE]);
   if (!/^100(?:644|755) [a-f0-9]+ 0\tworkflow\.config\.json\0$/.test(index.stdout))
     throw new Error("Setup requires a tracked regular workflow.config.json file without conflicts");
   await requireRegularConfig();
@@ -155,8 +163,8 @@ async function main() {
       repo: { type: "string" },
       harness: { type: "string" },
       maintainers: { type: "string" },
-      "project-owner": { type: "string" },
-      "project-number": { type: "string" },
+      [SETUP_STATE_KEYS.PROJECT_OWNER]: { type: "string" },
+      [SETUP_STATE_KEYS.PROJECT_NUMBER]: { type: "string" },
       "writer-key": { type: "string" },
       "reviewer-key": { type: "string" },
     },
@@ -168,7 +176,7 @@ async function main() {
     return;
   }
   await requireRegularConfig();
-  const originalConfigText = await readFile("workflow.config.json", "utf8");
+  const originalConfigText = await readFile(WORKFLOW_CONFIG_FILE, "utf8");
   const config = JSON.parse(originalConfigText);
   const repo =
     values.repo ||
@@ -177,14 +185,17 @@ async function main() {
       .nameWithOwner;
   const harness = values.harness || config.engine;
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo || "")) throw new Error("Provide --repo OWNER/REPO");
-  if (!["codex", "claude", "copilot"].includes(harness))
+  if (!SUPPORTED_ENGINES.includes(harness))
     throw new Error("Choose --harness codex, --harness claude, or --harness copilot");
   if (
     config.controllerRepository &&
     config.controllerRepository.toLowerCase() !== repo.toLowerCase()
   )
     throw new Error("This checkout is configured for another repository");
-  if (values["project-number"] && !/^[1-9]\d*$/.test(values["project-number"]))
+  if (
+    values[SETUP_STATE_KEYS.PROJECT_NUMBER] &&
+    !/^[1-9]\d*$/.test(values[SETUP_STATE_KEYS.PROJECT_NUMBER])
+  )
     throw new Error("Invalid Project number");
   let defaultMaintainers = config.humanOperators || [];
   if (!values.repo && !defaultMaintainers.length)
@@ -194,14 +205,14 @@ async function main() {
     execution: "local",
     harness,
     authentication: "native harness subscription",
-    identities: ["writer", "reviewer"],
+    identities: [...PUBLISHING_IDENTITIES],
     maintainers: values.maintainers
       ? values.maintainers.split(",")
       : defaultMaintainers.length
         ? defaultMaintainers
         : ["signed-in GitHub user"],
-    project: values["project-number"] || "reuse recorded Project or create one",
-    projectOwner: values["project-owner"] || repo.split("/")[0],
+    project: values[SETUP_STATE_KEYS.PROJECT_NUMBER] || "reuse recorded Project or create one",
+    projectOwner: values[SETUP_STATE_KEYS.PROJECT_OWNER] || repo.split("/")[0],
     maxConcurrentWorkers: config.maxConcurrentWorkers || 5,
     providerApiKeys: false,
     activate: Boolean(values.activate),
@@ -287,7 +298,7 @@ async function main() {
      * @returns {string|undefined} Published value, if present.
      */
     const variable = (name) => publishedVariables.get(name);
-    if (variable("AUTOMATION_ENABLED") === "true")
+    if (variable(REPOSITORY_VARIABLES.AUTOMATION_ENABLED) === "true")
       throw new Error(
         "Pause the existing installation first: set AUTOMATION_ENABLED=false and stop any old hosted runs before upgrading",
       );
@@ -309,14 +320,14 @@ async function main() {
     config.engine = harness;
     config.schemaVersion = 2;
     config.execution = "local";
-    config.supportedEngines = ["codex", "claude", "copilot"];
+    config.supportedEngines = [...SUPPORTED_ENGINES];
     config.maxConcurrentWorkers ||= 5;
     config.orchestrator ||= { reasoning: "medium" };
     for (const key of ["ghAwVersion", "ghAwActionsSha", "engineVersions", "budget"])
       delete config[key];
     if (config.tdd?.runner) delete config.tdd.runner.image;
     const preparedConfigText = `${JSON.stringify(config, null, 2)}\n`;
-    await writeFile("workflow.config.json", preparedConfigText);
+    await writeFile(WORKFLOW_CONFIG_FILE, preparedConfigText);
     const args = [
       "scripts/bootstrap.mjs",
       "--apply",
@@ -337,7 +348,7 @@ async function main() {
       "--reviewer-login",
       `${store.state.apps.reviewer.slug}[bot]`,
     ];
-    for (const option of ["project-owner", "project-number"])
+    for (const option of [SETUP_STATE_KEYS.PROJECT_OWNER, SETUP_STATE_KEYS.PROJECT_NUMBER])
       if (values[option]) args.push(`--${option}`, values[option]);
     if (values["acknowledge-unenforced-rules"]) args.push("--acknowledge-unenforced-rules");
     const bootstrap = await command(process.execPath, args, {
@@ -349,9 +360,9 @@ async function main() {
       // Never overwrite concurrent edits; App and Project checkpoints are preserved.
       if (
         bootstrap.code === 2 &&
-        (await readFile("workflow.config.json", "utf8")) === preparedConfigText
+        (await readFile(WORKFLOW_CONFIG_FILE, "utf8")) === preparedConfigText
       )
-        await writeFile("workflow.config.json", originalConfigText);
+        await writeFile(WORKFLOW_CONFIG_FILE, originalConfigText);
       throw new Error(
         bootstrap.code === 2
           ? "Ruleset configuration is pending. Rerun this setup command after manual configuration, or add --acknowledge-unenforced-rules to explicitly continue without verified GitHub enforcement. Saved Apps and Project will be reused."
@@ -362,7 +373,7 @@ async function main() {
       delete store.state.setupPublishingBindingsPending;
       await store.save();
     }
-    await command("npm", ["exec", "--", "prettier", "--write", "workflow.config.json"], {
+    await command("npm", ["exec", "--", "prettier", "--write", WORKFLOW_CONFIG_FILE], {
       interactive: true,
     });
     await command("npm", ["run", "harness:generate"], { interactive: true });
@@ -406,7 +417,7 @@ async function main() {
     }
     await command("git", [
       "add",
-      "workflow.config.json",
+      WORKFLOW_CONFIG_FILE,
       ".github/CODEOWNERS",
       ".agents/skills",
       ".claude/skills",

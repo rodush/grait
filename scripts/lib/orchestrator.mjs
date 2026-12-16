@@ -25,6 +25,7 @@ import {
   validateReview,
   validateTriage,
 } from "./policy.mjs";
+import { ORCHESTRATOR_COMMANDS, STATUS_CHECKS, TDD_STAGES } from "./constants.mjs";
 
 /**
  * Normalizes GitHub labels to an array of names.
@@ -133,7 +134,7 @@ function matchesReviewBase(pr, { base, baseRef }, repo) {
  */
 function reviewStatusBody(decision) {
   return {
-    context: "Agent review",
+    context: STATUS_CHECKS.AGENT_REVIEW,
     state:
       decision.action === "human-merge"
         ? "success"
@@ -211,7 +212,7 @@ function parseWorktrees(output) {
 export function hasCurrentGreen(state, head) {
   const { tdd } = state;
   return (
-    tdd?.phase === "review" &&
+    tdd?.phase === TDD_STAGES.REVIEW &&
     tdd.head === head &&
     (!state.scopeRecovered || tdd.acceptanceDigest === state.triagedDigest)
   );
@@ -840,7 +841,7 @@ export class LocalOrchestrator {
 
     // Keep a usable test baseline even when the previous tester committed Red.
     const baseline = tdd
-      ? tdd.phase === "review"
+      ? tdd.phase === TDD_STAGES.REVIEW
         ? tdd.head
         : tdd.baseline
       : state.scopeRecoveryBaseline;
@@ -1279,7 +1280,7 @@ export class LocalOrchestrator {
       const issue = content.number;
       const { state } = await this.ledger.load(issue);
       const exempt = hasReviewExemption(state);
-      if (!state.claim || (state.tdd?.phase !== "review" && !exempt)) continue;
+      if (!state.claim || (state.tdd?.phase !== TDD_STAGES.REVIEW && !exempt)) continue;
       const matching = pulls.filter(
         (pr) =>
           pr.state === "open" &&
@@ -1322,7 +1323,7 @@ export class LocalOrchestrator {
           ? "complete-status"
           : reviewState.reviewAssignment
             ? "already-assigned"
-            : "resume-review",
+            : ORCHESTRATOR_COMMANDS.RESUME_REVIEW,
         ...(reviewState.reviewAssignment && { assignment: reviewState.reviewAssignment }),
       });
     }
@@ -1711,7 +1712,7 @@ export class LocalOrchestrator {
     delete metadata.comments;
     delete metadata.body;
     delete metadata.assignment;
-    const body = `${data.body || "Agent review"}\n\n\`\`\`workflow-review\n${JSON.stringify(metadata)}\n\`\`\``;
+    const body = `${data.body || STATUS_CHECKS.AGENT_REVIEW}\n\n\`\`\`workflow-review\n${JSON.stringify(metadata)}\n\`\`\``;
     if (Buffer.byteLength(body) > 50000) throw new Error("Review report is too large");
     if (!assignment) {
       const { default_branch: defaultBranch } = await this.api.request(`repos/${this.repo}`);
@@ -1943,7 +1944,7 @@ export class LocalOrchestrator {
         tdd.branch !== claim.branch ||
         !claim.digest ||
         tdd.acceptanceDigest !== claim.digest ||
-        tdd.phase !== "review" ||
+        tdd.phase !== TDD_STAGES.REVIEW ||
         tdd.head !== head)
     )
       return blocked(`Merged PR does not match the accepted head for issue #${issue}`);

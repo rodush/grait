@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { createRelease } from "./lib/release.mjs";
 import { GitHub } from "./lib/github.mjs";
+import { WORKFLOW_CONFIG_FILE } from "./lib/constants.mjs";
 
 try {
   const event = JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, "utf8"));
@@ -13,7 +14,7 @@ try {
     throw new Error("Provide a semantic version tag such as v1.2.3");
   const api = new GitHub(process.env.GH_TOKEN);
   const releaseApi = new GitHub(process.env.RELEASE_CREDENTIAL);
-  const config = JSON.parse(await readFile("workflow.config.json", "utf8"));
+  const config = JSON.parse(await readFile(WORKFLOW_CONFIG_FILE, "utf8"));
   const repo = process.env.GITHUB_REPOSITORY;
   const actor = await api.request(`users/${encodeURIComponent(process.env.GITHUB_ACTOR)}`);
   const permission = await api.request(

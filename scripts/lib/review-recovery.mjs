@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { withoutCredentials } from "./setup-process.mjs";
 import { assertRoleChanges, assertTddWriteScopes, isTestPath, validateEvidence } from "./tdd.mjs";
 import { assertApplicationRunner, selectTestFiles } from "./verification.mjs";
+import { ROLES, TDD_STAGES } from "./constants.mjs";
 
 /**
  * Makes exact GitHub commits available to read in the coordinator checkout.
@@ -313,7 +314,7 @@ export async function assertExemptReviewScope({ root, git, repo, token, config, 
   try {
     assertRoleChanges(
       paths.map((filename) => ({ filename })),
-      "implementer",
+      ROLES.IMPLEMENTER,
       config,
     );
   } catch (error) {
@@ -408,7 +409,7 @@ export async function verifyReviewCandidate({
       throw new Error(
         `PR-specific changes introduced an unverified path outside the accepted scope: ${filename}`,
       );
-    const role = isTestPath(filename, config) ? "tester" : "implementer";
+    const role = isTestPath(filename, config) ? ROLES.TESTER : ROLES.IMPLEMENTER;
     try {
       assertRoleChanges([{ filename }], role, config);
     } catch (error) {
@@ -433,7 +434,7 @@ export async function verifyReviewCandidate({
     acceptanceDigest: tdd.acceptanceDigest,
     head,
     baseline: tdd.redHead,
-    phase: "green",
+    phase: TDD_STAGES.GREEN,
     expectedFailures: tdd.expectedFailures,
     runner,
     testFiles,

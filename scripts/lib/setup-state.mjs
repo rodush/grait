@@ -15,8 +15,9 @@ import { constants, lstatSync, readFileSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import { command } from "./setup-process.mjs";
+import { PUBLISHING_IDENTITIES, ROLES } from "./constants.mjs";
 
-const roles = new Set(["writer", "reviewer", "release"]);
+const roles = new Set([...PUBLISHING_IDENTITIES, ROLES.RELEASE]);
 const reservations = new Map();
 
 /**

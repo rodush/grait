@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { withoutCredentials } from "./setup-process.mjs";
 import { bundledRuntime, runtimeDirectory } from "./runtime-resources.mjs";
+import { TDD_STAGES, WORKFLOW_CONFIG_FILE } from "./constants.mjs";
 
 export const STATE_CHANGING_COMMANDS = new Set([
   "orchestrator ready",
@@ -24,7 +25,6 @@ export const INSTALLATION_FILE = ".grait/installation.json";
 export const SOURCE_REPOSITORY = "rodush/grait";
 export const SOURCE_DEFAULT_BRANCH = "main";
 
-const CONFIG_FILE = "workflow.config.json";
 const PACKAGE_NAME = "@rodush/grait";
 const GITHUB_URL = "https://github.com";
 const NO_CREDENTIAL_HELPERS = ["-c", "credential.helper="];
@@ -239,14 +239,14 @@ export async function missingGreenMessage({
   git,
   pr,
   recordedHead,
-  phase = "review",
+  phase = TDD_STAGES.REVIEW,
   head,
   localHead = head,
 }) {
   const base = "Current-head Green evidence is required";
   if (!FULL_SHA.test(recordedHead || ""))
     return `${base}. No Green handoff is recorded; complete the tester and implementer handoffs`;
-  if (phase !== "review")
+  if (phase !== TDD_STAGES.REVIEW)
     return `${base}. The recorded handoff is unfinished (phase ${phase}); complete the tester and implementer handoffs`;
   if (recordedHead === head && localHead !== head)
     return `${base}. Local HEAD ${localHead} has unpublished commits after recorded Green ${recordedHead}, which is still the head of PR #${pr}; complete the tester and implementer handoffs for them`;
@@ -303,7 +303,7 @@ async function hasSourceOrigin(directory, git) {
 async function controllerRepository(root) {
   try {
     const { controllerRepository: repo } = JSON.parse(
-      await readFile(join(root, CONFIG_FILE), "utf8"),
+      await readFile(join(root, WORKFLOW_CONFIG_FILE), "utf8"),
     );
     return typeof repo === "string" ? repo.toLowerCase() : undefined;
   } catch {

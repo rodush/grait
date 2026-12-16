@@ -8,6 +8,7 @@ import { command, withoutCredentials } from "./lib/setup-process.mjs";
 import { conventionalTitle } from "./lib/policy.mjs";
 import { gateCliFreshness } from "./lib/freshness.mjs";
 import { assertRoleChanges } from "./lib/tdd.mjs";
+import { ROLES } from "./lib/constants.mjs";
 
 /**
  * Requires independent Green evidence for the exact current head before publishing.
@@ -79,9 +80,9 @@ export async function githubMain() {
       // the repository write scope. Per-stage diffs are checked at handoff.
       for (const filename of paths) {
         try {
-          assertRoleChanges([{ filename }], "tester", context.config);
+          assertRoleChanges([{ filename }], ROLES.TESTER, context.config);
         } catch {
-          assertRoleChanges([{ filename }], "implementer", context.config);
+          assertRoleChanges([{ filename }], ROLES.IMPLEMENTER, context.config);
         }
       }
       const sourceWorkflowPush =

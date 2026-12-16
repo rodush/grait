@@ -10,6 +10,7 @@ import {
   verifyPublishingIdentity,
 } from "./local-auth.mjs";
 import { SetupState } from "./setup-state.mjs";
+import { REPOSITORY_VARIABLES, ROLES, WORKFLOW_CONFIG_FILE } from "./constants.mjs";
 
 /**
  * Loads the local repository and workflow context.
@@ -21,9 +22,7 @@ export async function localContext({
   setupReview = false,
   trustedConfig = false,
 } = {}) {
-  const repositoryConfig = validateConfig(
-    JSON.parse(await readFile("workflow.config.json", "utf8")),
-  );
+  const repositoryConfig = validateConfig(JSON.parse(await readFile(WORKFLOW_CONFIG_FILE, "utf8")));
   const repo = repositoryConfig.controllerRepository;
   if (!repo) throw new Error("Run npm run setup first");
   const { directory, state } = await SetupState.read(repo);
@@ -51,21 +50,21 @@ export async function localContext({
       await humanApi.list(`repos/${repo}/actions/variables`, "variables"),
     );
     assertPublishingBindings(variables, state.apps);
-    if (variables.get("AUTOMATION_ENABLED") !== "true" && !setupReview)
+    if (variables.get(REPOSITORY_VARIABLES.AUTOMATION_ENABLED) !== "true" && !setupReview)
       throw new Error("Repository automation is paused");
     const project = await new Project(
       new GitHub(process.env.PROJECT_TOKEN || (await humanToken())),
-      variables.get("PROJECT_ID"),
+      variables.get(REPOSITORY_VARIABLES.PROJECT_ID),
       config.statuses,
     ).load();
     const writer = await verifyPublishingIdentity(state.apps.writer, {
       repo,
-      role: "writer",
+      role: ROLES.WRITER,
     });
     const reviewerIdentity = reviewer
       ? await verifyPublishingIdentity(state.apps.reviewer, {
           repo,
-          role: "reviewer",
+          role: ROLES.REVIEWER,
         })
       : undefined;
     /**

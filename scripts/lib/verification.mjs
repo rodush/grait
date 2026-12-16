@@ -4,6 +4,7 @@ import { join, matchesGlob } from "node:path";
 import { packageResource, bundledRuntime, runtimeFile } from "./runtime-resources.mjs";
 import { command, withoutCredentials } from "./setup-process.mjs";
 import { isTestPath, validateEvidence } from "./tdd.mjs";
+import { TDD_STAGES } from "./constants.mjs";
 
 /**
  * Confirms the configured application test runner is usable.
@@ -111,7 +112,7 @@ export async function verifyCommits({
 }) {
   if (
     ![head, baseline].every((sha) => /^[a-f0-9]{40}$/.test(sha)) ||
-    !["red", "green"].includes(phase)
+    ![TDD_STAGES.RED, TDD_STAGES.GREEN].includes(phase)
   )
     throw new Error("Verification needs exact committed SHAs and red/green phase");
   assertApplicationRunner(runner);
@@ -137,7 +138,7 @@ export async function verifyCommits({
       });
       await command("tar", ["-xf", archive, "-C", cwd]);
       const selected = focused
-        ? await snapshotTestFiles(cwd, testFiles, phase === "red" && name === "baseline")
+        ? await snapshotTestFiles(cwd, testFiles, phase === TDD_STAGES.RED && name === "baseline")
         : [];
       if (focused && !selected.length) return { passed: [], failed: [], infrastructureErrors: [] };
       const home = join(temporary, `${name}-home`);
@@ -205,15 +206,15 @@ export async function verifyCommits({
       };
     };
     const base = await run(baseline, "baseline");
-    if (phase === "green")
+    if (phase === TDD_STAGES.GREEN)
       validateEvidence(
-        { ...base, ...binding, phase: "red", baselinePassed: true },
-        { ...binding, phase: "red", expectedFailures },
+        { ...base, ...binding, phase: TDD_STAGES.RED, baselinePassed: true },
+        { ...binding, phase: TDD_STAGES.RED, expectedFailures },
       );
     else if (base.passed.length || base.failed.length || base.infrastructureErrors.length)
       validateEvidence(
-        { ...base, ...binding, phase: "green", baselinePassed: true },
-        { ...binding, phase: "green" },
+        { ...base, ...binding, phase: TDD_STAGES.GREEN, baselinePassed: true },
+        { ...binding, phase: TDD_STAGES.GREEN },
       );
     const report = { ...(await run(head, "candidate")), ...binding, baselinePassed: true };
     validateEvidence(report, { ...binding, expectedFailures });

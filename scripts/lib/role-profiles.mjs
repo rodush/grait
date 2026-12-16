@@ -1,3 +1,4 @@
+import { ENGINES, ROLES } from "./constants.mjs";
 export const workflowRoles = ["orchestrator", "triage", "test", "implement", "review", "fix"];
 
 const sharedEfforts = ["low", "medium", "high", "xhigh", "max"];
@@ -11,7 +12,7 @@ const nativeEffortKeys = {
   claude: "effort",
   copilot: "reasoningEffort",
 };
-const legacyRoles = { test: "tester", implement: "implementer", fix: "implementer" };
+const legacyRoles = { test: ROLES.TESTER, implement: ROLES.IMPLEMENTER, fix: ROLES.IMPLEMENTER };
 
 /**
  * Extracts configured agent profile entries.
@@ -43,12 +44,12 @@ export function validateRoleProfiles(profiles) {
       for (const [field, value] of profileEntries(settings, path)) {
         if (field === "model") {
           const modelPattern =
-            engine === "claude" ? /^[\w][\w./:-]*(?:\[1m\])?$/ : /^[\w][\w./:-]*$/;
+            engine === ENGINES.CLAUDE ? /^[\w][\w./:-]*(?:\[1m\])?$/ : /^[\w][\w./:-]*$/;
           if (
             value !== null &&
             (typeof value !== "string" ||
               !modelPattern.test(value) ||
-              (engine === "copilot" && value.includes("/")))
+              (engine === ENGINES.COPILOT && value.includes("/")))
           )
             throw new Error(`Invalid native model at ${path}.model`);
         } else if (field === "reasoning") {
@@ -79,7 +80,7 @@ export function resolveRoleProfile(config, engine, role) {
   const defaultEffort =
     role === "review"
       ? "high"
-      : role === "orchestrator" || engine !== "codex"
+      : role === "orchestrator" || engine !== ENGINES.CODEX
         ? orchestratorEffort
         : undefined;
   return {

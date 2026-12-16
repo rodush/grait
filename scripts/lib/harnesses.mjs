@@ -4,6 +4,7 @@ import { parse, stringify } from "yaml";
 import { stringify as stringifyToml } from "smol-toml";
 import { validateConfig } from "./policy.mjs";
 import { nativeRoleFields, resolveRoleProfile, workflowRoles } from "./role-profiles.mjs";
+import { ENGINES, WORKFLOW_CONFIG_FILE } from "./constants.mjs";
 const skillRoots = [".agents/skills", ".claude/skills", ".github/skills"];
 
 /**
@@ -74,9 +75,9 @@ export function renderCodexConfig(template, config) {
     setting,
     `max_concurrent_threads_per_session = ${config.maxConcurrentWorkers}`,
   );
-  if (config.engine === "codex") {
+  if (config.engine === ENGINES.CODEX) {
     const profile = config.roleProfiles?.codex?.orchestrator ?? {};
-    for (const [key, value] of Object.entries(nativeRoleFields("codex", profile))) {
+    for (const [key, value] of Object.entries(nativeRoleFields(ENGINES.CODEX, profile))) {
       const keySetting = new RegExp(`^([ \t]*${key}[ \t]*=[ \t]*).*$`, "m");
       if (!keySetting.test(rendered)) throw new Error(`Codex template must define ${key}`);
       rendered = rendered.replace(keySetting, (_line, prefix) => prefix + JSON.stringify(value));
@@ -95,7 +96,7 @@ export async function generateHarnessFiles(root) {
     JSON.parse(await readFile(join(root, "automation/agents.json"), "utf8")),
   );
   const config = validateConfig(
-    JSON.parse(await readFile(join(root, "workflow.config.json"), "utf8")),
+    JSON.parse(await readFile(join(root, WORKFLOW_CONFIG_FILE), "utf8")),
   );
   const files = new Map();
   files.set(
@@ -121,16 +122,16 @@ export async function generateHarnessFiles(root) {
     const instructions = `Read AGENTS.md and apply the ${agent.skill} skill at ${source}. All AI roles run in this user-owned harness, using its native login and subscription. Follow docs/worktrees.md: separate unrelated tasks from the orchestrator; the tester and implementer for one issue take sequential exclusive ownership of the SAME branch and worktree at the committed handoff SHA. Never start their stages concurrently or silently branch a handoff from the default branch. Inherit harness permissions; a role grants no additional authority. Use npm run orchestrator for queue policy and npm run github for GitHub publishing.\n`;
     files.set(
       `.codex/agents/${agent.name}.toml`,
-      `# Generated from automation/agents.json; run npm run harness:generate.\n${stringifyToml({ name: agent.name, description: agent.description, developer_instructions: instructions, ...roleFields("codex") })}`,
+      `# Generated from automation/agents.json; run npm run harness:generate.\n${stringifyToml({ name: agent.name, description: agent.description, developer_instructions: instructions, ...roleFields(ENGINES.CODEX) })}`,
     );
     const body = `<!-- Generated from automation/agents.json; run npm run harness:generate. -->\n\n${instructions}`;
     files.set(
       `.claude/agents/${agent.name}.md`,
-      `---\n${stringify({ name: agent.name, description: agent.description, ...(["triage", "review"].includes(agent.role) ? { isolation: "worktree" } : {}), ...roleFields("claude") })}---\n\n${body}`,
+      `---\n${stringify({ name: agent.name, description: agent.description, ...(["triage", "review"].includes(agent.role) ? { isolation: "worktree" } : {}), ...roleFields(ENGINES.CLAUDE) })}---\n\n${body}`,
     );
     files.set(
       `.github/agents/${agent.name}.agent.md`,
-      `---\n${stringify({ name: agent.name, description: agent.description, "include-custom-instructions": true, ...roleFields("copilot") })}---\n\n${body}`,
+      `---\n${stringify({ name: agent.name, description: agent.description, "include-custom-instructions": true, ...roleFields(ENGINES.COPILOT) })}---\n\n${body}`,
     );
   }
   return files;

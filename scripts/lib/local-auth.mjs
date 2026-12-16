@@ -9,6 +9,7 @@ import {
 } from "./setup-apps.mjs";
 import { SetupState } from "./setup-state.mjs";
 import { sameLogin } from "./policy.mjs";
+import { PUBLISHING_IDENTITIES } from "./constants.mjs";
 
 /**
  * Reads the configured human authentication token.
@@ -26,7 +27,7 @@ export async function humanToken() {
  * @returns {Promise<string>} Short-lived installation token for the role.
  */
 export async function roleToken(repo, role, { cwd = process.cwd(), fetcher = fetch } = {}) {
-  if (!["writer", "reviewer"].includes(role))
+  if (!PUBLISHING_IDENTITIES.includes(role))
     throw new Error("Choose writer or reviewer publishing identity");
   const { state } = await SetupState.read(repo, cwd);
   const app = state.apps[role];
