@@ -579,6 +579,200 @@ test("an up-to-date checkout's CLI passes the freshness gate from a story worktr
   assert.equal(git(story, "rev-parse", "HEAD"), head);
 });
 
+/**
+ * Creates a rodush/grait-like remote whose default branch advanced after a story branched off,
+ * then checks out one revision of it as a depth-1 clone, as `actions/checkout` does in CI.
+ * The gate's Git runner maps the source repository URL to the local remote and refuses every
+ * non-local transport, so the gate can never consult the live repository.
+ * @param {object} t - Test context.
+ * @param {"merge"|"descendant"|"lacking"} shape - Which revision the shallow clone checks out:
+ *   a PR merge commit whose first parent is the advanced tip, a story commit built on the
+ *   advanced tip, or a story commit that lacks the advanced tip.
+ * @param {{version?: string, failDeepening?: boolean}} [options] - A package version committed on
+ *   the checked-out revision, and whether every history-deepening fetch fails as a transient
+ *   network error would.
+ */
+async function shallowSourceClone(t, shape, { version, failDeepening = false } = {}) {
+  const directory = await scratch(t);
+  const remote = join(directory, "remote");
+  const root = join(directory, "checkout");
+  await mkdir(remote);
+  await initRepository(remote);
+  await cp(join(sourceRoot, "scripts"), join(remote, "scripts"), { recursive: true });
+  await writeFile(join(remote, "package.json"), sourceManifest(sourceVersion));
+  await writeFile(
+    join(remote, "workflow.config.json"),
+    JSON.stringify({ controllerRepository: "rodush/grait" }),
+  );
+  git(remote, "add", "--all");
+  git(remote, "commit", "-m", "Source main");
+  git(remote, "switch", "--quiet", "-c", "story");
+  await commitFile(remote, "docs/story.md", "story work\n");
+  git(remote, "switch", "--quiet", "main");
+  await commitFile(remote, "docs/main-1.md", "main moved\n");
+  const tip = await commitFile(remote, "docs/main-2.md", "main moved again\n");
+  let checkout;
+  if (shape === "merge") {
+    git(remote, "switch", "--quiet", "-c", "pull/1/merge");
+    git(remote, "merge", "--quiet", "--no-ff", "--no-edit", "story");
+    checkout = "pull/1/merge";
+  } else if (shape === "descendant") {
+    git(remote, "switch", "--quiet", "-c", "rebased-story");
+    await commitFile(remote, "docs/story.md", "story work\n");
+    await commitFile(remote, "docs/more.md", "more story work\n");
+    checkout = "rebased-story";
+  } else checkout = "story";
+  if (version) {
+    git(remote, "switch", "--quiet", checkout);
+    await commitFile(remote, "package.json", sourceManifest(version));
+  }
+  git(remote, "switch", "--quiet", "main");
+  const head = git(remote, "rev-parse", checkout);
+  const fileUrl = pathToFileURL(remote).href;
+  git(directory, "clone", "--quiet", "--depth", "1", "--branch", checkout, fileUrl, root);
+  assert.equal(git(root, "rev-parse", "--is-shallow-repository"), "true");
+  assert.equal(git(root, "rev-parse", "HEAD"), head);
+  git(root, "remote", "set-url", "origin", sourceRemoteUrl);
+  const { gateCliFreshness } = await import(
+    pathToFileURL(join(root, "scripts/lib/freshness.mjs")).href
+  );
+  const calls = [];
+  const run = (program, args, options = {}) => {
+    calls.push({ program, args: [...args], env: options.env });
+    if (failDeepening && isDeepeningFetch(args)) {
+      if (options.allowFailure)
+        return Promise.resolve({ stdout: "", stderr: "simulated network failure", code: 128 });
+      return Promise.reject(new Error("git command failed (exit 128): simulated network failure"));
+    }
+    return command(
+      program,
+      args.map((arg) => (arg === sourceRemoteUrl ? remote : arg)),
+      { ...options, env: { ...(options.env || process.env), GIT_ALLOW_PROTOCOL: "file" } },
+    );
+  };
+  t.mock.method(console, "error", () => {});
+  const gate = (commandName) => gateCliFreshness(commandName, { root, git: run });
+  return { root, head, tip, gate, calls };
+}
+
+const DEEPENING_FETCH_OPTION = /^--(?:unshallow|deepen|depth|shallow-since|shallow-exclude)\b/;
+
+/** Detects a Git fetch that deepens or unshallows the history of a shallow checkout. */
+function isDeepeningFetch(args) {
+  return args.includes("fetch") && args.some((arg) => DEEPENING_FETCH_OPTION.test(arg));
+}
+
+/** Asserts that every fetch the gate ran disabled credential helpers and carried no token. */
+function assertCredentialFreeFetches(calls) {
+  const fetches = calls.filter(({ args }) => args.includes("fetch"));
+  assert.ok(fetches.length > 0, "the gate fetched the source default branch");
+  for (const { args, env } of fetches) {
+    const helper = args.indexOf("credential.helper=");
+    assert.ok(helper > 0 && args[helper - 1] === "-c", `credential helpers disabled: ${args}`);
+    assert.ok(helper < args.indexOf("fetch"), `credential helpers disabled: ${args}`);
+    for (const name of ["GH_TOKEN", "GITHUB_TOKEN"])
+      assert.equal(env?.[name], undefined, `${name} is not exposed: ${args}`);
+  }
+}
+
+test("a same-version PR merge commit containing the source default-branch tip passes the freshness gate in a shallow clone", async (t) => {
+  const f = await shallowSourceClone(t, "merge");
+  for (const commandName of [...issueWorktreeCommands, "orchestrator worker"])
+    await assert.doesNotReject(() => f.gate(commandName), commandName);
+  assert.equal(git(f.root, "rev-parse", "HEAD"), f.head);
+  assertCredentialFreeFetches(f.calls);
+});
+
+test("a same-version story commit descending from the source default-branch tip passes the freshness gate in a shallow clone", async (t) => {
+  const f = await shallowSourceClone(t, "descendant");
+  for (const commandName of [...issueWorktreeCommands, "orchestrator worker"])
+    await assert.doesNotReject(() => f.gate(commandName), commandName);
+  assert.equal(git(f.root, "rev-parse", "HEAD"), f.head);
+  assertCredentialFreeFetches(f.calls);
+});
+
+test("a same-version story commit lacking the source default-branch tip stays refused in a shallow clone", async (t) => {
+  const f = await shallowSourceClone(t, "lacking");
+  for (const commandName of [...issueWorktreeCommands, "orchestrator worker"])
+    await assert.rejects(
+      () => f.gate(commandName),
+      ({ message }) => {
+        assert.ok(message.includes(f.tip), message);
+        assert.match(message, /revision differs from the required revision/, message);
+        return true;
+      },
+      commandName,
+    );
+  assert.equal(git(f.root, "rev-parse", "HEAD"), f.head);
+});
+
+const [sourceMajor] = sourceVersion.split(".").map(Number);
+const newerVersion = `${sourceMajor + 1}.0.0`;
+const olderVersion = "0.0.0";
+
+/** Returns the diagnostics the gate printed through the mocked console.error. */
+const printedWarnings = () =>
+  console.error.mock.calls.map(({ arguments: [message] }) => `${message}`);
+
+test("read-only commands warn that freshness could not be verified and continue when deepening a same-version shallow clone fails", async (t) => {
+  const f = await shallowSourceClone(t, "lacking", { failDeepening: true });
+  for (const commandName of readOnly) {
+    console.error.mock.resetCalls();
+    await assert.doesNotReject(() => f.gate(commandName), commandName);
+    const warnings = printedWarnings().filter((message) => message.includes(commandName));
+    assert.ok(
+      warnings.some((message) => /\b(?:cannot|could not|unable to)\b[^.]*\bverif/i.test(message)),
+      `grait ${commandName} warns that CLI freshness could not be verified`,
+    );
+  }
+  assert.equal(git(f.root, "rev-parse", "HEAD"), f.head);
+});
+
+test("state-changing commands stay refused when deepening a same-version shallow clone fails", async (t) => {
+  const f = await shallowSourceClone(t, "lacking", { failDeepening: true });
+  for (const commandName of [...issueWorktreeCommands, "orchestrator worker"])
+    await assert.rejects(() => f.gate(commandName), commandName);
+  assert.equal(git(f.root, "rev-parse", "HEAD"), f.head);
+});
+
+test("a newer-version shallow clone passes the freshness gate without deepening its history", async (t) => {
+  assert.ok(newerVersion !== sourceVersion);
+  const f = await shallowSourceClone(t, "lacking", { version: newerVersion });
+  for (const commandName of [...issueWorktreeCommands, "orchestrator worker", ...readOnly])
+    await assert.doesNotReject(() => f.gate(commandName), commandName);
+  assert.deepEqual(
+    f.calls.filter(({ args }) => isDeepeningFetch(args)).map(({ args }) => args.join(" ")),
+    [],
+    "no deepening fetch for a newer CLI",
+  );
+  assert.equal(git(f.root, "rev-parse", "--is-shallow-repository"), "true");
+});
+
+test("a newer-version shallow clone passes the freshness gate even when deepening would fail", async (t) => {
+  const f = await shallowSourceClone(t, "lacking", { version: newerVersion, failDeepening: true });
+  for (const commandName of [...issueWorktreeCommands, "orchestrator worker", ...readOnly])
+    await assert.doesNotReject(() => f.gate(commandName), commandName);
+});
+
+test("an older-version shallow clone is refused without deepening its history", async (t) => {
+  assert.ok(sourceVersion !== olderVersion, "the source version is above 0.0.0");
+  const f = await shallowSourceClone(t, "lacking", { version: olderVersion });
+  for (const commandName of [...issueWorktreeCommands, "orchestrator worker"])
+    await assert.rejects(
+      () => f.gate(commandName),
+      ({ message }) => {
+        assert.match(message, /older/, message);
+        return true;
+      },
+      commandName,
+    );
+  assert.deepEqual(
+    f.calls.filter(({ args }) => isDeepeningFetch(args)).map(({ args }) => args.join(" ")),
+    [],
+    "no deepening fetch for an older CLI",
+  );
+});
+
 /** Loads the gate as a packaged runtime outside any checkout, aimed at the given target repository. */
 async function packagedGate(t, targetRepository) {
   const directory = await scratch(t);

@@ -348,6 +348,14 @@ grait activate --acknowledge-unenforced-rules
 
 Each invocation attempts automatic ruleset configuration again. The repository variable `RULESET_ENFORCEMENT` records `pending`, `staged`, `active`, or `unenforced`; acknowledgement never claims that rules are active. Other setup failures, including invalid credentials, Project permissions, CI, or configuration, still require correction.
 
+## Update notice
+
+When both standard output and standard error are interactive terminals, `grait` checks the public npm registry for a newer stable `@rodush/grait` release and prints an update notice on standard error after the command finishes. The notice names the latest and running versions. Outside a pinned repository it suggests `npm install --global --ignore-scripts @rodush/grait@VERSION`. In a repository with `.grait/installation.json`, it suggests installing that version and then running `grait upgrade` on an integration branch; see [upgrade an existing installation](#upgrade-an-existing-grait-installation).
+
+The check is an anonymous read of the public package document. It ignores prerelease tags, gives up after about one second, and never changes the command's standard output or exit code. Registry and cache failures are silent. GRAIT records each check, including failed ones, in `$XDG_CACHE_HOME/grait/update-notice.json` (or `~/.cache/grait/update-notice.json`), so it contacts the registry at most once every 24 hours per user.
+
+The update notifier is disabled when `CI` is set or output is not a terminal. To turn it off, set `GRAIT_NO_UPDATE_NOTIFIER=1`.
+
 ## Upgrade an existing GRAIT installation
 
 Install the desired GRAIT version from the [public npm registry](#install-from-the-public-npm-registry) or [GitHub Packages](#install-from-github-packages), or run [the pinned CLI](#choose-and-run-a-pinned-cli) at the reviewed version or historical Git revision. In the target repository, create an integration branch and run the interactive upgrade.
