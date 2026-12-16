@@ -525,6 +525,60 @@ test("a same-version story branch lacking the source default-branch tip stays re
     );
 });
 
+const issueWorktreeCommands = [...storyCommands, "orchestrator verify", "orchestrator handoff"];
+
+test("the refusal for a story branch lacking the source default-branch tip names an up-to-date checkout's CLI and no merge into the branch", async (t) => {
+  const f = await sourceCheckout(t);
+  git(f.root, "switch", "--quiet", "-c", "agent/issue-7");
+  const head = await commitFile(f.root, "docs/story.md", "story work\n");
+  const tip = await commitFile(f.remote, "docs/main.md", "main moved\n");
+  for (const commandName of issueWorktreeCommands) {
+    const cli = commandName.split(" ")[0];
+    await assert.rejects(
+      () => f.gate(commandName),
+      ({ message }) => {
+        assert.ok(message.includes(tip), message);
+        assert.match(
+          message,
+          new RegExp(`\\bnode\\s+["']?[^"'\\s]+/scripts/${cli}\\.mjs\\b`),
+          message,
+        );
+        assert.match(message, /\bissue worktree\b/i, message);
+        assert.doesNotMatch(message, /\bgit\s+merge\s+(?!--ff-only\b)/, message);
+        assert.doesNotMatch(message, /\bgit\s+rebase\b/, message);
+        return true;
+      },
+      commandName,
+    );
+  }
+  assert.equal(git(f.root, "rev-parse", "HEAD"), head);
+});
+
+test("an up-to-date checkout's CLI passes the freshness gate from a story worktree lacking the tip and leaves its head unchanged", async (t) => {
+  const f = await sourceCheckout(t);
+  const story = join(dirname(f.root), "story");
+  git(f.root, "worktree", "add", "--quiet", "-b", "agent/issue-7", story);
+  const head = await commitFile(story, "docs/story.md", "story work\n");
+  const tip = await commitFile(f.remote, "docs/main.md", "main moved\n");
+  git(f.root, "pull", "--quiet", "--ff-only", f.remote, "main");
+  assert.equal(git(f.root, "rev-parse", "HEAD"), tip);
+  const run = (program, args, options) =>
+    command(
+      program,
+      args.map((arg) => (arg === sourceRemoteUrl ? f.remote : arg)),
+      options,
+    );
+  const { gateCliFreshness } = await import(
+    pathToFileURL(join(f.root, "scripts/lib/freshness.mjs")).href
+  );
+  for (const commandName of issueWorktreeCommands)
+    await assert.doesNotReject(
+      () => gateCliFreshness(commandName, { root: story, git: run }),
+      commandName,
+    );
+  assert.equal(git(story, "rev-parse", "HEAD"), head);
+});
+
 /** Loads the gate as a packaged runtime outside any checkout, aimed at the given target repository. */
 async function packagedGate(t, targetRepository) {
   const directory = await scratch(t);
@@ -767,7 +821,13 @@ async function nextRefusal(t, shape) {
   // Every fetch of the repository URL or of origin stays on disk.
   git(root, "remote", "set-url", "origin", remoteUrl);
   git(root, "config", `url.${remote}.insteadOf`, remoteUrl);
-  if (shape === "update-branch") {
+  let localHead = green;
+  if (shape === "unpushed") {
+    git(root, "config", "user.name", "Freshness Test");
+    git(root, "config", "user.email", "freshness@example.test");
+    git(root, "config", "commit.gpgsign", "false");
+    localHead = await commitFile(root, "local.md", "not pushed\n");
+  } else if (shape === "update-branch") {
     git(remote, "switch", "--quiet", "main");
     await commitFile(remote, "main.md", "main moved\n");
     git(remote, "switch", "--quiet", branch);
@@ -840,7 +900,7 @@ async function nextRefusal(t, shape) {
     delete globalThis[Symbol.for(nextKey)];
   }
   assert.ok(message, "next must refuse");
-  assert.equal(git(root, "rev-parse", "HEAD"), green);
+  assert.equal(git(root, "rev-parse", "HEAD"), localHead);
   assert.equal(state.tdd.head, green);
   assert.deepEqual(saved, []);
   return { message, green };
@@ -855,4 +915,12 @@ test("next points to resume-review when only the remote PR head advanced past re
 test("next omits resume-review when the remote PR head does not descend from recorded Green", async (t) => {
   const { message } = await nextRefusal(t, "rewritten");
   assert.doesNotMatch(message, /resume-review/);
+});
+
+test("next reports unpublished local commits after recorded Green without claiming the PR head advanced", async (t) => {
+  const { message } = await nextRefusal(t, "unpushed");
+  assert.match(message, /Current-head Green evidence is required/);
+  assert.doesNotMatch(message, /resume-review/);
+  assert.doesNotMatch(message, /PR head\b.*\badvanced/i);
+  assert.match(message, /\b(?:unpublished|unpushed)\b/i);
 });
