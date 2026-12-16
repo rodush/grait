@@ -43,6 +43,7 @@ const SOURCE_ORIGIN = new RegExp(
   "i",
 );
 const FULL_SHA = /^[a-f0-9]{40}$/;
+const REVISION_DIFFERS = "The running CLI revision differs from the required revision";
 const VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-[\w.-]+)?(?:\+[\w.-]+)?$/;
 
 /**
@@ -84,7 +85,7 @@ export function assessCliFreshness({ running, required, containsRequired = false
     running.revision !== required.revision &&
     !containsRequired
   )
-    return { fresh: false, reason: "The running CLI revision differs from the required revision" };
+    return { fresh: false, reason: REVISION_DIFFERS };
   return { fresh: true, reason: "The running CLI is current" };
 }
 
@@ -432,14 +433,27 @@ export async function gateCliFreshness(commandName, { root = process.cwd(), git 
     identity = { required, checkout, instead: sourceRemedy(commandName) };
   }
   const running = await runningCli(git);
+  let containsRequired = false;
+  // Only a same-version revision mismatch depends on ancestry; other outcomes need no history.
+  if (
+    identity.checkout &&
+    assessCliFreshness({ running, required: identity.required }).reason === REVISION_DIFFERS
+  ) {
+    try {
+      containsRequired = await containsRevision(identity.checkout, git, running, identity.required);
+    } catch (error) {
+      if (!READ_ONLY_COMMANDS.has(commandName)) throw error;
+      console.error(
+        `Warning: cannot verify CLI freshness for grait ${commandName}: ${error.message}`,
+      );
+    }
+  }
   const { warning } = enforceCliFreshness({
     command: commandName,
     running,
     required: identity.required,
     instead: identity.instead,
-    containsRequired:
-      Boolean(identity.checkout) &&
-      (await containsRevision(identity.checkout, git, running, identity.required)),
+    containsRequired,
   });
   if (warning) console.error(warning);
 }
