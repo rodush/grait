@@ -28,7 +28,6 @@ import {
 
 /** Command-line options that only `setup` accepts. */
 const SETUP_OPTIONS = Object.freeze({
-  HELP: "help",
   PLAN: "plan",
   YES: "yes",
   NO_BROWSER: "no-browser",
@@ -165,7 +164,7 @@ async function requireSetupWorkspace() {
 async function main() {
   const { values } = parseArgs({
     options: {
-      [SETUP_OPTIONS.HELP]: { type: "boolean" },
+      [CLI_OPTIONS.HELP]: { type: "boolean" },
       [SETUP_OPTIONS.PLAN]: { type: "boolean" },
       [SETUP_OPTIONS.YES]: { type: "boolean" },
       [CLI_OPTIONS.ACKNOWLEDGE_UNENFORCED_RULES]: { type: "boolean" },
@@ -181,7 +180,7 @@ async function main() {
       [SETUP_OPTIONS.REVIEWER_KEY]: { type: "string" },
     },
   });
-  if (values[SETUP_OPTIONS.HELP]) {
+  if (values[CLI_OPTIONS.HELP]) {
     console.log(
       "GRAIT local setup\n\nnpm run setup -- [--plan] [--repo OWNER/REPO] [--harness codex|claude|copilot]\n  --yes              Accept the displayed configuration plan\n  --acknowledge-unenforced-rules   Explicitly continue if GitHub rulesets cannot be configured\n  --no-browser       Print approval URLs (forward the localhost callback port over SSH)\n  --project-owner LOGIN --project-number NUMBER   Bind an existing Project\n  --maintainers LOGIN,LOGIN   Human code owners (default: signed-in GitHub user)\n  --writer-key PATH --reviewer-key PATH   Import private keys for existing Apps\n  --publish          Retry only the saved configuration push/PR after a failure\n  --activate         Activate after human merge and successful default-branch CI\n\nAll AI runs in your native harness using its own login. No provider API keys are requested. See docs/installation.md.",
     );

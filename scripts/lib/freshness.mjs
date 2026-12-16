@@ -3,9 +3,12 @@ import { join } from "node:path";
 import { withoutCredentials } from "./setup-process.mjs";
 import { bundledRuntime, runtimeDirectory } from "./runtime-resources.mjs";
 import {
+  CLI_COMMANDS,
+  GITHUB_COMMANDS,
   GITHUB_URL,
   INSTALLATION_FILE,
   NO_CREDENTIAL_HELPERS,
+  ORCHESTRATOR_COMMANDS,
   PACKAGE_NAME,
   SOURCE_DEFAULT_BRANCH,
   SOURCE_REPOSITORY,
@@ -16,23 +19,41 @@ import {
 
 export { INSTALLATION_FILE, SOURCE_DEFAULT_BRANCH, SOURCE_REPOSITORY };
 
+/**
+ * Qualifies `grait orchestrator` tasks as freshness command names, such as `orchestrator claim`.
+ * @param {string[]} tasks - Orchestrator tasks.
+ * @returns {string[]} Qualified command names.
+ */
+const orchestratorCommands = (tasks) => tasks.map((task) => `${CLI_COMMANDS.ORCHESTRATOR} ${task}`);
+
+/**
+ * Qualifies `grait github` tasks as freshness command names, such as `github push`.
+ * @param {string[]} tasks - GitHub tasks.
+ * @returns {string[]} Qualified command names.
+ */
+const githubCommands = (tasks) => tasks.map((task) => `${CLI_COMMANDS.GITHUB} ${task}`);
+
 export const STATE_CHANGING_COMMANDS = new Set([
-  "orchestrator ready",
-  "orchestrator rescope",
-  "orchestrator claim",
-  "orchestrator worktree",
-  "orchestrator worker",
-  "orchestrator verify",
-  "orchestrator handoff",
-  "orchestrator next",
-  "orchestrator resume-review",
-  "orchestrator review",
-  "orchestrator ready-pr",
-  "orchestrator sync",
-  "github push",
-  "github pr",
+  ...orchestratorCommands([
+    ORCHESTRATOR_COMMANDS.READY,
+    ORCHESTRATOR_COMMANDS.RESCOPE,
+    ORCHESTRATOR_COMMANDS.CLAIM,
+    ORCHESTRATOR_COMMANDS.WORKTREE,
+    ORCHESTRATOR_COMMANDS.WORKER,
+    ORCHESTRATOR_COMMANDS.VERIFY,
+    ORCHESTRATOR_COMMANDS.HANDOFF,
+    ORCHESTRATOR_COMMANDS.NEXT,
+    ORCHESTRATOR_COMMANDS.RESUME_REVIEW,
+    ORCHESTRATOR_COMMANDS.REVIEW,
+    ORCHESTRATOR_COMMANDS.READY_PR,
+    ORCHESTRATOR_COMMANDS.SYNC,
+  ]),
+  ...githubCommands([GITHUB_COMMANDS.PUSH, GITHUB_COMMANDS.PR]),
 ]);
-export const READ_ONLY_COMMANDS = new Set(["orchestrator status", "github checks"]);
+export const READ_ONLY_COMMANDS = new Set([
+  ...orchestratorCommands([ORCHESTRATOR_COMMANDS.STATUS]),
+  ...githubCommands([GITHUB_COMMANDS.CHECKS]),
+]);
 
 const UNSHALLOW = "--unshallow";
 

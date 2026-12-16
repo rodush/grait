@@ -85,8 +85,12 @@ export const SETUP_STATE_KEYS = Object.freeze({
   RELEASE_APP_ID: "release-app-id",
 });
 
-/** Other command-line option names shared by `setup`, `bootstrap`, and `activate`. */
+/** Other command-line option names shared by more than one GRAIT CLI command. */
 export const CLI_OPTIONS = Object.freeze({
+  HELP: "help",
+  ISSUE: "issue",
+  PR: "pr",
+  FILE: "file",
   REPO: "repo",
   MAINTAINERS: "maintainers",
   APPLY: "apply",
@@ -117,9 +121,35 @@ export const TDD_STAGES = Object.freeze({
   REVIEW: "review",
 });
 
-/** Orchestrator CLI tasks referenced outside the command parser. */
+/** Top-level `grait` commands that dispatch to task-based CLIs. */
+export const CLI_COMMANDS = Object.freeze({
+  ORCHESTRATOR: "orchestrator",
+  GITHUB: "github",
+});
+
+/** Tasks of the `grait orchestrator` command, in their help order. */
 export const ORCHESTRATOR_COMMANDS = Object.freeze({
+  START: "start",
+  READY: "ready",
+  RESCOPE: "rescope",
+  CLAIM: "claim",
+  WORKTREE: "worktree",
+  WORKER: "worker",
+  VERIFY: "verify",
+  HANDOFF: "handoff",
+  NEXT: "next",
+  READY_PR: "ready-pr",
   RESUME_REVIEW: "resume-review",
+  REVIEW: "review",
+  SYNC: "sync",
+  STATUS: "status",
+});
+
+/** Tasks of the `grait github` command, in their help order. */
+export const GITHUB_COMMANDS = Object.freeze({
+  PUSH: "push",
+  PR: "pr",
+  CHECKS: "checks",
 });
 
 /** Marker that identifies the automation state comment on an issue. */
