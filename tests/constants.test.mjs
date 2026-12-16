@@ -845,3 +845,251 @@ test("shared CLI error messages and the test file placeholder are defined once i
   );
   await assertSingleDefinition(["{testFiles}"], "standalone", "test file placeholder");
 });
+
+/**
+ * Lists module-scoped literal occurrences of values at the cited review sites.
+ * @param {Object.<string, string[]>} valuesByModule Banned standalone literals keyed by module.
+ * @returns {Promise<string>} Comma-separated `module:value` offenders.
+ */
+async function citedLiterals(valuesByModule) {
+  const offenders = [];
+  for (const [module, values] of Object.entries(valuesByModule))
+    offenders.push(await literalsInModules([module], values, withoutExternalCommandArguments));
+  return offenders.filter(Boolean).join(", ");
+}
+
+async function assertExported(values, label) {
+  const exported = exportedValues(await loadConstantsModule());
+  const missing = values.filter((value) => !exported.includes(value));
+  assertPublicEqual(missing.join(", "), "", `${label} missing from constants exports`);
+}
+
+async function assertConstantsDefineOnce(values, kind, label) {
+  const { constants } = await readToolingModules();
+  const problems = values
+    .map((value) => [value, literalCounters[kind](constants, value)])
+    .filter(([, count]) => count !== 1)
+    .map(([value, count]) => `${value} defined ${count}x`);
+  assertPublicEqual(problems.join(", "), "", `${label} not defined once in constants`);
+}
+
+async function substringsInModules(modules, values) {
+  const offenders = [];
+  for (const module of modules) {
+    const source = await readScriptModule(module);
+    for (const value of values) if (source.includes(value)) offenders.push(`${module}:${value}`);
+  }
+  return offenders.join(", ");
+}
+
+test("review-loop actions human-merge and wait-ci are defined once in the constants module", async () => {
+  const constants = await loadConstantsModule();
+  assertPublicEqual(
+    constants.DECISION_ACTIONS?.HUMAN_MERGE,
+    "human-merge",
+    "DECISION_ACTIONS.HUMAN_MERGE value",
+  );
+  await assertExported(["wait-ci"], "wait-ci action");
+  await assertSingleDefinition(["human-merge", "wait-ci"], "standalone", "review-loop actions");
+});
+
+test("the DISMISSED review state is defined once in the constants module", async () => {
+  await assertSingleDefinition(["DISMISSED"], "standalone", "DISMISSED review state");
+});
+
+test("constants module exports REVIEW_VERDICTS and defines each verdict once", async () => {
+  const constants = await loadConstantsModule();
+  for (const verdict of ["APPROVE", "REQUEST_CHANGES", "COMMENT"])
+    assertPublicEqual(constants.REVIEW_VERDICTS?.[verdict], verdict, `REVIEW_VERDICTS.${verdict}`);
+  await assertSingleDefinition(["APPROVE", "REQUEST_CHANGES", "COMMENT"], "standalone", "verdicts");
+});
+
+const githubStateValues = ["open", "closed", "completed", "success", "failure", "error"];
+
+test("GitHub PR, check and commit-status states are defined once in the constants module", async () => {
+  await assertExported(githubStateValues, "GitHub states");
+  await assertConstantsDefineOnce(githubStateValues, "standalone", "GitHub states");
+  const offenders = await citedLiterals({
+    "scripts/lib/orchestrator.mjs": githubStateValues,
+    "scripts/lib/policy.mjs": ["closed", "completed"],
+    "src/installation-merge.mjs": ["open"],
+    "scripts/activate.mjs": ["success"],
+    "scripts/release.mjs": ["success"],
+  });
+  assertPublicEqual(offenders, "", "GitHub state literals at cited sites");
+});
+
+const rulesetEnforcementValues = ["pending", "active", "unenforced", "staged"];
+
+test("RULESET_ENFORCEMENT values are defined once and shared by bootstrap and activate", async () => {
+  await assertExported(rulesetEnforcementValues, "ruleset enforcement states");
+  await assertConstantsDefineOnce(rulesetEnforcementValues, "standalone", "enforcement states");
+  const offenders = await citedLiterals({
+    "scripts/bootstrap.mjs": ["pending"],
+    "scripts/activate.mjs": rulesetEnforcementValues,
+    "scripts/lib/ruleset-setup.mjs": ["active", "unenforced", "staged"],
+    "scripts/lib/setup-state.mjs": ["active", "unenforced"],
+  });
+  const activate = await readScriptModule("scripts/activate.mjs");
+  const localCopy = /\bPENDING_ENFORCEMENT\b/.test(activate) ? "scripts/activate.mjs:local" : "";
+  assertPublicEqual(
+    [offenders, localCopy].filter(Boolean).join(", "),
+    "",
+    "ruleset enforcement literals",
+  );
+});
+
+test("AUTOMATION_ENABLED values true and false are defined once in the constants module", async () => {
+  await assertExported(["true", "false"], "AUTOMATION_ENABLED values");
+  await assertConstantsDefineOnce(["true", "false"], "standalone", "AUTOMATION_ENABLED values");
+  const values = ["true", "false"];
+  const offenders = await citedLiterals({
+    "scripts/setup.mjs": values,
+    "scripts/bootstrap.mjs": values,
+    "scripts/activate.mjs": values,
+    "scripts/lib/local-context.mjs": values,
+    "src/installer-services.mjs": values,
+  });
+  assertPublicEqual(offenders, "", "AUTOMATION_ENABLED value literals");
+});
+
+const remainingSharedMessages = [
+  "This checkout is configured for another repository",
+  "Include the applying administrator among --maintainers",
+  "Interactive confirmation is required; inspect --plan and use --yes to authorize it explicitly",
+  "Setup cancelled before applying this step",
+];
+
+test("remaining shared error messages are ERROR_MESSAGES values defined once", async () => {
+  const messages = Object.values((await loadConstantsModule()).ERROR_MESSAGES ?? {});
+  const missing = remainingSharedMessages.filter((message) => !messages.includes(message));
+  assertPublicEqual(missing.join(" | "), "", "ERROR_MESSAGES missing shared messages");
+  await assertSingleDefinition(remainingSharedMessages, "substring", "shared messages");
+});
+
+test("harness-choice messages keep their text and list harnesses from SUPPORTED_HARNESSES", async () => {
+  const { validateTarget } = await import("../src/installation-record.mjs");
+  assert.throws(
+    () => validateTarget({ repository: "owner/repository", harness: "unknown", version: "1.0.0" }),
+    { message: "Choose codex, claude, or copilot" },
+  );
+  const { generateProjectArtifacts } = await import("../src/project-policy.mjs");
+  await assert.rejects(generateProjectArtifacts({ harness: "unknown", version: "1.0.0" }), {
+    message: "Choose a supported harness: codex, claude, or copilot",
+  });
+  assertPublicEqual(
+    await substringsInModules(
+      ["src/installation-record.mjs", "src/project-policy.mjs"],
+      ["codex, claude, or copilot"],
+    ),
+    "",
+    "inline harness lists in harness-choice messages",
+  );
+});
+
+test("installer workflow paths are built from one workflow directory constant", async () => {
+  const exported = exportedValues(await loadConstantsModule());
+  assertPublicEqual(
+    exported.some((value) => value === ".github/workflows" || value === ".github/workflows/"),
+    true,
+    "exported workflow directory",
+  );
+  await assertConstantsDefineOnce([".github/workflows"], "substring", "workflow directory");
+  assertPublicEqual(
+    await substringsInModules(
+      ["src/installation-record.mjs", "src/installer.mjs", "src/migration.mjs", "src/upgrade.mjs"],
+      [".github/workflows/${"],
+    ),
+    "",
+    "workflow paths built from a literal directory",
+  );
+});
+
+test("CI workflow file, CODEOWNERS fallbacks and default ownership text are defined once", async () => {
+  await assertExported(["ci.yml", "CODEOWNERS", "docs/CODEOWNERS"], "repository paths");
+  await assertSingleDefinition(["ci.yml"], "substring", "CI workflow file");
+  await assertSingleDefinition(["CODEOWNERS", "docs/CODEOWNERS"], "standalone", "CODEOWNERS paths");
+  await assertSingleDefinition(
+    ["# Human ownership is required for every change."],
+    "substring",
+    "default CODEOWNERS text",
+  );
+});
+
+test("setup directory names and the CLI source entry are defined once", async () => {
+  await assertExported(["grait-setup", "issue-scratch", "src/cli.mjs"], "setup and source paths");
+  await assertSingleDefinition(
+    ["grait-setup", "issue-scratch", "src/cli.mjs"],
+    "standalone",
+    "setup and source paths",
+  );
+});
+
+const reasoningLevels = ["low", "medium", "high", "xhigh", "max"];
+
+test("default harness and supported engines come from HARNESS and SUPPORTED_HARNESSES", async () => {
+  const installer = withoutExternalCommandArguments(await readScriptModule("src/installer.mjs"));
+  const offenders = ["codex", "claude", "copilot"]
+    .filter((harness) => countStandaloneLiteral(installer, harness))
+    .map((harness) => `src/installer.mjs:${harness}`);
+  const initContext = await readScriptModule("src/init-context.mjs");
+  if (/return\s+(["'`])codex\1/.test(initContext)) offenders.push("src/init-context.mjs:codex");
+  assertPublicEqual(offenders.join(", "), "", "literal harness defaults");
+});
+
+test("default reasoning and shared effort levels are defined once in the constants module", async () => {
+  await assertExported(["medium"], "default reasoning");
+  await assertConstantsDefineOnce(reasoningLevels, "standalone", "effort levels");
+  const offenders = await citedLiterals({
+    "src/installer.mjs": ["medium"],
+    "scripts/setup.mjs": ["medium"],
+    "scripts/lib/harness-runtime.mjs": ["medium"],
+    "scripts/lib/role-profiles.mjs": reasoningLevels,
+    "scripts/lib/policy.mjs": reasoningLevels,
+  });
+  assertPublicEqual(offenders, "", "reasoning level literals");
+});
+
+test("npm allow-git, no-global, json and registry flags are NPM_FLAGS values defined once", async () => {
+  const flags = Object.values((await loadConstantsModule()).NPM_FLAGS ?? {});
+  const missing = ["--allow-git=root", "--no-global", "--json"].filter((f) => !flags.includes(f));
+  if (!flags.includes("--registry") && !flags.includes("--registry=")) missing.push("--registry");
+  assertPublicEqual(missing.join(", "), "", "NPM_FLAGS missing flags");
+  await assertSingleDefinition(["--allow-git=root", "--no-global"], "flag", "npm policy flags");
+  await assertConstantsDefineOnce(["--json"], "standalone", "npm json flag");
+  const offenders = [
+    await literalsInModules(
+      ["scripts/pack-package.mjs", "scripts/publish-package.mjs"],
+      ["--json"],
+    ),
+  ];
+  for (const { repositoryPath, source } of (await readToolingModules()).others)
+    for (const fragment of ["--registry", ":registry"])
+      if (source.includes(fragment)) offenders.push(`${repositoryPath}:${fragment}`);
+  assertPublicEqual(offenders.filter(Boolean).join(", "), "", "inline npm json and registry flags");
+});
+
+test("the node adapter literal-files flag is defined once and shared", async () => {
+  await assertExported(["--literal-files"], "node adapter flag");
+  await assertSingleDefinition(["--literal-files"], "substring", "node adapter flag");
+});
+
+test("the Git package source pattern derives from GITHUB_URL and SOURCE_REPOSITORY", async () => {
+  const source = await readScriptModule("src/installation-revision.mjs");
+  const offenders = ["github\\.com", "rodush"].filter((fragment) => source.includes(fragment));
+  assertPublicEqual(offenders.join(", "), "", "hard-coded Git source pattern fragments");
+});
+
+test("init re-invocation names its command and options through CLI_COMMANDS and CLI_OPTIONS", async () => {
+  const constants = await loadConstantsModule();
+  assertPublicEqual(
+    Object.values(constants.CLI_OPTIONS ?? {}).includes("cwd"),
+    true,
+    "CLI_OPTIONS includes cwd",
+  );
+  const source = await readScriptModule("src/installation-cli.mjs");
+  const offenders = ["--cwd", "init", "--revision", "--revision="].filter((value) =>
+    countStandaloneLiteral(source, value),
+  );
+  assertPublicEqual(offenders.join(", "), "", "src/installation-cli.mjs literal argv");
+});
