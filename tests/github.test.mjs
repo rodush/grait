@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { GitHub } from "../scripts/lib/github.mjs";
-import { Ledger, STATE_MARKER } from "../scripts/lib/ledger.mjs";
+import { Ledger } from "../scripts/lib/ledger.mjs";
+import { STATE_MARKER } from "../scripts/lib/constants.mjs";
 import { Project } from "../scripts/lib/project.mjs";
 
 test("REST pagination reads beyond the first hundred results", async () => {

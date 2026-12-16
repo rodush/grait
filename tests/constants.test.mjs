@@ -127,29 +127,24 @@ for (const [exportName, expected] of Object.entries(expectedGroups)) {
   });
 }
 
-test("TDD_ROLES is defined in the constants module and re-exported unchanged by lib/tdd.mjs", async () => {
+test("TDD_ROLES is defined in the constants module and lib/tdd.mjs does not re-export it", async () => {
   const constants = await loadConstantsModule();
   assert.ok(Array.isArray(constants.TDD_ROLES));
   assert.deepEqual(constants.TDD_ROLES, ["tester", "implementer"]);
   const tdd = await import("../scripts/lib/tdd.mjs");
-  assertPublicEqual(
-    tdd.TDD_ROLES === constants.TDD_ROLES,
-    true,
-    "lib/tdd.mjs TDD_ROLES is the constants module array",
-  );
+  assertPublicEqual("TDD_ROLES" in tdd, false, "lib/tdd.mjs re-exports TDD_ROLES");
 });
 
-test("STATE_MARKER from lib/ledger.mjs is the constants module value", async () => {
-  const constants = await loadConstantsModule();
+test("lib/ledger.mjs does not re-export the constants module STATE_MARKER", async () => {
   const ledger = await import("../scripts/lib/ledger.mjs");
-  assertPublicEqual(ledger.STATE_MARKER, constants.STATE_MARKER, "ledger STATE_MARKER");
+  assertPublicEqual("STATE_MARKER" in ledger, false, "lib/ledger.mjs re-exports STATE_MARKER");
 });
 
-test("DEFAULT_MAX_READY is 5 in the constants module and lib/policy.mjs defaultMaxReady is sourced from it", async () => {
+test("DEFAULT_MAX_READY is 5 in the constants module and lib/policy.mjs exports no defaultMaxReady alias", async () => {
   const constants = await loadConstantsModule();
   assertPublicEqual(constants.DEFAULT_MAX_READY, 5, "DEFAULT_MAX_READY value");
   const policy = await import("../scripts/lib/policy.mjs");
-  assertPublicEqual(policy.defaultMaxReady, constants.DEFAULT_MAX_READY, "policy defaultMaxReady");
+  assertPublicEqual("defaultMaxReady" in policy, false, "lib/policy.mjs exports defaultMaxReady");
   const policySource = stripComments(
     await readFile(join(scriptsDirectory, "lib", "policy.mjs"), "utf8"),
   );
@@ -621,18 +616,72 @@ test("internal runtime dispatch flags are defined once in the constants module",
   );
 });
 
-test("npm install safety and transport flags are defined once in the constants module", async () => {
-  await assertSingleDefinition(
-    [
-      "--ignore-scripts",
-      "--no-audit",
-      "--no-fund",
-      "--no-package-lock",
-      "--prefer-online",
-      "--prefix",
-    ],
-    "flag",
-    "npm flags",
+const npmFlags = [
+  "--ignore-scripts",
+  "--no-audit",
+  "--no-fund",
+  "--no-package-lock",
+  "--prefer-online",
+  "--prefix",
+  "--allow-git=root",
+  "--no-global",
+  "--json",
+  "--registry",
+  ":registry",
+];
+
+const inlineNpmFlagSites = {
+  "scripts/pack-package.mjs": [
+    "--json",
+    "--ignore-scripts",
+    "--prefix",
+    "--no-audit",
+    "--no-fund",
+    "--no-package-lock",
+  ],
+  "scripts/publish-package.mjs": ["--json", "--registry=", "--prefer-online", "--ignore-scripts"],
+  "scripts/setup.mjs": ["--ignore-scripts", "--no-audit", "--no-fund"],
+  "scripts/validate-local.mjs": ["--ignore-scripts"],
+  "scripts/lib/update-notice.mjs": ["--ignore-scripts"],
+  "scripts/lib/freshness.mjs": ["--ignore-scripts"],
+  "src/installation-revision.mjs": [
+    "--ignore-scripts",
+    "--prefix",
+    "--no-global",
+    "--no-audit",
+    "--no-fund",
+    "--no-package-lock",
+    "--prefer-online",
+    "--allow-git=root",
+    "--registry=",
+    ":registry=",
+  ],
+  "src/installer.mjs": ["--ignore-scripts", "--registry=", ":registry=", "--allow-git=root"],
+};
+
+test("npm command flags are written inline where used, not grouped in the constants module", async () => {
+  const constants = await loadConstantsModule();
+  const exported = exportedValues(constants).filter((value) => typeof value === "string");
+  const problems = [
+    "NPM_FLAGS" in constants ? "constants exports NPM_FLAGS" : "",
+    ...npmFlags
+      .filter((flag) => exported.some((value) => value.includes(flag)))
+      .map((flag) => `constants exports ${flag}`),
+    ...(await toolingModulesMatching(/\bNPM_FLAGS\b/)).map((module) => `${module}:NPM_FLAGS`),
+  ];
+  const { constants: constantsSource } = await readToolingModules();
+  for (const flag of npmFlags)
+    if (constantsSource.includes(flag)) problems.push(`constants defines ${flag}`);
+  for (const [module, flags] of Object.entries(inlineNpmFlagSites)) {
+    const source = await readScriptModule(module);
+    for (const flag of flags) if (!source.includes(flag)) problems.push(`${module} lacks ${flag}`);
+  }
+  assertPublicEqual(problems.filter(Boolean).join(", "), "", "npm flags not inline");
+  const { globalInstallCommand } = await import("../src/installation-revision.mjs");
+  assertPublicEqual(
+    globalInstallCommand,
+    "npm install --global --ignore-scripts @rodush/grait@VERSION",
+    "global install command",
   );
 });
 
@@ -816,12 +865,74 @@ test("setup exit codes 2 and 130 are named constants rather than inline numbers"
   assertPublicEqual(offenders.join(", "), "", "inline setup exit codes");
 });
 
-test("GitHub REST API base URL, media type and version are defined once in the constants module", async () => {
-  await assertSingleDefinition(
-    ["https://api.github.com", "application/vnd.github+json", "2026-03-10"],
-    "substring",
-    "GitHub API protocol values",
-  );
+const githubApiValues = ["https://api.github.com", "application/vnd.github+json", "2026-03-10"];
+
+/**
+ * Records the URL and headers of each request and answers with an empty JSON object.
+ * @returns {{fetcher: Function, requests: {url: string, headers: object}[]}} Stub and log.
+ */
+function recordingFetcher() {
+  const requests = [];
+  const fetcher = async (url, options) => {
+    requests.push({ url: String(url), headers: options?.headers ?? {} });
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  };
+  return { fetcher, requests };
+}
+
+test("the shared GitHub client owns the REST API URL, media type and version", async () => {
+  const constants = await loadConstantsModule();
+  const { constants: constantsSource, others } = await readToolingModules();
+  const clientSource =
+    others.find(({ repositoryPath }) => repositoryPath === "scripts/lib/github.mjs")?.source ?? "";
+  const problems = ["GITHUB_API" in constants ? "constants exports GITHUB_API" : ""];
+  for (const value of githubApiValues) {
+    if (constantsSource.includes(value)) problems.push(`constants defines ${value}`);
+    const count = countSubstring(clientSource, value);
+    if (count !== 1) problems.push(`scripts/lib/github.mjs defines ${value} ${count}x`);
+  }
+  for (const { repositoryPath, source } of others) {
+    if (repositoryPath === "scripts/lib/github.mjs") continue;
+    for (const value of [...githubApiValues, "X-GitHub-Api-Version"])
+      if (source.includes(value)) problems.push(`${repositoryPath}:${value}`);
+    if (/\bGITHUB_API\b/.test(source)) problems.push(`${repositoryPath}:GITHUB_API`);
+  }
+  const setupApps = await readScriptModule("scripts/lib/setup-apps.mjs");
+  if (!/from\s+["']\.\/github\.mjs["']/.test(setupApps))
+    problems.push("scripts/lib/setup-apps.mjs does not import the shared client headers");
+  if (/\bAccept\s*:/.test(setupApps)) problems.push("scripts/lib/setup-apps.mjs:Accept");
+  assertPublicEqual(problems.filter(Boolean).join(", "), "", "GitHub API protocol values");
+});
+
+test("GitHub API requests keep their URL, media type and API version headers", async (t) => {
+  const previous = process.env.GITHUB_API_URL;
+  delete process.env.GITHUB_API_URL;
+  t.after(() => {
+    if (previous === undefined) delete process.env.GITHUB_API_URL;
+    else process.env.GITHUB_API_URL = previous;
+  });
+  const { GitHub } = await import("../scripts/lib/github.mjs");
+  const { githubRequest } = await import("../scripts/lib/setup-apps.mjs");
+  const client = recordingFetcher();
+  await new GitHub("token", { fetcher: client.fetcher }).request("repos/acme/service");
+  const setup = recordingFetcher();
+  await githubRequest("repos/acme/service", { token: "token", fetcher: setup.fetcher });
+  for (const [label, { requests }] of Object.entries({ client, setup })) {
+    const [request] = requests;
+    assertPublicEqual(request?.url, "https://api.github.com/repos/acme/service", `${label} URL`);
+    assertPublicEqual(request?.headers.Accept, "application/vnd.github+json", `${label} Accept`);
+    assertPublicEqual(
+      request?.headers["X-GitHub-Api-Version"],
+      "2026-03-10",
+      `${label} API version`,
+    );
+    assertPublicEqual(request?.headers.Authorization, "Bearer token", `${label} Authorization`);
+    assertPublicEqual(
+      request?.headers["Content-Type"],
+      "application/json",
+      `${label} Content-Type`,
+    );
+  }
 });
 
 test("GitHub review states are defined once in the constants module", async () => {
@@ -832,17 +943,50 @@ test("GitHub review states are defined once in the constants module", async () =
   );
 });
 
-test("shared CLI error messages and the test file placeholder are defined once in the constants module", async () => {
-  await assertSingleDefinition(
-    [
-      "Ten review rounds exhausted",
-      "Choose either --plan or --yes",
-      "Invalid Project number",
-      "Provide --repo OWNER/REPOSITORY",
-    ],
-    "substring",
-    "shared messages",
-  );
+const inlineErrorMessages = {
+  "Ten review rounds exhausted": ["scripts/lib/policy.mjs", "scripts/lib/orchestrator.mjs"],
+  "Choose either --plan or --yes": [
+    "src/migration.mjs",
+    "src/upgrade.mjs",
+    "src/installation-cli.mjs",
+  ],
+  "Invalid Project number": ["scripts/setup.mjs", "src/installer.mjs"],
+  "Provide --repo OWNER/REPOSITORY": ["src/installation-record.mjs", "src/init-context.mjs"],
+  "This checkout is configured for another repository": [
+    "scripts/setup.mjs",
+    "src/init-context.mjs",
+    "src/installer.mjs",
+  ],
+  "Include the applying administrator among --maintainers": [
+    "scripts/setup.mjs",
+    "src/installer-services.mjs",
+  ],
+  "Interactive confirmation is required; inspect --plan and use --yes to authorize it explicitly": [
+    "scripts/lib/setup-process.mjs",
+    "src/setup-terminal.mjs",
+  ],
+  "Setup cancelled before applying this step": [
+    "scripts/lib/setup-process.mjs",
+    "src/setup-terminal.mjs",
+  ],
+};
+
+test("error messages are written inline at their use sites and the test file placeholder is shared", async () => {
+  const constants = await loadConstantsModule();
+  const { constants: constantsSource } = await readToolingModules();
+  const problems = [
+    "ERROR_MESSAGES" in constants ? "constants exports ERROR_MESSAGES" : "",
+    ...(await toolingModulesMatching(/\bERROR_MESSAGES\b/)).map(
+      (module) => `${module}:ERROR_MESSAGES`,
+    ),
+  ];
+  for (const [message, modules] of Object.entries(inlineErrorMessages)) {
+    if (constantsSource.includes(message)) problems.push(`constants defines "${message}"`);
+    for (const module of modules)
+      if (!(await readScriptModule(module)).includes(message))
+        problems.push(`${module} lacks "${message}"`);
+  }
+  assertPublicEqual(problems.filter(Boolean).join(", "), "", "error messages not inline");
   await assertSingleDefinition(["{testFiles}"], "standalone", "test file placeholder");
 });
 
@@ -953,20 +1097,6 @@ test("AUTOMATION_ENABLED values true and false are defined once in the constants
   assertPublicEqual(offenders, "", "AUTOMATION_ENABLED value literals");
 });
 
-const remainingSharedMessages = [
-  "This checkout is configured for another repository",
-  "Include the applying administrator among --maintainers",
-  "Interactive confirmation is required; inspect --plan and use --yes to authorize it explicitly",
-  "Setup cancelled before applying this step",
-];
-
-test("remaining shared error messages are ERROR_MESSAGES values defined once", async () => {
-  const messages = Object.values((await loadConstantsModule()).ERROR_MESSAGES ?? {});
-  const missing = remainingSharedMessages.filter((message) => !messages.includes(message));
-  assertPublicEqual(missing.join(" | "), "", "ERROR_MESSAGES missing shared messages");
-  await assertSingleDefinition(remainingSharedMessages, "substring", "shared messages");
-});
-
 test("harness-choice messages keep their text and list harnesses from SUPPORTED_HARNESSES", async () => {
   const { validateTarget } = await import("../src/installation-record.mjs");
   assert.throws(
@@ -1048,25 +1178,6 @@ test("default reasoning and shared effort levels are defined once in the constan
     "scripts/lib/policy.mjs": reasoningLevels,
   });
   assertPublicEqual(offenders, "", "reasoning level literals");
-});
-
-test("npm allow-git, no-global, json and registry flags are NPM_FLAGS values defined once", async () => {
-  const flags = Object.values((await loadConstantsModule()).NPM_FLAGS ?? {});
-  const missing = ["--allow-git=root", "--no-global", "--json"].filter((f) => !flags.includes(f));
-  if (!flags.includes("--registry") && !flags.includes("--registry=")) missing.push("--registry");
-  assertPublicEqual(missing.join(", "), "", "NPM_FLAGS missing flags");
-  await assertSingleDefinition(["--allow-git=root", "--no-global"], "flag", "npm policy flags");
-  await assertConstantsDefineOnce(["--json"], "standalone", "npm json flag");
-  const offenders = [
-    await literalsInModules(
-      ["scripts/pack-package.mjs", "scripts/publish-package.mjs"],
-      ["--json"],
-    ),
-  ];
-  for (const { repositoryPath, source } of (await readToolingModules()).others)
-    for (const fragment of ["--registry", ":registry"])
-      if (source.includes(fragment)) offenders.push(`${repositoryPath}:${fragment}`);
-  assertPublicEqual(offenders.filter(Boolean).join(", "), "", "inline npm json and registry flags");
 });
 
 test("the node adapter literal-files flag is defined once and shared", async () => {
@@ -1201,14 +1312,12 @@ test("REVIEW_VERDICT_STATES maps each verdict to its review state and is the onl
 });
 
 test("the installer workflow file is a REPOSITORY_FILES value shared with the freshness gate", async () => {
-  const record = await import("../src/installation-record.mjs");
-  assertPublicEqual(record.installerWorkflow, "grait.yml", "installerWorkflow value");
-  assertPublicEqual(
-    record.installerWorkflowPath,
-    ".github/workflows/grait.yml",
-    "installerWorkflowPath value",
-  );
   const constants = await loadConstantsModule();
+  assertPublicEqual(
+    constants.INSTALLER_WORKFLOW_PATH,
+    ".github/workflows/grait.yml",
+    "INSTALLER_WORKFLOW_PATH value",
+  );
   assertPublicEqual(
     Object.values(constants.REPOSITORY_FILES ?? {}).includes("grait.yml"),
     true,
@@ -1421,6 +1530,10 @@ test("clone URLs and git+ package specs come from one helper each", async () => 
 test("full SHA and Project-number validators are shared", async (t) => {
   const { validateLegacyRevision } = await import("../src/legacy-template.mjs");
   assertPublicEqual(validateLegacyRevision("AB".repeat(20)), "ab".repeat(20), "legacy revision");
+  for (const revision of ["ab".repeat(19), "g".repeat(40), undefined])
+    assert.throws(() => validateLegacyRevision(revision), {
+      message: "Provide a full GRAIT template commit SHA with --legacy-revision",
+    });
   const base = { projectOwner: "acme" };
   await planFreshInstallation(t, { ...base, projectNumber: "2147483647" });
   for (const projectNumber of ["2147483648", "0", "07", "1.5"])
@@ -1430,8 +1543,12 @@ test("full SHA and Project-number validators are shared", async (t) => {
   const problems = [
     await missingReferences({
       "src/installation-merge.mjs": ["fullSha"],
-      "src/legacy-template.mjs": ["fullSha"],
     }),
+    /\bFULL_SHA_PATTERN\b/.test(
+      functionSource(await readScriptModule("src/legacy-template.mjs"), "validateLegacyRevision"),
+    )
+      ? ""
+      : "validateLegacyRevision does not use FULL_SHA_PATTERN",
     await citedPatterns({
       "src/installation-merge.mjs": ["{40}"],
       "src/legacy-template.mjs": ["{40}"],
@@ -1488,4 +1605,147 @@ test("the assertion test-failure kind is one shared constant", async () => {
     ["assertion"],
   );
   assertPublicEqual(offenders, "", "inline assertion failure kind");
+});
+
+// Round-8 maintainer direction: keep external tool flags, one-time messages and context-obvious
+// strings inline, import shared values from the constants module directly, and handle one
+// vocabulary consistently.
+
+/**
+ * Returns the source of a top-level function declaration, from its keyword to its closing brace.
+ * @param {string} source Comment-stripped module source.
+ * @param {string} name Function name.
+ * @returns {string} Function source, or an empty string when the function is absent.
+ */
+function functionSource(source, name) {
+  const start = source.search(new RegExp(`(?:async\\s+)?function\\s+${escapeRegExp(name)}\\(`));
+  if (start < 0) return "";
+  const end = source.indexOf("\n}", start);
+  return source.slice(start, end < 0 ? undefined : end + 2);
+}
+
+const aliasingExports = {
+  "scripts/lib/ledger.mjs": ["STATE_MARKER"],
+  "scripts/lib/tdd.mjs": ["TDD_ROLES"],
+  "scripts/lib/freshness.mjs": ["INSTALLATION_FILE", "SOURCE_DEFAULT_BRANCH", "SOURCE_REPOSITORY"],
+  "scripts/lib/policy.mjs": ["defaultMaxReady"],
+  "scripts/lib/package-distribution.mjs": ["repository"],
+  "src/installation-record.mjs": [
+    "installationPath",
+    "installerWorkflow",
+    "installerWorkflowPath",
+    "installers",
+  ],
+};
+
+test("no tooling module re-exports or aliases a constants module value", async () => {
+  const constantNames = new Set(Object.keys(await loadConstantsModule()));
+  const problems = [];
+  for (const [module, names] of Object.entries(aliasingExports)) {
+    const exported = await import(`../${module}`);
+    for (const name of names) if (name in exported) problems.push(`${module} exports ${name}`);
+  }
+  const aliasDeclaration = /\bexport\s+const\s+(\w+)\s*=\s*([A-Z][A-Z0-9_]*)(?:\.[A-Z0-9_]+)*\s*;/g;
+  for (const { repositoryPath, source } of (await readToolingModules()).others) {
+    for (const [, alias, root] of source.matchAll(aliasDeclaration))
+      if (constantNames.has(root)) problems.push(`${repositoryPath}:${alias}=${root}`);
+    for (const [, names] of source.matchAll(/\bexport\s*\{([^}]*)\}(?!\s*from)/g))
+      for (const name of names.split(",").map((part) => part.trim().split(/\s+/)[0]))
+        if (constantNames.has(name)) problems.push(`${repositoryPath}:export {${name}}`);
+    for (const [, names] of source.matchAll(
+      /\bexport\s*\{([^}]*)\}\s*from\s*["'][^"']*constants\.mjs["']/g,
+    ))
+      problems.push(`${repositoryPath}:export {${names.trim()}} from constants`);
+  }
+  assertPublicEqual(problems.join(", "), "", "constants aliases outside the constants module");
+});
+
+test("the registry document URL encodes the scope separator inline", async () => {
+  const source = await readScriptModule("scripts/lib/update-notice.mjs");
+  const problems = ["PATH_SEPARATOR", "ENCODED_PATH_SEPARATOR"].filter((name) =>
+    new RegExp(`\\b${name}\\b`).test(source),
+  );
+  if (!/\.replaceAll\(\s*(["'])\/\1\s*,\s*(["'])%2f\2\s*\)/.test(source))
+    problems.push('replaceAll("/", "%2f") missing');
+  assertPublicEqual(problems.join(", "), "", "registry document URL separators");
+  const { UPDATE_NOTICE_REGISTRY_URL } = await import("../scripts/lib/update-notice.mjs");
+  assertPublicEqual(
+    UPDATE_NOTICE_REGISTRY_URL,
+    "https://registry.npmjs.org/@rodush%2fgrait",
+    "registry document URL",
+  );
+});
+
+test("GitHub ruleset enforcement values active and disabled come from one constants group", async () => {
+  const constants = await loadConstantsModule();
+  const groups = Object.values(constants).filter(
+    (value) =>
+      value &&
+      typeof value === "object" &&
+      !Array.isArray(value) &&
+      Object.values(value).includes("active") &&
+      Object.values(value).includes("disabled"),
+  );
+  assertPublicEqual(groups.length, 1, "constants groups holding active and disabled");
+  await assertConstantsDefineOnce(["disabled"], "standalone", "disabled enforcement");
+  const offenders = (await toolingModulesMatching(/(["'`])disabled\1/)).filter(
+    (module) => module !== constantsModulePath,
+  );
+  assertPublicEqual(offenders.join(", "), "", "inline disabled enforcement");
+});
+
+/** Matches a string or template literal joined to another operand with `+`. */
+const stringConcatenation = /(["'`])\s*\+(?![+=])|(?<![+\\])\+\s*["'`]/;
+
+test("touched string-building sites use template literals instead of + concatenation", async () => {
+  const installationRevision = await readScriptModule("src/installation-revision.mjs");
+  const gitSourceStart = installationRevision.indexOf("const gitSource");
+  const sites = {
+    "src/installation-merge.mjs:pendingConfiguration": functionSource(
+      await readScriptModule("src/installation-merge.mjs"),
+      "pendingConfiguration",
+    ),
+    "src/project-policy.mjs:roleBody": functionSource(
+      await readScriptModule("src/project-policy.mjs"),
+      "roleBody",
+    ),
+    "src/installation-revision.mjs:gitSource":
+      gitSourceStart < 0
+        ? ""
+        : installationRevision.slice(
+            gitSourceStart,
+            installationRevision.indexOf(";", gitSourceStart),
+          ),
+  };
+  const problems = Object.entries(sites)
+    .filter(([, source]) => !source || stringConcatenation.test(source))
+    .map(([site, source]) => (source ? site : `${site} missing`));
+  assertPublicEqual(problems.join(", "), "", "string concatenation at touched sites");
+});
+
+test("pack-package derives the packed CLI entry from the package.json bin entry", async () => {
+  const source = await readScriptModule("scripts/pack-package.mjs");
+  const problems = [
+    /\bPACKAGE_ENTRY\b/.test(source) ? "PACKAGE_ENTRY referenced" : "",
+    /\bbin\b/.test(source) ? "" : "package.json bin not read",
+  ];
+  assertPublicEqual(problems.filter(Boolean).join(", "), "", "packed CLI entry source");
+  const manifest = JSON.parse(await readFile(join(repositoryRoot, "package.json"), "utf8"));
+  assertPublicEqual(manifest.bin?.grait, "dist/cli.mjs", "package.json bin.grait");
+});
+
+test("no tooling module leaves a tagged JSDoc block without a following declaration", async () => {
+  const orphaned = [];
+  for (const path of [
+    ...(await listScriptModules()),
+    ...(await listScriptModules(sourceDirectory)),
+  ]) {
+    const source = await readFile(path, "utf8");
+    for (const match of source.matchAll(/\/\*\*((?:(?!\*\/)[\s\S])*)\*\/\s*\/\*\*/g))
+      if (/@(?:param|returns?)\b/.test(match[1]))
+        orphaned.push(
+          `${relative(repositoryRoot, path).replaceAll("\\", "/")}:${source.slice(0, match.index).split("\n").length}`,
+        );
+  }
+  assertPublicEqual(orphaned.join(", "), "", "orphaned JSDoc blocks");
 });
