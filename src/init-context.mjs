@@ -3,6 +3,7 @@ import { sameLogin } from "../scripts/lib/policy.mjs";
 import { installers, readInstallation } from "./installation-record.mjs";
 import { readArtifact } from "./artifact-stage.mjs";
 import { setupQuestion } from "../scripts/lib/bootstrap.mjs";
+import { ERROR_MESSAGES, WORKFLOW_CONFIG_FILE } from "../scripts/lib/constants.mjs";
 
 const repoPattern = /^[\w.-]+\/[\w.-]+$/;
 /**
@@ -152,12 +153,12 @@ function parseMaintainers(input) {
 export async function initContext(input) {
   const { root } = input;
   const prior = (await readInstallation(root))?.record;
-  const config = JSON.parse((await readArtifact(root, "workflow.config.json")) ?? "{}");
+  const config = JSON.parse((await readArtifact(root, WORKFLOW_CONFIG_FILE)) ?? "{}");
   const remotes = await repositoryRemotes(root);
   const currentTarget = prior?.repository ?? config.controllerRepository;
   const recorded = input.recordedState;
   const repo = input.repo ?? currentTarget ?? recorded.repo ?? (await chooseRepository(remotes));
-  if (!repoPattern.test(repo)) throw new Error("Provide --repo OWNER/REPOSITORY");
+  if (!repoPattern.test(repo)) throw new Error(ERROR_MESSAGES.REPOSITORY_REQUIRED);
   if (currentTarget && !sameLogin(currentTarget, repo))
     throw new Error("This checkout is configured for another repository");
   const state = recorded.repo ? recorded : { version: 1, repo, apps: {} };

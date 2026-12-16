@@ -24,6 +24,18 @@ import {
 } from "./installation-revision.mjs";
 import { setupWarning } from "../scripts/lib/bootstrap.mjs";
 import { confirmSetup } from "./setup-terminal.mjs";
+import {
+  CLI_COMMANDS,
+  CLI_OPTIONS,
+  ERROR_MESSAGES,
+  SETUP_STATE_KEYS,
+} from "../scripts/lib/constants.mjs";
+
+/** Command-line options that only `init` accepts. */
+const INIT_OPTIONS = Object.freeze({
+  PROJECT_NAME: "project-name",
+  PROJECT_CONTEXT: "project-context",
+});
 
 /**
  * Builds Git arguments for fetching the requested revision.
@@ -112,45 +124,49 @@ function summarizeInputs(options) {
  */
 export async function runInstallation({ command: operation, args, cwd, version }) {
   const initOptions = {
-    plan: { type: "boolean" },
-    yes: { type: "boolean" },
-    "show-diff": { type: "boolean" },
-    repo: { type: "string" },
-    harness: { type: "string" },
-    revision: { type: "string" },
-    maintainers: { type: "string" },
-    "project-name": { type: "string" },
-    "project-context": { type: "string" },
-    "project-owner": { type: "string" },
-    "project-number": { type: "string" },
-    "writer-key": { type: "string" },
-    "reviewer-key": { type: "string" },
-    "no-browser": { type: "boolean" },
+    [CLI_OPTIONS.PLAN]: { type: "boolean" },
+    [CLI_OPTIONS.YES]: { type: "boolean" },
+    [CLI_OPTIONS.SHOW_DIFF]: { type: "boolean" },
+    [CLI_OPTIONS.REPO]: { type: "string" },
+    [CLI_OPTIONS.HARNESS]: { type: "string" },
+    [CLI_OPTIONS.REVISION]: { type: "string" },
+    [CLI_OPTIONS.MAINTAINERS]: { type: "string" },
+    [INIT_OPTIONS.PROJECT_NAME]: { type: "string" },
+    [INIT_OPTIONS.PROJECT_CONTEXT]: { type: "string" },
+    [SETUP_STATE_KEYS.PROJECT_OWNER]: { type: "string" },
+    [SETUP_STATE_KEYS.PROJECT_NUMBER]: { type: "string" },
+    [CLI_OPTIONS.WRITER_KEY]: { type: "string" },
+    [CLI_OPTIONS.REVIEWER_KEY]: { type: "string" },
+    [CLI_OPTIONS.NO_BROWSER]: { type: "boolean" },
   };
   const { values } = parseArgs({
     args,
     options: {
-      help: { type: "boolean", short: "h" },
-      ...(operation === "init" ? initOptions : {}),
-      ...(operation === "validate" ? { revision: { type: "string" } } : {}),
-      ...(operation !== "validate" ? { "acknowledge-unenforced-rules": { type: "boolean" } } : {}),
+      [CLI_OPTIONS.HELP]: { type: "boolean", short: "h" },
+      ...(operation === CLI_COMMANDS.INIT ? initOptions : {}),
+      ...(operation === CLI_COMMANDS.VALIDATE
+        ? { [CLI_OPTIONS.REVISION]: { type: "string" } }
+        : {}),
+      ...(operation !== CLI_COMMANDS.VALIDATE
+        ? { [CLI_OPTIONS.ACKNOWLEDGE_UNENFORCED_RULES]: { type: "boolean" } }
+        : {}),
     },
   });
-  if (values.help) {
+  if (values[CLI_OPTIONS.HELP]) {
     console.log(
-      operation === "init"
+      operation === CLI_COMMANDS.INIT
         ? "grait init [--plan|--yes] [--show-diff] [--repo OWNER/REPO] [--revision SHA|vX.X.X] [--harness codex|claude|copilot]\nUses the verified installed Git revision by default. A 12-character SHA prefix is also accepted.\nPlans show a summary by default. Add --show-diff to include the full artifact patch when previewing or applying.\nOptional: --maintainers LOGIN,LOGIN --project-owner LOGIN --project-number N\n          --project-name TEXT --project-context TEXT --no-browser\n          --writer-key PATH --reviewer-key PATH --acknowledge-unenforced-rules"
-        : operation === "activate"
+        : operation === CLI_COMMANDS.ACTIVATE
           ? "grait activate [--acknowledge-unenforced-rules]\nRequires human merge of the installed artifacts, successful default-branch CI, and the configured administrator and App identities."
           : "grait validate [--revision SHA]\nCheck the installed workflow configuration and durable artifact ownership metadata. The generated registry workflow verifies its package against the expected source SHA. Run application tests separately.",
     );
     return 0;
   }
   const root = await realpath(await targetRoot(cwd));
-  if (operation === "validate") {
+  if (operation === CLI_COMMANDS.VALIDATE) {
     const { record } = await validateInstallation(root);
-    if (values.revision !== undefined) {
-      const expected = revisionPin(values.revision);
+    if (values[CLI_OPTIONS.REVISION] !== undefined) {
+      const expected = revisionPin(values[CLI_OPTIONS.REVISION]);
       const provenance = await requireInstalledProvenance();
       if (
         expected !== record.revision ||
@@ -169,7 +185,7 @@ export async function runInstallation({ command: operation, args, cwd, version }
     );
     return 0;
   }
-  if (operation === "activate") {
+  if (operation === CLI_COMMANDS.ACTIVATE) {
     return activateMain(args, {
       cwd: root,
       readInstalled: validateInstallation,
@@ -178,16 +194,18 @@ export async function runInstallation({ command: operation, args, cwd, version }
     });
   }
 
-  if (values.plan && values.yes) throw new Error("Choose either --plan or --yes");
-  const explicitSelector = initSelector(values.revision);
+  if (values[CLI_OPTIONS.PLAN] && values[CLI_OPTIONS.YES])
+    throw new Error(ERROR_MESSAGES.PLAN_OR_YES);
+  const explicitSelector = initSelector(values[CLI_OPTIONS.REVISION]);
   const provenance = await requireInstalledProvenance();
   const { state: recordedState } = await SetupState.read(undefined, root);
   const transaction = recordedState.artifactTransaction;
-  const sameTarget = !values.repo || sameLogin(values.repo, recordedState.repo);
+  const sameTarget =
+    !values[CLI_OPTIONS.REPO] || sameLogin(values[CLI_OPTIONS.REPO], recordedState.repo);
   let savedRevision;
   if (!explicitSelector && sameTarget) {
     savedRevision =
-      transaction && (transaction.operation ?? "init") === "init"
+      transaction && (transaction.operation ?? CLI_COMMANDS.INIT) === CLI_COMMANDS.INIT
         ? transaction.revision
         : !(await readInstallation(root))
           ? recordedState.initAnswers?.revision
@@ -217,31 +235,37 @@ export async function runInstallation({ command: operation, args, cwd, version }
     verifiedRevision: provenance.revision,
     registryVersion: provenance.distribution === ciTarball ? provenance.version : undefined,
     recordedState,
-    repo: values.repo,
-    harness: values.harness,
-    maintainers: values.maintainers,
-    projectOwner: values["project-owner"],
-    projectNumber: values["project-number"],
-    writerKey: values["writer-key"],
-    reviewerKey: values["reviewer-key"],
-    noBrowser: values["no-browser"],
-    acknowledgeUnenforcedRules: values["acknowledge-unenforced-rules"],
-    ...(values["project-name"] || values["project-context"]
-      ? { project: { name: values["project-name"], context: values["project-context"] } }
+    repo: values[CLI_OPTIONS.REPO],
+    harness: values[CLI_OPTIONS.HARNESS],
+    maintainers: values[CLI_OPTIONS.MAINTAINERS],
+    projectOwner: values[SETUP_STATE_KEYS.PROJECT_OWNER],
+    projectNumber: values[SETUP_STATE_KEYS.PROJECT_NUMBER],
+    writerKey: values[CLI_OPTIONS.WRITER_KEY],
+    reviewerKey: values[CLI_OPTIONS.REVIEWER_KEY],
+    noBrowser: values[CLI_OPTIONS.NO_BROWSER],
+    acknowledgeUnenforcedRules: values[CLI_OPTIONS.ACKNOWLEDGE_UNENFORCED_RULES],
+    ...(values[INIT_OPTIONS.PROJECT_NAME] || values[INIT_OPTIONS.PROJECT_CONTEXT]
+      ? {
+          project: {
+            name: values[INIT_OPTIONS.PROJECT_NAME],
+            context: values[INIT_OPTIONS.PROJECT_CONTEXT],
+          },
+        }
       : {}),
   });
-  const canApprove = values.yes || process.stdin.isTTY;
+  const canApprove = values[CLI_OPTIONS.YES] || process.stdin.isTTY;
   const existingPlan = options.prior ? await planInstallation(options) : null;
   const unchanged = existingPlan && !existingPlan.pendingRecovery && !existingPlan.changes.length;
-  if (!values.plan && !unchanged && options.defaultBranch)
+  if (!values[CLI_OPTIONS.PLAN] && !unchanged && options.defaultBranch)
     await assertIntegrationBranch(root, options.defaultBranch);
-  if (!values.plan && canApprove && !unchanged) options = await preflightInstallation(options);
+  if (!values[CLI_OPTIONS.PLAN] && canApprove && !unchanged)
+    options = await preflightInstallation(options);
   const plan = unchanged ? existingPlan : await planInstallation(options);
   const display = {
     operation,
     version,
     revision: provenance.revision,
-    showDiff: values["show-diff"],
+    showDiff: values[CLI_OPTIONS.SHOW_DIFF],
   };
   summarizeInputs(options);
   if (plan.pendingRecovery) {
@@ -251,7 +275,7 @@ export async function runInstallation({ command: operation, args, cwd, version }
   } else {
     console.log("\n" + renderInstallationPlan(plan, display));
   }
-  if (values.plan || unchanged) return 0;
+  if (values[CLI_OPTIONS.PLAN] || unchanged) return 0;
   const additions = options.maintainers.filter(
     (login) =>
       !options.knownMaintainers.some((known) => known.toLowerCase() === login.toLowerCase()),
@@ -261,14 +285,14 @@ export async function runInstallation({ command: operation, args, cwd, version }
       "Confirm the proposed maintainer access for " +
         additions.map((login) => "@" + login).join(", ") +
         ".",
-      values.yes,
+      values[CLI_OPTIONS.YES],
     );
   }
   await confirmSetup(
     plan.pendingRecovery
       ? "Recover the interrupted installation and preview the remaining changes?"
       : "Apply this plan and provision the local workflow? GitHub approvals remain interactive.",
-    values.yes,
+    values[CLI_OPTIONS.YES],
   );
   const result = await installWorkflow({
     ...options,
@@ -278,11 +302,17 @@ export async function runInstallation({ command: operation, args, cwd, version }
     onRecoveredPlan: async (recoveredPlan) => {
       console.log("\n" + renderInstallationPlan(recoveredPlan, display));
       if (recoveredPlan.changes.length)
-        await confirmSetup("Apply this plan and provision the local workflow?", values.yes);
+        await confirmSetup(
+          "Apply this plan and provision the local workflow?",
+          values[CLI_OPTIONS.YES],
+        );
     },
     onPlan: async (finalPlan) => {
       console.log("\n" + renderInstallationPlan(finalPlan, display));
-      await confirmSetup("Apply this complete configuration to the worktree?", values.yes);
+      await confirmSetup(
+        "Apply this complete configuration to the worktree?",
+        values[CLI_OPTIONS.YES],
+      );
     },
   });
   if (result.changes.length) {

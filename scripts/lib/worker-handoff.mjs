@@ -4,7 +4,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { issueDigest } from "./policy.mjs";
 import { command } from "./setup-process.mjs";
 import { testerWritePatterns } from "./tdd.mjs";
-import { GITHUB_URL, ROLES, TDD_STAGES } from "./constants.mjs";
+import { GITHUB_URL, ROLES, TDD_STAGES, WORKFLOW_ROLES } from "./constants.mjs";
 
 const inlineIssueLimit = 12_000;
 const promptLimit = 64 * 1024;
@@ -33,7 +33,7 @@ function issueText(issue) {
 export function workerHandoff({ assignment, config, issue, state, skill }, snapshotPath) {
   const { repo, role, branch, head, digest, worktree } = assignment;
   const { tdd, triage, fixPR } = state;
-  const tester = role === "test";
+  const tester = role === WORKFLOW_ROLES.TEST;
   const owner = tester ? ROLES.TESTER : ROLES.IMPLEMENTER;
   const number = assignment.issue;
   if (digest !== state.triagedDigest || digest !== issueDigest(issue))

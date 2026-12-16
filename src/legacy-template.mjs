@@ -3,7 +3,14 @@ import { lstat, readFile, realpath, rm } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { command, withoutCredentials } from "../scripts/lib/setup-process.mjs";
 import { privateStagingDirectory } from "./installer-services.mjs";
-import { GITHUB_URL, NO_CREDENTIAL_HELPERS, SOURCE_REPOSITORY } from "../scripts/lib/constants.mjs";
+import {
+  CLI_COMMANDS,
+  GITHUB_URL,
+  NO_CREDENTIAL_HELPERS,
+  PACKAGE_ENTRY,
+  REPOSITORY_FILES,
+  SOURCE_REPOSITORY,
+} from "../scripts/lib/constants.mjs";
 
 const templateRemote = `${GITHUB_URL}/${SOURCE_REPOSITORY}.git`;
 const role = "(?:fix|implement|orchestrator|review|test|triage)";
@@ -11,13 +18,13 @@ const rolePath = new RegExp(
   `^(?:(?:automation|\\.agents|\\.claude|\\.github)/skills/grait-${role}/SKILL\\.md|\\.claude/agents/grait-${role}\\.md|\\.codex/agents/grait-${role}\\.toml|\\.github/agents/grait-${role}\\.agent\\.md)$`,
 );
 const legacyScripts = new Set([
-  "activate",
-  "bootstrap",
+  CLI_COMMANDS.ACTIVATE,
+  CLI_COMMANDS.BOOTSTRAP,
   "bundle",
   "check",
-  "github",
+  CLI_COMMANDS.GITHUB,
   "harnesses",
-  "orchestrator",
+  CLI_COMMANDS.ORCHESTRATOR,
   "setup",
   "adapters/node-suite",
   "adapters/node-test-reporter",
@@ -44,11 +51,11 @@ const legacyScripts = new Set([
 export const legacyValidationWorkflow = ".github/workflows/ci.yml";
 const legacyFiles = new Set([
   legacyValidationWorkflow,
-  "automation/agents.json",
-  "automation/policy/shared.md",
-  "config/codex.toml",
+  REPOSITORY_FILES.AGENT_DEFINITIONS,
+  REPOSITORY_FILES.SHARED_POLICY,
+  REPOSITORY_FILES.CODEX_TEMPLATE,
   "dist/artifact-stage.mjs",
-  "dist/cli.mjs",
+  PACKAGE_ENTRY,
   "dist/project-policy.mjs",
   ...[...legacyScripts].map((name) => `scripts/${name}.mjs`),
 ]);

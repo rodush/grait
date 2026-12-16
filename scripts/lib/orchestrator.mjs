@@ -26,8 +26,11 @@ import {
   validateTriage,
 } from "./policy.mjs";
 import {
+  DECISION_ACTIONS,
   DEFAULT_REVIEW_BODY,
+  ERROR_MESSAGES,
   ORCHESTRATOR_COMMANDS,
+  REVIEW_STATES,
   STATUS_CHECKS,
   TDD_STAGES,
 } from "./constants.mjs";
@@ -90,9 +93,11 @@ function effectiveReviewVerdicts(reviews, head) {
   const decisions = new Map();
   // GitHub lists reviews chronologically, so the last decisive review per reviewer wins.
   for (const review of reviews) {
-    if (["COMMENTED", "PENDING"].includes(review?.state)) continue;
+    if ([REVIEW_STATES.COMMENTED, REVIEW_STATES.PENDING].includes(review?.state)) continue;
     if (
-      !["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(review?.state) ||
+      ![REVIEW_STATES.APPROVED, REVIEW_STATES.CHANGES_REQUESTED, REVIEW_STATES.DISMISSED].includes(
+        review?.state,
+      ) ||
       !exactHead(review.commit_id)
     )
       return [];
@@ -143,7 +148,7 @@ function reviewStatusBody(decision) {
     state:
       decision.action === "human-merge"
         ? "success"
-        : decision.action === "pause"
+        : decision.action === DECISION_ACTIONS.PAUSE
           ? "error"
           : "failure",
     description:
@@ -1000,7 +1005,11 @@ export class LocalOrchestrator {
       const path = `repos/${pullRepository}/pulls/${pr.number}`;
       const reviews = await pullApi.list(`${path}/reviews`);
       const verdicts = effectiveReviewVerdicts(reviews, pr.headRefOid);
-      if (!verdicts.includes("APPROVED") || verdicts.includes("CHANGES_REQUESTED")) return false;
+      if (
+        !verdicts.includes(REVIEW_STATES.APPROVED) ||
+        verdicts.includes(REVIEW_STATES.CHANGES_REQUESTED)
+      )
+        return false;
       // Check for a push or state change while reading the paginated review evidence.
       const current = await pullApi.request(path);
       return (
@@ -1211,9 +1220,9 @@ export class LocalOrchestrator {
       throw new Error("Conflicting local and legacy review histories require human reconciliation");
     const history = state.reviews || state.history || [];
     if (history.length >= this.config.maxReviewRounds)
-      throw new Error("Ten review rounds exhausted");
+      throw new Error(ERROR_MESSAGES.REVIEW_ROUNDS_EXHAUSTED);
     const decision = loopDecision(history, this.config);
-    if (decision.action === "pause") throw new Error(decision.reason);
+    if (decision.action === DECISION_ACTIONS.PAUSE) throw new Error(decision.reason);
     return history;
   }
 
@@ -1230,7 +1239,8 @@ export class LocalOrchestrator {
     this.correctionHistory(reviewState);
     const path = `repos/${this.repo}/pulls/${context.prNumber}`;
     const reviews = await this.api.list(`${path}/reviews`);
-    if (!effectiveReviewVerdicts(reviews, context.head).includes("CHANGES_REQUESTED")) return false;
+    if (!effectiveReviewVerdicts(reviews, context.head).includes(REVIEW_STATES.CHANGES_REQUESTED))
+      return false;
     const current = await this.api.request(path);
     if (current.head?.sha !== context.head)
       throw new Error("PR head changed while reading GitHub reviews; rerun for the current head");
@@ -1250,7 +1260,10 @@ export class LocalOrchestrator {
     const { prNumber, head } = context;
     const { state } = await this.ledger.load(prNumber);
     const history = this.correctionHistory(state);
-    if (history.at(-1)?.head === head && loopDecision(history, this.config).action === "rethink")
+    if (
+      history.at(-1)?.head === head &&
+      loopDecision(history, this.config).action === DECISION_ACTIONS.RETHINK
+    )
       throw new Error("Current review requires redesign; use the review-driven correction path");
 
     const checks = await this.checksForHead(head);
@@ -1517,7 +1530,7 @@ export class LocalOrchestrator {
       await this.releaseReview(number, id);
       return { action: "wait-ci", pr: number, head, checks: latestChecks.required };
     }
-    return { action: "review", pr: number, issue, head, round, assignment: id };
+    return { action: DECISION_ACTIONS.REVIEW, pr: number, issue, head, round, assignment: id };
   }
 
   /**
@@ -1622,7 +1635,7 @@ export class LocalOrchestrator {
       throw new Error("Conflicting local and legacy review histories require human reconciliation");
     const history = state.reviews || state.history || [];
     if (history.length >= this.config.maxReviewRounds)
-      throw new Error("Ten review rounds exhausted");
+      throw new Error(ERROR_MESSAGES.REVIEW_ROUNDS_EXHAUSTED);
     if (history.some((entry) => entry.head === data.head))
       throw new Error("This PR head was already reviewed");
     if (data.round !== history.length + 1)
@@ -1631,9 +1644,11 @@ export class LocalOrchestrator {
       data,
       {
         commit_id: data.head,
-        state: { APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED" }[
-          data.verdict
-        ],
+        state: {
+          APPROVE: REVIEW_STATES.APPROVED,
+          REQUEST_CHANGES: REVIEW_STATES.CHANGES_REQUESTED,
+          COMMENT: REVIEW_STATES.COMMENTED,
+        }[data.verdict],
       },
       { number, head: data.head, round: data.round },
     );
@@ -1787,7 +1802,7 @@ export class LocalOrchestrator {
     delete state.pendingReview;
     if (assignment) delete state.reviewAssignment;
     const decision = loopDecision(history, this.config);
-    if (decision.action === "pause") {
+    if (decision.action === DECISION_ACTIONS.PAUSE) {
       state.paused = true;
       state.reason = decision.reason;
     }

@@ -6,23 +6,33 @@ import { parseArgs } from "node:util";
 import {
   ciTarball,
   fullSha,
-  githubPackages,
-  packageName as registryPackage,
-  publicNpm,
   registryVersion,
   repository,
 } from "../scripts/lib/package-distribution.mjs";
 import { command, withoutCredentials } from "../scripts/lib/setup-process.mjs";
 import { bundledRuntime, runtimeFile } from "../scripts/lib/runtime-resources.mjs";
-import { GITHUB_URL } from "../scripts/lib/constants.mjs";
+import {
+  CLI_OPTIONS,
+  GITHUB_API,
+  GITHUB_URL,
+  NPM_FLAGS,
+  NPM_REGISTRIES,
+  PACKAGE_BASENAME,
+  PACKAGE_ENTRY,
+  PACKAGE_NAME,
+  PACKAGE_SCOPE,
+} from "../scripts/lib/constants.mjs";
 
 export const canonicalPackage = `git+${GITHUB_URL}/${repository}.git`;
-export const globalInstallCommand = `npm install --global --ignore-scripts ${registryPackage}@VERSION`;
+export const globalInstallCommand = `npm install --global ${NPM_FLAGS.IGNORE_SCRIPTS} ${PACKAGE_NAME}@VERSION`;
 const gitSource =
   /^git\+(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com[:/])rodush\/grait(?:\.git)?#([a-f0-9]{40})$/i;
 const pinPattern = /^(?:[a-f0-9]{12}|[a-f0-9]{40})$/i;
 const tagPattern = /^v\d+\.\d+\.\d+$/;
 const receiptName = "grait-provenance.json";
+
+/** Command-line options that only `install-global` accepts. */
+const INSTALL_GLOBAL_OPTIONS = Object.freeze({ PREFIX: "prefix" });
 const canonicalRaw = `https://raw.githubusercontent.com/${repository}`;
 
 /**
@@ -31,7 +41,7 @@ const canonicalRaw = `https://raw.githubusercontent.com/${repository}`;
  * @returns {string[]} Candidate executable paths.
  */
 function cliCandidates(modules) {
-  return [registryPackage, "grait"].map((name) => join(modules, name, "dist", "cli.mjs"));
+  return [PACKAGE_NAME, PACKAGE_BASENAME].map((name) => join(modules, name, PACKAGE_ENTRY));
 }
 
 /**
@@ -103,10 +113,11 @@ async function readReceipt(packageRoot, cliPath) {
 function provenanceRegistries(resolved, publishRegistry) {
   const origin = URL.parse(resolved)?.origin;
   for (const candidate of [origin, publishRegistry]) {
-    if (candidate === publicNpm || candidate === githubPackages) return [candidate];
+    if (candidate === NPM_REGISTRIES.PUBLIC || candidate === NPM_REGISTRIES.GITHUB_PACKAGES)
+      return [candidate];
   }
   // Some global installs have no lockfile. Try the public copy before requiring credentials.
-  return [publicNpm, githubPackages];
+  return [NPM_REGISTRIES.PUBLIC, NPM_REGISTRIES.GITHUB_PACKAGES];
 }
 
 /**
@@ -117,8 +128,8 @@ function provenanceRegistries(resolved, publishRegistry) {
  */
 function registryInstallOptions(registry, stage) {
   const env = withoutCredentials();
-  const options = [`--registry=${registry}`, `--@rodush:registry=${registry}`];
-  if (registry === publicNpm) {
+  const options = [`--registry=${registry}`, `--${PACKAGE_SCOPE}:registry=${registry}`];
+  if (registry === NPM_REGISTRIES.PUBLIC) {
     delete env.NODE_AUTH_TOKEN;
     delete env.NPM_TOKEN;
     options.push(
@@ -142,19 +153,19 @@ async function installRegistryPackage(stage, registry, version) {
     "npm",
     [
       "install",
-      "--prefix",
+      NPM_FLAGS.PREFIX,
       stage,
       "--no-global",
-      "--ignore-scripts",
-      "--no-audit",
-      "--no-fund",
-      "--no-package-lock",
-      "--prefer-online",
+      NPM_FLAGS.IGNORE_SCRIPTS,
+      NPM_FLAGS.NO_AUDIT,
+      NPM_FLAGS.NO_FUND,
+      NPM_FLAGS.NO_PACKAGE_LOCK,
+      NPM_FLAGS.PREFER_ONLINE,
       "--fetch-retries=0",
       "--cache",
       join(stage, "cache"),
       ...options,
-      `${registryPackage}@${version}`,
+      `${PACKAGE_NAME}@${version}`,
     ],
     { cwd: stage, env, timeoutMs: 30_000, allowFailure: true },
   );
@@ -172,11 +183,11 @@ async function publishedRegistryPackage(version, registries) {
     const stage = await mkdtemp(join(tmpdir(), "grait-npm-provenance-"));
     try {
       if (!(await installRegistryPackage(stage, registry, version))) continue;
-      const packageRoot = join(stage, "node_modules", registryPackage);
+      const packageRoot = join(stage, "node_modules", PACKAGE_NAME);
       const manifest = JSON.parse(await readFile(join(packageRoot, "package.json"), "utf8"));
       const executable =
         manifest.graitDistribution === ciTarball
-          ? await readFile(join(packageRoot, "dist", "cli.mjs"))
+          ? await readFile(join(packageRoot, PACKAGE_ENTRY))
           : undefined;
       return { manifest, executable, registry };
     } finally {
@@ -217,7 +228,7 @@ async function registryProvenance(packageRoot, cliPath, resolved, fetcher) {
     publishConfig,
   } = JSON.parse(await readFile(join(packageRoot, "package.json"), "utf8"));
   if (
-    name !== registryPackage ||
+    name !== PACKAGE_NAME ||
     typeof version !== "string" ||
     !registryVersion.test(version) ||
     typeof revision !== "string" ||
@@ -252,7 +263,7 @@ async function registryProvenance(packageRoot, cliPath, resolved, fetcher) {
   } else {
     if (distribution !== undefined)
       throw new Error("Unrecognized GRAIT registry distribution format");
-    const trackedExecutable = await canonicalFile(sha, "dist/cli.mjs", fetcher);
+    const trackedExecutable = await canonicalFile(sha, PACKAGE_ENTRY, fetcher);
     if (
       !trackedExecutable.ok ||
       !localBytes.equals(Buffer.from(await trackedExecutable.arrayBuffer()))
@@ -280,9 +291,10 @@ export async function installedProvenance({
   if (!cliPath) return undefined;
   const packageRoot = dirname(dirname(cliPath));
   const scopeOrModules = dirname(packageRoot);
-  const scoped = basename(scopeOrModules) === "@rodush";
+  const scoped = basename(scopeOrModules) === PACKAGE_SCOPE;
   const modules = scoped ? dirname(scopeOrModules) : scopeOrModules;
-  if (basename(packageRoot) !== "grait" || basename(modules) !== "node_modules") return undefined;
+  if (basename(packageRoot) !== PACKAGE_BASENAME || basename(modules) !== "node_modules")
+    return undefined;
   const receipt = await readReceipt(packageRoot, cliPath);
   if (receipt) return { revision: receipt, kind: "global" };
   const root = dirname(modules);
@@ -429,7 +441,7 @@ export async function verifyFetchedGitPackage({ stage, selector }) {
 async function canonicalSelection(selector) {
   let revision = selector;
   if (!fullSha.test(selector)) {
-    const response = await fetch(`https://api.github.com/repos/${repository}/commits/${selector}`, {
+    const response = await fetch(`${GITHUB_API.URL}/repos/${repository}/commits/${selector}`, {
       redirect: "error",
       signal: AbortSignal.timeout(10_000),
     });
@@ -461,13 +473,13 @@ export async function fetchInitRevision({ stage, selector }) {
   if (manifest?.graitDistribution !== undefined) {
     if (
       manifest.graitDistribution !== ciTarball ||
-      manifest.name !== registryPackage ||
+      manifest.name !== PACKAGE_NAME ||
       typeof manifest.version !== "string" ||
       !registryVersion.test(manifest.version) ||
-      !(await installRegistryPackage(stage, publicNpm, manifest.version))
+      !(await installRegistryPackage(stage, NPM_REGISTRIES.PUBLIC, manifest.version))
     )
       throw new Error(`No verified prebuilt GRAIT release is available for ${revision}`);
-    const cliPath = join(stage, "node_modules", registryPackage, "dist", "cli.mjs");
+    const cliPath = join(stage, "node_modules", PACKAGE_NAME, PACKAGE_ENTRY);
     const packageRoot = dirname(dirname(cliPath));
     const packed = JSON.parse(await readFile(join(packageRoot, "package.json"), "utf8"));
     if (
@@ -486,14 +498,14 @@ export async function fetchInitRevision({ stage, selector }) {
       "npm",
       [
         "install",
-        "--prefix",
+        NPM_FLAGS.PREFIX,
         stage,
         "--no-global",
-        "--ignore-scripts",
+        NPM_FLAGS.IGNORE_SCRIPTS,
         "--allow-git=root",
         "--package-lock",
-        "--no-audit",
-        "--no-fund",
+        NPM_FLAGS.NO_AUDIT,
+        NPM_FLAGS.NO_FUND,
         canonicalPackage + "#" + revision,
       ],
       { cwd: stage, env: withoutCredentials() },
@@ -516,9 +528,12 @@ export async function fetchInitRevision({ stage, selector }) {
 export async function installGlobal({ args, cwd }) {
   const { values } = parseArgs({
     args,
-    options: { help: { type: "boolean", short: "h" }, prefix: { type: "string" } },
+    options: {
+      [CLI_OPTIONS.HELP]: { type: "boolean", short: "h" },
+      [INSTALL_GLOBAL_OPTIONS.PREFIX]: { type: "string" },
+    },
   });
-  if (values.help) {
+  if (values[CLI_OPTIONS.HELP]) {
     console.log(
       "Run install-global from an exact published or historical Git-pinned package. Set --prefix PATH to use an isolated npm prefix.",
     );
@@ -529,9 +544,14 @@ export async function installGlobal({ args, cwd }) {
     throw provenanceError(
       "Select an exact published or historical Git package to install globally.",
     );
-  const npmOptions = ["--global", ...(values.prefix ? ["--prefix", values.prefix] : [])];
+  const npmOptions = [
+    "--global",
+    ...(values[INSTALL_GLOBAL_OPTIONS.PREFIX]
+      ? [NPM_FLAGS.PREFIX, values[INSTALL_GLOBAL_OPTIONS.PREFIX]]
+      : []),
+  ];
   const env = withoutCredentials();
-  if (registry === publicNpm) {
+  if (registry === NPM_REGISTRIES.PUBLIC) {
     delete env.NODE_AUTH_TOKEN;
     delete env.NPM_TOKEN;
   }
@@ -539,8 +559,8 @@ export async function installGlobal({ args, cwd }) {
     kind === "registry"
       ? [
           `--registry=${registry}`,
-          `--@rodush:registry=${registry}`,
-          `${registryPackage}@${version}`,
+          `--${PACKAGE_SCOPE}:registry=${registry}`,
+          `${PACKAGE_NAME}@${version}`,
         ]
       : ["--allow-git=root", `${canonicalPackage}#${revision}`];
   const expected = await readFile(runtimeFile);
@@ -550,7 +570,14 @@ export async function installGlobal({ args, cwd }) {
     throw new Error("npm did not report a global package directory");
   await command(
     "npm",
-    ["install", ...npmOptions, "--ignore-scripts", "--no-audit", "--no-fund", ...transport],
+    [
+      "install",
+      ...npmOptions,
+      NPM_FLAGS.IGNORE_SCRIPTS,
+      NPM_FLAGS.NO_AUDIT,
+      NPM_FLAGS.NO_FUND,
+      ...transport,
+    ],
     { cwd, env },
   );
   let packageRoot;

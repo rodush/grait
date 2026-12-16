@@ -8,8 +8,15 @@ import {
   resolveRoleProfile,
   validateRoleProfiles,
 } from "../scripts/lib/role-profiles.mjs";
+import {
+  AGENT_ROOTS,
+  HARNESS,
+  REPOSITORY_FILES,
+  SKILL_ROOTS,
+  SUPPORTED_HARNESSES,
+} from "../scripts/lib/constants.mjs";
 
-const policyUrl = packageResource("automation/policy/shared.md");
+const policyUrl = packageResource(REPOSITORY_FILES.SHARED_POLICY);
 const roles = {
   orchestrator: {
     description: "Coordinate the Project queue and local specialist handoffs.",
@@ -103,7 +110,7 @@ function roleBody(role, instructions) {
   return (
     "# GRAIT " +
     role +
-    "\n\nRead `AGENTS.md` and the project's own stack and command reference. " +
+    `\n\nRead \`${REPOSITORY_FILES.AGENTS_INSTRUCTIONS}\` and the project's own stack and command reference. ` +
     instructions +
     "\n\nUse the packaged `grait orchestrator` and `grait github` commands from the target repository. This role grants no additional permissions."
   );
@@ -138,7 +145,7 @@ export async function generateProjectArtifacts({
   existing = {},
   config,
 }) {
-  if (!["codex", "claude", "copilot"].includes(harness))
+  if (!SUPPORTED_HARNESSES.includes(harness))
     throw new Error("Choose a supported harness: codex, claude, or copilot");
   validateVersion(version);
   validateRoleProfiles(config?.roleProfiles);
@@ -176,18 +183,19 @@ export async function generateProjectArtifacts({
   const context = [project.name ? `# ${project.name}` : "# Project instructions", project.context]
     .filter(Boolean)
     .join("\n\n");
-  emit("AGENTS.md", `${context}\n\n${policy}`);
-  const harnessInstructions =
-    "Read `AGENTS.md` for shared engineering policy and the project's stack and exact commands. Use `grait orchestrator` for local queue coordination and `grait github` for scoped publishing. Apply the selected GRAIT role instructions. Humans approve, merge, and release.";
-  if (harness === "codex") {
+  emit(REPOSITORY_FILES.AGENTS_INSTRUCTIONS, `${context}\n\n${policy}`);
+  const harnessInstructions = `Read \`${REPOSITORY_FILES.AGENTS_INSTRUCTIONS}\` for shared engineering policy and the project's stack and exact commands. Use \`grait orchestrator\` for local queue coordination and \`grait github\` for scoped publishing. Apply the selected GRAIT role instructions. Humans approve, merge, and release.`;
+  if (harness === HARNESS.CODEX) {
     emit(
-      ".codex/config.toml",
-      "# GRAIT role instructions are installed in .codex/agents and .agents/skills.\n# Read AGENTS.md; run grait orchestrator and grait github from this repository.\n# Existing model, permissions, and other user settings remain authoritative.",
+      REPOSITORY_FILES.CODEX_CONFIG,
+      `# GRAIT role instructions are installed in ${AGENT_ROOTS[HARNESS.CODEX]} and ${SKILL_ROOTS[HARNESS.CODEX]}.\n# Read ${REPOSITORY_FILES.AGENTS_INSTRUCTIONS}; run grait orchestrator and grait github from this repository.\n# Existing model, permissions, and other user settings remain authoritative.`,
       { comment: true },
     );
   } else {
     emit(
-      harness === "claude" ? "CLAUDE.md" : ".github/copilot-instructions.md",
+      harness === HARNESS.CLAUDE
+        ? REPOSITORY_FILES.CLAUDE_INSTRUCTIONS
+        : REPOSITORY_FILES.COPILOT_INSTRUCTIONS,
       harnessInstructions,
     );
   }
@@ -197,19 +205,13 @@ export async function generateProjectArtifacts({
     const fields = config
       ? nativeRoleFields(harness, resolveRoleProfile(config, harness, role))
       : {};
-    const skillRoot =
-      harness === "codex"
-        ? ".agents/skills"
-        : harness === "claude"
-          ? ".claude/skills"
-          : ".github/skills";
-    emit(`${skillRoot}/${name}/SKILL.md`, body, {
+    emit(`${SKILL_ROOTS[harness]}/${name}/SKILL.md`, body, {
       initial: frontmatter(name, definition.description),
     });
-    if (harness === "codex") {
+    if (harness === HARNESS.CODEX) {
       // Standalone role files keep project-level model and permission settings intact.
       const instructions = `${body}\n\n${harnessInstructions}`;
-      const rolePath = `.codex/agents/${name}.toml`;
+      const rolePath = `${AGENT_ROOTS[HARNESS.CODEX]}/${name}.toml`;
       const original = existing[rolePath] || "";
       const unmanaged = original.replace(
         /^# grait:policy:start version=[^\r\n]+\r?\n[\s\S]*?^# grait:policy:end$/m,
@@ -238,7 +240,9 @@ export async function generateProjectArtifacts({
       });
     } else {
       const path =
-        harness === "claude" ? `.claude/agents/${name}.md` : `.github/agents/${name}.agent.md`;
+        harness === HARNESS.CLAUDE
+          ? `${AGENT_ROOTS[HARNESS.CLAUDE]}/${name}.md`
+          : `${AGENT_ROOTS[HARNESS.COPILOT]}/${name}.agent.md`;
       emit(path, body, { initial: frontmatter(name, definition.description) });
       artifacts[path] = applyRoleFrontmatter(artifacts[path], fields);
     }

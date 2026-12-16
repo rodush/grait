@@ -4,7 +4,7 @@ import { parse } from "yaml";
 import { parse as parseToml } from "smol-toml";
 import { conventionalTitle, validateConfig } from "./lib/policy.mjs";
 import { renderCodexConfig } from "./lib/harnesses.mjs";
-import { WORKFLOW_CONFIG_FILE } from "./lib/constants.mjs";
+import { REPOSITORY_FILES, WORKFLOW_CONFIG_FILE } from "./lib/constants.mjs";
 
 const failures = [];
 /**
@@ -21,16 +21,16 @@ const npmrc = await readFile(".npmrc", "utf8");
 assert(/^min-release-age=3$/m.test(npmrc), "npm packages must mature for at least three days");
 assert(/^engine-strict=true$/m.test(npmrc), "npm must enforce engine support for the age gate");
 assert(/^ignore-scripts=true$/m.test(npmrc), "Dependency install scripts must stay disabled");
-const codexText = await readFile("config/codex.toml", "utf8");
+const codexText = await readFile(REPOSITORY_FILES.CODEX_TEMPLATE, "utf8");
 const codex = parseToml(codexText);
-const installedCodex = await readFile(".codex/config.toml", "utf8").catch((error) => {
+const installedCodex = await readFile(REPOSITORY_FILES.CODEX_CONFIG, "utf8").catch((error) => {
   if (error.code === "ENOENT") return null;
   throw error;
 });
 if (installedCodex !== null)
   assert(
     installedCodex === renderCodexConfig(codexText, config),
-    "Installed .codex/config.toml must match the Codex template and configured worker limit",
+    `Installed ${REPOSITORY_FILES.CODEX_CONFIG} must match the Codex template and configured worker limit`,
   );
 assert(typeof codex.model === "string" && !!codex.model, "Codex needs an explicit model");
 assert(

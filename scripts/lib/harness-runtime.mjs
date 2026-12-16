@@ -1,5 +1,5 @@
 import { workflowRoles } from "./role-profiles.mjs";
-import { HARNESS } from "./constants.mjs";
+import { HARNESS, WORKFLOW_ROLES } from "./constants.mjs";
 
 // CLI arguments are kept separate from GitHub publishing credentials and from
 // native permission controls. No engine receives automatic approval-bypass flags.
@@ -33,7 +33,7 @@ export function harnessArguments(harness, { prompt, role, profile = {}, reasonin
       throw new Error("Choose a Copilot-served model, not a provider-qualified BYOK model");
     return [
       "--agent",
-      `grait-${role || "orchestrator"}`,
+      `grait-${role || WORKFLOW_ROLES.ORCHESTRATOR}`,
       "--effort",
       effort,
       "--model",

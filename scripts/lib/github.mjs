@@ -1,3 +1,4 @@
+import { GITHUB_API } from "./constants.mjs";
 export class GitHub {
   /**
    * Creates an authenticated client for the configured GitHub API endpoint.
@@ -7,7 +8,7 @@ export class GitHub {
    */
   constructor(
     token,
-    { fetcher = fetch, apiUrl = process.env.GITHUB_API_URL || "https://api.github.com" } = {},
+    { fetcher = fetch, apiUrl = process.env.GITHUB_API_URL || GITHUB_API.URL } = {},
   ) {
     if (!token) throw new Error("A GitHub token is required");
     this.token = token;
@@ -26,8 +27,8 @@ export class GitHub {
       method,
       headers: {
         Authorization: `Bearer ${this.token}`,
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2026-03-10",
+        Accept: GITHUB_API.MEDIA_TYPE,
+        "X-GitHub-Api-Version": GITHUB_API.VERSION,
         "Content-Type": "application/json",
       },
       body: body === undefined ? undefined : JSON.stringify(body),

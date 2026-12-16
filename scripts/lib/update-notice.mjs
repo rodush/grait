@@ -3,8 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { readInstallationPin, runningCli, INSTALLATION_FILE } from "./freshness.mjs";
 import { command } from "./setup-process.mjs";
-import { publicNpm } from "./package-distribution.mjs";
-import { PACKAGE_NAME } from "./constants.mjs";
+import { NPM_FLAGS, NPM_REGISTRIES, PACKAGE_NAME } from "./constants.mjs";
 
 export const UPDATE_NOTICE_OPT_OUT = "GRAIT_NO_UPDATE_NOTIFIER";
 const PATH_SEPARATOR = "/";
@@ -16,7 +15,7 @@ const ENCODED_PATH_SEPARATOR = "%2f";
  * @returns {string} Registry document URL.
  */
 export function registryDocumentUrl(packageName) {
-  return `${publicNpm}/${packageName.replaceAll(PATH_SEPARATOR, ENCODED_PATH_SEPARATOR)}`;
+  return `${NPM_REGISTRIES.PUBLIC}/${packageName.replaceAll(PATH_SEPARATOR, ENCODED_PATH_SEPARATOR)}`;
 }
 
 /** Registry metadata URL of the published package. */
@@ -144,7 +143,7 @@ function noticeText({ latest, version, pinned }) {
   const headline = `GRAIT ${latest} is available (running ${version}).`;
   const action = pinned
     ? `This repository pins GRAIT in ${INSTALLATION_FILE}: install ${PACKAGE_NAME}@${latest}, then run grait upgrade on an integration branch.`
-    : `Update with: npm install --global --ignore-scripts ${PACKAGE_NAME}@${latest}`;
+    : `Update with: npm install --global ${NPM_FLAGS.IGNORE_SCRIPTS} ${PACKAGE_NAME}@${latest}`;
   return `${headline}\n${action}\nSet ${UPDATE_NOTICE_OPT_OUT}=${OPT_OUT_VALUE} to hide this update notice.`;
 }
 

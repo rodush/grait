@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { randomBytes, sign, timingSafeEqual } from "node:crypto";
-import { GITHUB_URL, ROLES } from "./constants.mjs";
+import { GITHUB_API, GITHUB_URL, ROLES } from "./constants.mjs";
 
 export const appRoles = {
   writer: {
@@ -91,7 +91,7 @@ export async function githubRequest(
     method = "GET",
     body,
     fetcher = fetch,
-    apiUrl = process.env.GITHUB_API_URL || "https://api.github.com",
+    apiUrl = process.env.GITHUB_API_URL || GITHUB_API.URL,
   } = {},
 ) {
   let response;
@@ -99,8 +99,8 @@ export async function githubRequest(
     response = await fetcher(`${apiUrl.replace(/\/$/, "")}/${path.replace(/^\//, "")}`, {
       method,
       headers: {
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2026-03-10",
+        Accept: GITHUB_API.MEDIA_TYPE,
+        "X-GitHub-Api-Version": GITHUB_API.VERSION,
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         "Content-Type": "application/json",
       },

@@ -26,7 +26,14 @@ import {
   setupWarning,
   verifyActiveRepositoryRules,
 } from "./lib/bootstrap.mjs";
-import { CLI_OPTIONS, REPOSITORY_VARIABLES, WORKFLOW_CONFIG_FILE } from "./lib/constants.mjs";
+import {
+  CLI_OPTIONS,
+  EXIT_CODES,
+  REPOSITORY_FILES,
+  REPOSITORY_VARIABLES,
+  SETUP_ERROR_CODES,
+  WORKFLOW_CONFIG_FILE,
+} from "./lib/constants.mjs";
 
 /** Ruleset enforcement recorded while activation has not finished configuring rulesets. */
 const PENDING_ENFORCEMENT = "pending";
@@ -55,7 +62,7 @@ export async function activateMain(
   const checkInterrupted = () => controller.signal.throwIfAborted();
   let store;
   let step = "reading the installed configuration";
-  let status = 0;
+  let status = EXIT_CODES.SUCCESS;
   process.on("SIGINT", interrupt);
   try {
     const { values } = parseArgs({
@@ -176,10 +183,10 @@ export async function activateMain(
     ).load();
     if (!sameLogin(project.controller, repo))
       throw new Error("Project is bound to a different orchestrator");
-    let ownerText = installed?.artifacts[".github/CODEOWNERS"];
+    let ownerText = installed?.artifacts[REPOSITORY_FILES.CODEOWNERS];
     if (!installed) {
       const owners = await api.request(
-        `repos/${repo}/contents/.github/CODEOWNERS?ref=${encodeURIComponent(ref)}`,
+        `repos/${repo}/contents/${REPOSITORY_FILES.CODEOWNERS}?ref=${encodeURIComponent(ref)}`,
       );
       ownerText = Buffer.from(owners.content, "base64").toString();
     }
@@ -346,12 +353,12 @@ export async function activateMain(
     );
   } catch (error) {
     const retry = packaged ? "grait activate" : "npm run activate";
-    if (controller.signal.aborted || error.code === "SETUP_INTERRUPTED") {
+    if (controller.signal.aborted || error.code === SETUP_ERROR_CODES.SETUP_INTERRUPTED) {
       setupWarning("Activation interrupted while " + step + ". Retry with " + retry + ".");
-      status = 130;
-    } else if (error.code === "RULESET_SETUP_PENDING") {
+      status = EXIT_CODES.INTERRUPTED;
+    } else if (error.code === SETUP_ERROR_CODES.RULESET_SETUP_PENDING) {
       setupWarning(error.message + " Retry with " + retry + ".", process.stderr);
-      status = 2;
+      status = EXIT_CODES.SETUP_PENDING;
     } else {
       setupError(
         error.message +
@@ -361,7 +368,7 @@ export async function activateMain(
           retry +
           ".",
       );
-      status = 1;
+      status = EXIT_CODES.FAILURE;
     }
   } finally {
     process.removeListener("SIGINT", interrupt);

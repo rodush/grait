@@ -1,21 +1,27 @@
 import { digest, sameLogin, validateConfig } from "../scripts/lib/policy.mjs";
 import { readArtifact } from "./artifact-stage.mjs";
 import { managedRoleFrontmatter } from "./role-frontmatter.mjs";
-import { INSTALLATION_FILE } from "../scripts/lib/constants.mjs";
+import {
+  ERROR_MESSAGES,
+  INSTALLATION_FILE,
+  REPOSITORY_FILES,
+  SUPPORTED_HARNESSES,
+  WORKFLOW_CONFIG_FILE,
+} from "../scripts/lib/constants.mjs";
 
 export const installationPath = INSTALLATION_FILE;
 export const installerWorkflow = "grait.yml";
-export const installers = ["codex", "claude", "copilot"];
-export const projectOwnedPaths = new Set(["workflow.config.json", ".github/CODEOWNERS"]);
+export const installers = SUPPORTED_HARNESSES;
+export const projectOwnedPaths = new Set([WORKFLOW_CONFIG_FILE, REPOSITORY_FILES.CODEOWNERS]);
 
 const revisionPattern = /^[a-f0-9]{40}$/;
 const versionPattern = /^\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/;
 const repoPattern = /^[\w.-]+\/[\w.-]+$/;
 const hashPattern = /^[a-f0-9]{64}$/;
 const mandatoryArtifacts = [
-  "AGENTS.md",
-  "workflow.config.json",
-  ".github/CODEOWNERS",
+  REPOSITORY_FILES.AGENTS_INSTRUCTIONS,
+  WORKFLOW_CONFIG_FILE,
+  REPOSITORY_FILES.CODEOWNERS,
   `.github/workflows/${installerWorkflow}`,
 ];
 
@@ -42,7 +48,7 @@ export function validateRevision(revision) {
  */
 export function validateTarget({ repository, harness, version }) {
   if (typeof repository !== "string" || !repoPattern.test(repository))
-    throw new Error("Provide --repo OWNER/REPOSITORY");
+    throw new Error(ERROR_MESSAGES.REPOSITORY_REQUIRED);
   if (!installers.includes(harness)) throw new Error("Choose codex, claude, or copilot");
   if (typeof version !== "string" || !versionPattern.test(version))
     throw new Error("Invalid installed GRAIT package version");
@@ -152,7 +158,7 @@ export async function validateInstallation(root) {
     ),
   );
   verifyOwnership(record, artifacts);
-  const config = validateConfig(JSON.parse(artifacts["workflow.config.json"]));
+  const config = validateConfig(JSON.parse(artifacts[WORKFLOW_CONFIG_FILE]));
   if (
     !sameLogin(config.controllerRepository, record.repository) ||
     config.engine !== record.harness

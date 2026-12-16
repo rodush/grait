@@ -9,6 +9,7 @@ import {
   NO_CREDENTIAL_HELPERS,
   ROLES,
   TDD_STAGES,
+  TEST_FILES_PLACEHOLDER,
   TOKEN_CREDENTIAL_HELPER,
 } from "./constants.mjs";
 
@@ -421,7 +422,7 @@ export async function verifyReviewCandidate({
     }
   }
 
-  const testFiles = runner.command.includes("{testFiles}")
+  const testFiles = runner.command.includes(TEST_FILES_PLACEHOLDER)
     ? await selectTestFiles({
         root,
         baseline: tdd.baseline,

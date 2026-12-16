@@ -16,6 +16,12 @@ import { installerWorkflow, validateInstallation } from "./installation-record.m
 import { verifyInstallationMerge } from "./installation-merge.mjs";
 import { bootstrapMain } from "../scripts/bootstrap.mjs";
 import { activateMain } from "../scripts/activate.mjs";
+import {
+  CLI_COMMANDS,
+  EXIT_CODES,
+  INTERNAL_FLAGS,
+  SETUP_ERROR_CODES,
+} from "../scripts/lib/constants.mjs";
 
 export { verifyCommits } from "../scripts/lib/verification.mjs";
 export { generateProjectArtifacts } from "./project-policy.mjs";
@@ -35,19 +41,19 @@ let pendingUpdateNotice = Promise.resolve(null);
  * @returns {Promise<*>} The delegated command result, or undefined for help and version output.
  */
 async function main(args = process.argv.slice(2)) {
-  if (args[0] === "--grait-internal-node-adapter") return runNodeSuite(args.slice(1));
-  if (args[0] === "--grait-internal-runtime") {
+  if (args[0] === INTERNAL_FLAGS.NODE_ADAPTER) return runNodeSuite(args.slice(1));
+  if (args[0] === INTERNAL_FLAGS.RUNTIME) {
     const [, command, ...options] = args;
-    if (command === "bootstrap") return bootstrapMain(options);
-    if (command === "activate")
+    if (command === CLI_COMMANDS.BOOTSTRAP) return bootstrapMain(options);
+    if (command === CLI_COMMANDS.ACTIVATE)
       return activateMain(options, {
         readInstalled: validateInstallation,
         verifyMerge: verifyInstallationMerge,
         workflow: installerWorkflow,
       });
     process.argv = [process.execPath, process.argv[1], ...options];
-    if (command === "orchestrator") return orchestratorMain();
-    if (command === "github") return githubMain();
+    if (command === CLI_COMMANDS.ORCHESTRATOR) return orchestratorMain();
+    if (command === CLI_COMMANDS.GITHUB) return githubMain();
     throw new Error("Unknown internal runtime command");
   }
   let cwd = process.cwd();
@@ -65,15 +71,15 @@ async function main(args = process.argv.slice(2)) {
     );
   } else if (args.length === 1 && ["--version", "-v"].includes(args[0])) {
     console.log(version);
-  } else if (args[0] === "install-global") {
+  } else if (args[0] === CLI_COMMANDS.INSTALL_GLOBAL) {
     process.exitCode = await installGlobal({ args: args.slice(1), cwd });
-  } else if (["init", "activate", "validate"].includes(args[0])) {
+  } else if ([CLI_COMMANDS.INIT, CLI_COMMANDS.ACTIVATE, CLI_COMMANDS.VALIDATE].includes(args[0])) {
     process.exitCode = await runInstallation({ command: args.shift(), args, cwd, version });
-  } else if (args[0] === "upgrade") {
+  } else if (args[0] === CLI_COMMANDS.UPGRADE) {
     process.exitCode = await runUpgrade({ args: args.slice(1), cwd, version });
-  } else if (args[0] === "migrate") {
+  } else if (args[0] === CLI_COMMANDS.MIGRATE) {
     process.exitCode = await runMigration({ args: args.slice(1), cwd, version });
-  } else if (["orchestrator", "github"].includes(args[0])) {
+  } else if ([CLI_COMMANDS.ORCHESTRATOR, CLI_COMMANDS.GITHUB].includes(args[0])) {
     process.exitCode = await runRuntime({ command: args.shift(), args, cwd });
   } else throw new Error("Unknown command or option. Run grait --help for available commands.");
 }
@@ -82,10 +88,15 @@ if (isEntrypoint(import.meta.url)) {
   try {
     await main();
   } catch (error) {
-    if (error.code === "RULESET_SETUP_PENDING") setupWarning(error.message, process.stderr);
+    if (error.code === SETUP_ERROR_CODES.RULESET_SETUP_PENDING)
+      setupWarning(error.message, process.stderr);
     else setupError(error.message);
     process.exitCode =
-      error.code === "SETUP_INTERRUPTED" ? 130 : error.code === "RULESET_SETUP_PENDING" ? 2 : 1;
+      error.code === SETUP_ERROR_CODES.SETUP_INTERRUPTED
+        ? EXIT_CODES.INTERRUPTED
+        : error.code === SETUP_ERROR_CODES.RULESET_SETUP_PENDING
+          ? EXIT_CODES.SETUP_PENDING
+          : EXIT_CODES.FAILURE;
   }
   const notice = await pendingUpdateNotice;
   if (notice) process.stderr.write(`\n${notice}\n`);

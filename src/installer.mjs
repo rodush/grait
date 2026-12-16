@@ -20,10 +20,17 @@ import { installerStore, provision } from "./installer-services.mjs";
 import { assertIntegrationBranch } from "./init-context.mjs";
 import { generateProjectArtifacts } from "./project-policy.mjs";
 import { canonicalPackage, resolveInstallProvenance } from "./installation-revision.mjs";
-import { ciTarball, packageName, publicNpm } from "../scripts/lib/package-distribution.mjs";
+import { ciTarball } from "../scripts/lib/package-distribution.mjs";
+import {
+  ERROR_MESSAGES,
+  NPM_FLAGS,
+  NPM_REGISTRIES,
+  PACKAGE_NAME,
+  PACKAGE_SCOPE,
+  REPOSITORY_FILES,
+  WORKFLOW_CONFIG_FILE,
+} from "../scripts/lib/constants.mjs";
 
-const configPath = "workflow.config.json";
-const ownersPath = ".github/CODEOWNERS";
 const workflowPath = `.github/workflows/${installerWorkflow}`;
 /**
  * Serializes a value as indented JSON with a final newline.
@@ -61,9 +68,9 @@ function defaultConfig() {
       ".codex/",
       ".claude/",
       ".grait/",
-      "AGENTS.md",
-      "CLAUDE.md",
-      configPath,
+      REPOSITORY_FILES.AGENTS_INSTRUCTIONS,
+      REPOSITORY_FILES.CLAUDE_INSTRUCTIONS,
+      WORKFLOW_CONFIG_FILE,
     ],
     labels: {
       automated: "agent:managed",
@@ -90,8 +97,8 @@ function defaultConfig() {
  */
 export function pinnedValidationWorkflow(revision, version) {
   const validate = version
-    ? `npm exec --yes --ignore-scripts --registry=${publicNpm} --@rodush:registry=${publicNpm} --package='${packageName}@${version}' -- grait validate --revision ${revision}`
-    : `npm exec --yes --allow-git=root --ignore-scripts --package='${canonicalPackage}#${revision}' -- grait validate`;
+    ? `npm exec --yes ${NPM_FLAGS.IGNORE_SCRIPTS} --registry=${NPM_REGISTRIES.PUBLIC} --${PACKAGE_SCOPE}:registry=${NPM_REGISTRIES.PUBLIC} --package='${PACKAGE_NAME}@${version}' -- grait validate --revision ${revision}`
+    : `npm exec --yes --allow-git=root ${NPM_FLAGS.IGNORE_SCRIPTS} --package='${canonicalPackage}#${revision}' -- grait validate`;
   return `name: GRAIT validation
 on:
   push:
@@ -123,7 +130,7 @@ async function installationInputs(input) {
   const root = await realpath(input.root);
   const installation = await readInstallation(root);
   const prior = installation?.record;
-  const configContent = await readArtifact(root, configPath);
+  const configContent = await readArtifact(root, WORKFLOW_CONFIG_FILE);
   const existingConfig = configContent === null ? {} : JSON.parse(configContent);
   const repo = input.repo ?? prior?.repository ?? existingConfig.controllerRepository;
   const harness = input.harness ?? prior?.harness ?? existingConfig.engine ?? "codex";
@@ -158,7 +165,7 @@ async function installationInputs(input) {
     input.projectNumber !== undefined &&
     (!/^[1-9]\d*$/.test(input.projectNumber) || Number(input.projectNumber) > 2147483647)
   )
-    throw new Error("Invalid Project number");
+    throw new Error(ERROR_MESSAGES.INVALID_PROJECT_NUMBER);
   const config = validateConfig({
     ...defaultConfig(),
     ...existingConfig,
@@ -178,7 +185,7 @@ async function installationInputs(input) {
     prior,
     project: input.project || prior?.project || {},
     initial: {
-      [configPath]: configContent,
+      [WORKFLOW_CONFIG_FILE]: configContent,
       [installationPath]: installation?.content ?? null,
     },
   };
@@ -194,7 +201,7 @@ async function prepareArtifacts(options) {
   const before = { ...options.initial };
   const paths = new Set([
     ...Object.keys(generated),
-    ownersPath,
+    REPOSITORY_FILES.CODEOWNERS,
     workflowPath,
     ...Object.keys(options.prior?.artifacts ?? {}),
   ]);
@@ -207,7 +214,7 @@ async function prepareArtifacts(options) {
   if (currentWorkflow !== null && currentWorkflow !== generatedWorkflow)
     throw new Error("The existing grait.yml conflicts with the pinned installation workflow");
   const owners =
-    before[ownersPath] ??
+    before[REPOSITORY_FILES.CODEOWNERS] ??
     (await readArtifact(options.root, "CODEOWNERS")) ??
     (await readArtifact(options.root, "docs/CODEOWNERS")) ??
     "# Human ownership is required for every change.\n";
@@ -231,8 +238,8 @@ async function prepareArtifacts(options) {
 function planFor(options, prepared, config, codeowners) {
   const artifacts = {
     ...prepared.policy,
-    [configPath]: serialize(config),
-    [ownersPath]: codeowners,
+    [WORKFLOW_CONFIG_FILE]: serialize(config),
+    [REPOSITORY_FILES.CODEOWNERS]: codeowners,
     [workflowPath]: prepared.generatedWorkflow,
   };
   const record = {

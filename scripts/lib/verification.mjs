@@ -4,7 +4,7 @@ import { join, matchesGlob } from "node:path";
 import { packageResource, bundledRuntime, runtimeFile } from "./runtime-resources.mjs";
 import { command, withoutCredentials } from "./setup-process.mjs";
 import { isTestPath, validateEvidence } from "./tdd.mjs";
-import { TDD_STAGES } from "./constants.mjs";
+import { INTERNAL_FLAGS, TDD_STAGES, TEST_FILES_PLACEHOLDER } from "./constants.mjs";
 
 /**
  * Confirms the configured application test runner is usable.
@@ -21,13 +21,13 @@ export function assertApplicationRunner(runner) {
     throw new Error(
       "Configure tdd.runner.command in workflow.config.json with the application's test adapter command before verification",
     );
-  const selections = runner.command.filter((arg) => arg.includes("{testFiles}"));
+  const selections = runner.command.filter((arg) => arg.includes(TEST_FILES_PLACEHOLDER));
   if (
     selections.length > 1 ||
-    selections.some((arg) => arg !== "{testFiles}") ||
-    runner.command[0] === "{testFiles}"
+    selections.some((arg) => arg !== TEST_FILES_PLACEHOLDER) ||
+    runner.command[0] === TEST_FILES_PLACEHOLDER
   )
-    throw new Error("Use {testFiles} once as a separate test adapter argument");
+    throw new Error(`Use ${TEST_FILES_PLACEHOLDER} once as a separate test adapter argument`);
   if (
     runner.filePatterns !== undefined &&
     (!selections.length ||
@@ -116,7 +116,7 @@ export async function verifyCommits({
   )
     throw new Error("Verification needs exact committed SHAs and red/green phase");
   assertApplicationRunner(runner);
-  const focused = runner.command.includes("{testFiles}");
+  const focused = runner.command.includes(TEST_FILES_PLACEHOLDER);
   if (focused && !testFiles?.length)
     throw new Error("Focused verification requires a nonempty committed test selection");
   const temporary = await mkdtemp(join(tmpdir(), "grait-verification-"));
@@ -158,15 +158,15 @@ export async function verifyCommits({
       if (runner.install?.length)
         await command(runner.install[0], runner.install.slice(1), { cwd, env });
       const args = runner.command.flatMap((arg) => {
-        if (arg === "{testFiles}") return selected;
+        if (arg === TEST_FILES_PLACEHOLDER) return selected;
         if (focused && arg === "{nodeAdapter}")
           return bundledRuntime
-            ? [runtimeFile, "--grait-internal-node-adapter", "--literal-files"]
+            ? [runtimeFile, INTERNAL_FLAGS.NODE_ADAPTER, "--literal-files"]
             : [packageResource("scripts/adapters/node-suite.mjs"), "--literal-files"];
         if (bundledRuntime && arg.includes("{nodeAdapter}")) {
           if (arg !== "{nodeAdapter}")
             throw new Error("Use {nodeAdapter} as a separate command argument");
-          return [runtimeFile, "--grait-internal-node-adapter"];
+          return [runtimeFile, INTERNAL_FLAGS.NODE_ADAPTER];
         }
         return [
           arg.replaceAll("{nodeAdapter}", packageResource("scripts/adapters/node-suite.mjs")),

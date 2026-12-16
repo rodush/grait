@@ -2,9 +2,12 @@ import { validateTddConfig, validateTddExemption } from "./tdd.mjs";
 import { createHash } from "node:crypto";
 import { validateRoleProfiles } from "./role-profiles.mjs";
 import {
+  DECISION_ACTIONS,
   DEFAULT_MAX_CONCURRENT_WORKERS,
   DEFAULT_MAX_READY,
+  ERROR_MESSAGES,
   HARNESS,
+  REVIEW_STATES,
   SUPPORTED_HARNESSES,
 } from "./constants.mjs";
 
@@ -253,10 +256,10 @@ export function validateReview(data, review, { number, head, round }) {
     throw new Error("Invalid review verdict");
   const expectedState =
     data.verdict === "APPROVE"
-      ? "APPROVED"
+      ? REVIEW_STATES.APPROVED
       : data.verdict === "REQUEST_CHANGES"
-        ? "CHANGES_REQUESTED"
-        : "COMMENTED";
+        ? REVIEW_STATES.CHANGES_REQUESTED
+        : REVIEW_STATES.COMMENTED;
   if (review.state !== expectedState)
     throw new Error("Review verdict differs from GitHub's recorded decision");
   if (
@@ -308,20 +311,26 @@ export function patchDigest(files) {
  */
 export function loopDecision(history, config) {
   const current = history.at(-1);
-  if (!current) return { action: "review" };
+  if (!current) return { action: DECISION_ACTIONS.REVIEW };
   if (current.conflicts)
-    return { action: "pause", reason: "Conflicting reviewer instructions require human judgment" };
+    return {
+      action: DECISION_ACTIONS.PAUSE,
+      reason: "Conflicting reviewer instructions require human judgment",
+    };
   if (history.length >= config.maxReviewRounds && current.verdict !== "APPROVE")
-    return { action: "pause", reason: "Ten review rounds exhausted" };
+    return { action: DECISION_ACTIONS.PAUSE, reason: ERROR_MESSAGES.REVIEW_ROUNDS_EXHAUSTED };
   if (current.verdict === "APPROVE") return { action: "human-merge" };
   if (current.verdict === "COMMENT" && !current.blockers.length && !current.rethink)
-    return { action: "pause", reason: "Reviewer needs human input or additional evidence" };
+    return {
+      action: DECISION_ACTIONS.PAUSE,
+      reason: "Reviewer needs human input or additional evidence",
+    };
   if (
     history.at(-2)?.patch !== current.patch &&
     history.slice(0, -2).some((entry) => entry.patch === current.patch)
   )
     return {
-      action: "pause",
+      action: DECISION_ACTIONS.PAUSE,
       reason: "A previous code state recurred; automatic changes would oscillate",
     };
   const recent = history.slice(-config.maxRepeatedBlockingReviews);
@@ -330,9 +339,12 @@ export function loopDecision(history, config) {
     current.fixAttempts - recent[0].fixAttempts >= 2 &&
     current.blockers.some((id) => recent.every((entry) => entry.blockers.includes(id)))
   ) {
-    return { action: "pause", reason: "The same blocking finding survived two fix attempts" };
+    return {
+      action: DECISION_ACTIONS.PAUSE,
+      reason: "The same blocking finding survived two fix attempts",
+    };
   }
-  return { action: current.rethink ? "rethink" : "fix" };
+  return { action: current.rethink ? DECISION_ACTIONS.RETHINK : DECISION_ACTIONS.FIX };
 }
 
 /**

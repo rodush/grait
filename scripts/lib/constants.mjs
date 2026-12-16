@@ -18,11 +18,57 @@ export const SOURCE_DEFAULT_BRANCH = "main";
 /** Package name that both registries publish GRAIT under. */
 export const PACKAGE_NAME = "@rodush/grait";
 
+/** Separator between the npm scope and the bare name in a scoped package name. */
+const PACKAGE_SCOPE_SEPARATOR = "/";
+
+/** npm scope of the published package, derived from `PACKAGE_NAME`. */
+export const PACKAGE_SCOPE = PACKAGE_NAME.slice(0, PACKAGE_NAME.indexOf(PACKAGE_SCOPE_SEPARATOR));
+
+/** Unscoped package name, which is also the installed `grait` executable name. */
+export const PACKAGE_BASENAME = PACKAGE_NAME.slice(
+  PACKAGE_NAME.indexOf(PACKAGE_SCOPE_SEPARATOR) + PACKAGE_SCOPE_SEPARATOR.length,
+);
+
+/** Package-relative path of the bundled `grait` command-line entry point. */
+export const PACKAGE_ENTRY = "dist/cli.mjs";
+
+/** npm registries that publish GRAIT. */
+export const NPM_REGISTRIES = Object.freeze({
+  PUBLIC: "https://registry.npmjs.org",
+  GITHUB_PACKAGES: "https://npm.pkg.github.com",
+});
+
+/** npm command-line flags that enforce GRAIT's install policy and transport choices. */
+export const NPM_FLAGS = Object.freeze({
+  IGNORE_SCRIPTS: "--ignore-scripts",
+  NO_AUDIT: "--no-audit",
+  NO_FUND: "--no-fund",
+  NO_PACKAGE_LOCK: "--no-package-lock",
+  PREFER_ONLINE: "--prefer-online",
+  PREFIX: "--prefix",
+});
+
 /** Repository-relative record of the installed GRAIT release. */
 export const INSTALLATION_FILE = ".grait/installation.json";
 
 /** Base URL of the GitHub web interface and HTTPS Git remotes. */
 export const GITHUB_URL = "https://github.com";
+
+/** GitHub REST API endpoint, media type, and pinned API version. */
+export const GITHUB_API = Object.freeze({
+  URL: "https://api.github.com",
+  MEDIA_TYPE: "application/vnd.github+json",
+  VERSION: "2026-03-10",
+});
+
+/** Pull request review states that GitHub records. */
+export const REVIEW_STATES = Object.freeze({
+  APPROVED: "APPROVED",
+  CHANGES_REQUESTED: "CHANGES_REQUESTED",
+  COMMENTED: "COMMENTED",
+  DISMISSED: "DISMISSED",
+  PENDING: "PENDING",
+});
 
 /** Git arguments that clear every configured credential helper. */
 export const NO_CREDENTIAL_HELPERS = Object.freeze(["-c", "credential.helper="]);
@@ -42,6 +88,57 @@ export const HARNESS = Object.freeze({
 
 /** Supported harnesses in their canonical `supportedEngines` configuration order. */
 export const SUPPORTED_HARNESSES = Object.freeze([HARNESS.CODEX, HARNESS.CLAUDE, HARNESS.COPILOT]);
+
+/** Repository-relative native skill directory of each harness. */
+export const SKILL_ROOTS = Object.freeze({
+  [HARNESS.CODEX]: ".agents/skills",
+  [HARNESS.CLAUDE]: ".claude/skills",
+  [HARNESS.COPILOT]: ".github/skills",
+});
+
+/** Repository-relative native agent directory of each harness. */
+export const AGENT_ROOTS = Object.freeze({
+  [HARNESS.CODEX]: ".codex/agents",
+  [HARNESS.CLAUDE]: ".claude/agents",
+  [HARNESS.COPILOT]: ".github/agents",
+});
+
+/** Repository-relative files that GRAIT installs, generates, or reads. */
+export const REPOSITORY_FILES = Object.freeze({
+  CODEOWNERS: ".github/CODEOWNERS",
+  CODEX_CONFIG: ".codex/config.toml",
+  COPILOT_INSTRUCTIONS: ".github/copilot-instructions.md",
+  AGENTS_INSTRUCTIONS: "AGENTS.md",
+  CLAUDE_INSTRUCTIONS: "CLAUDE.md",
+  CODEX_TEMPLATE: "config/codex.toml",
+  AGENT_DEFINITIONS: "automation/agents.json",
+  SHARED_POLICY: "automation/policy/shared.md",
+});
+
+/** Workflow roles that GRAIT generates skills and agents for. */
+export const WORKFLOW_ROLES = Object.freeze({
+  ORCHESTRATOR: "orchestrator",
+  TRIAGE: "triage",
+  TEST: "test",
+  IMPLEMENT: "implement",
+  REVIEW: "review",
+  FIX: "fix",
+});
+
+/** Workflow roles that run as orchestrator-dispatched workers in an issue worktree. */
+export const WORKER_ROLES = Object.freeze([
+  WORKFLOW_ROLES.TEST,
+  WORKFLOW_ROLES.IMPLEMENT,
+  WORKFLOW_ROLES.FIX,
+]);
+
+/** Next-step actions that the orchestrator's review-loop decision returns. */
+export const DECISION_ACTIONS = Object.freeze({
+  FIX: "fix",
+  RETHINK: "rethink",
+  REVIEW: "review",
+  PAUSE: "pause",
+});
 
 /** TDD worker roles and GitHub publishing identity roles. */
 export const ROLES = Object.freeze({
@@ -72,6 +169,13 @@ export const REPOSITORY_VARIABLES = Object.freeze({
   REVIEW_LOGIN: "REVIEW_LOGIN",
 });
 
+/** Values of the PROJECT_SETUP_STATUS repository variable during Project creation. */
+export const PROJECT_SETUP_STATES = Object.freeze({
+  CREATING: "creating",
+  CREATED: "created",
+  INITIALIZED: "initialized",
+});
+
 /**
  * Project and publishing-identity command-line option names (`--<name>`) that `setup` and
  * `bootstrap` accept and `setup` forwards to `bootstrap`. They are CLI option names only; setup
@@ -88,6 +192,14 @@ export const SETUP_STATE_KEYS = Object.freeze({
 /** Other command-line option names shared by more than one GRAIT CLI command. */
 export const CLI_OPTIONS = Object.freeze({
   HELP: "help",
+  REVISION: "revision",
+  SHOW_DIFF: "show-diff",
+  PLAN: "plan",
+  YES: "yes",
+  NO_BROWSER: "no-browser",
+  HARNESS: "harness",
+  WRITER_KEY: "writer-key",
+  REVIEWER_KEY: "reviewer-key",
   ISSUE: "issue",
   PR: "pr",
   FILE: "file",
@@ -99,6 +211,7 @@ export const CLI_OPTIONS = Object.freeze({
   WRITER_BOT_USER_ID: "writer-bot-user-id",
   REVIEWER_APP_ID: "reviewer-app-id",
   REVIEWER_BOT_USER_ID: "reviewer-bot-user-id",
+  SETUP_ROOT: "setup-root",
 });
 
 /** GitHub commit status contexts published by GRAIT. */
@@ -121,11 +234,49 @@ export const TDD_STAGES = Object.freeze({
   REVIEW: "review",
 });
 
-/** Top-level `grait` commands that dispatch to task-based CLIs. */
+/** Top-level `grait` commands. */
 export const CLI_COMMANDS = Object.freeze({
   ORCHESTRATOR: "orchestrator",
   GITHUB: "github",
+  BOOTSTRAP: "bootstrap",
+  ACTIVATE: "activate",
+  INIT: "init",
+  VALIDATE: "validate",
+  UPGRADE: "upgrade",
+  MIGRATE: "migrate",
+  INSTALL_GLOBAL: "install-global",
 });
+
+/** Internal `grait` entry-point flags that dispatch to a bundled runtime or test adapter. */
+export const INTERNAL_FLAGS = Object.freeze({
+  RUNTIME: "--grait-internal-runtime",
+  NODE_ADAPTER: "--grait-internal-node-adapter",
+});
+
+/** Error codes that setup commands attach to resumable or interrupted failures. */
+export const SETUP_ERROR_CODES = Object.freeze({
+  RULESET_SETUP_PENDING: "RULESET_SETUP_PENDING",
+  SETUP_INTERRUPTED: "SETUP_INTERRUPTED",
+});
+
+/** Process exit codes of setup commands. */
+export const EXIT_CODES = Object.freeze({
+  SUCCESS: 0,
+  FAILURE: 1,
+  SETUP_PENDING: 2,
+  INTERRUPTED: 130,
+});
+
+/** Error messages that more than one GRAIT module reports. */
+export const ERROR_MESSAGES = Object.freeze({
+  REVIEW_ROUNDS_EXHAUSTED: "Ten review rounds exhausted",
+  PLAN_OR_YES: "Choose either --plan or --yes",
+  INVALID_PROJECT_NUMBER: "Invalid Project number",
+  REPOSITORY_REQUIRED: "Provide --repo OWNER/REPOSITORY",
+});
+
+/** Test runner argument that the focused test file selection replaces. */
+export const TEST_FILES_PLACEHOLDER = "{testFiles}";
 
 /** Tasks of the `grait orchestrator` command, in their help order. */
 export const ORCHESTRATOR_COMMANDS = Object.freeze({

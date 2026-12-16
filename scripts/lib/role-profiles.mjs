@@ -1,5 +1,5 @@
-import { HARNESS, ROLES } from "./constants.mjs";
-export const workflowRoles = ["orchestrator", "triage", "test", "implement", "review", "fix"];
+import { HARNESS, ROLES, WORKFLOW_ROLES } from "./constants.mjs";
+export const workflowRoles = Object.values(WORKFLOW_ROLES);
 
 const sharedEfforts = ["low", "medium", "high", "xhigh", "max"];
 const nativeEfforts = {
@@ -78,9 +78,9 @@ export function resolveRoleProfile(config, engine, role) {
   const legacy = selected ? config.tdd?.profiles?.[legacyRoles[role]] : undefined;
   const orchestratorEffort = config.orchestrator?.reasoning ?? "medium";
   const defaultEffort =
-    role === "review"
+    role === WORKFLOW_ROLES.REVIEW
       ? "high"
-      : role === "orchestrator" || engine !== HARNESS.CODEX
+      : role === WORKFLOW_ROLES.ORCHESTRATOR || engine !== HARNESS.CODEX
         ? orchestratorEffort
         : undefined;
   return {

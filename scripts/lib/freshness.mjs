@@ -8,6 +8,7 @@ import {
   GITHUB_URL,
   INSTALLATION_FILE,
   NO_CREDENTIAL_HELPERS,
+  NPM_FLAGS,
   ORCHESTRATOR_COMMANDS,
   PACKAGE_NAME,
   SOURCE_DEFAULT_BRANCH,
@@ -382,8 +383,8 @@ async function pinnedRemedy(root, pin) {
   const historical = `git+${repositoryUrl(SOURCE_REPOSITORY)}#${pin.revision}`;
   const transport =
     pin.revision && workflow.includes(historical)
-      ? `--allow-git=all --ignore-scripts --package=${historical}`
-      : `--ignore-scripts --package=${PACKAGE_NAME}@${pin.version}`;
+      ? `--allow-git=all ${NPM_FLAGS.IGNORE_SCRIPTS} --package=${historical}`
+      : `${NPM_FLAGS.IGNORE_SCRIPTS} --package=${PACKAGE_NAME}@${pin.version}`;
   return `npm exec --yes ${transport} -- grait install-global to install the pinned CLI`;
 }
 

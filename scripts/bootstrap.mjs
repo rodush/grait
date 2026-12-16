@@ -25,23 +25,17 @@ import { isEntrypoint } from "./lib/entrypoint.mjs";
 import { bundledRuntime } from "./lib/runtime-resources.mjs";
 import {
   CLI_OPTIONS,
+  EXIT_CODES,
+  PROJECT_SETUP_STATES,
+  REPOSITORY_FILES,
   REPOSITORY_VARIABLES,
+  SETUP_ERROR_CODES,
   SETUP_STATE_KEYS,
   WORKFLOW_CONFIG_FILE,
 } from "./lib/constants.mjs";
 
-/** Command-line option that names the local setup checkout holding recorded setup state. */
-const SETUP_ROOT_OPTION = "setup-root";
-
 /** Placeholder shown in the plan for values the operator has not supplied. */
 const UNCONFIGURED = "UNCONFIGURED";
-
-/** Values of the PROJECT_SETUP_STATUS repository variable during Project creation. */
-const PROJECT_SETUP = Object.freeze({
-  CREATING: "creating",
-  CREATED: "created",
-  INITIALIZED: "initialized",
-});
 
 /**
  * Runs the bootstrap CLI workflow.
@@ -61,7 +55,7 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
       [CLI_OPTIONS.WRITER_BOT_USER_ID]: { type: "string" },
       [CLI_OPTIONS.REVIEWER_APP_ID]: { type: "string" },
       [CLI_OPTIONS.REVIEWER_BOT_USER_ID]: { type: "string" },
-      [SETUP_ROOT_OPTION]: { type: "string" },
+      [CLI_OPTIONS.SETUP_ROOT]: { type: "string" },
       [SETUP_STATE_KEYS.RELEASE_APP_ID]: { type: "string" },
       [CLI_OPTIONS.STATUS_APP_ID]: { type: "string" },
       [CLI_OPTIONS.APPLY]: { type: "boolean", default: false },
@@ -183,7 +177,7 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
         const partial = bindingNames.some((name) => !publishedVariables.has(name));
         const { state } =
           partial && suppliedBindings
-            ? await SetupState.read(repo, values[SETUP_ROOT_OPTION])
+            ? await SetupState.read(repo, values[CLI_OPTIONS.SETUP_ROOT])
             : { state: {} };
         assertSetupPublishingBindings(publishedVariables, state);
         if (partial)
@@ -247,7 +241,7 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
       if (
         !recordedId &&
         !projectNumber &&
-        variable(REPOSITORY_VARIABLES.PROJECT_SETUP_STATUS) === PROJECT_SETUP.CREATING
+        variable(REPOSITORY_VARIABLES.PROJECT_SETUP_STATUS) === PROJECT_SETUP_STATES.CREATING
       )
         throw new Error(
           "Project creation was interrupted. Inspect GitHub and provide the existing --project-number before retrying",
@@ -288,7 +282,7 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
         project = result.node;
         if (!project?.id || !project.number) throw new Error("Recorded Project is inaccessible");
       } else {
-        await setVariable(REPOSITORY_VARIABLES.PROJECT_SETUP_STATUS, PROJECT_SETUP.CREATING);
+        await setVariable(REPOSITORY_VARIABLES.PROJECT_SETUP_STATUS, PROJECT_SETUP_STATES.CREATING);
         const result = await projectApi.graphql(
           `mutation($owner: ID!, $title: String!) {
         createProjectV2(input: { ownerId: $owner, title: $title }) { projectV2 { id number url shortDescription } }
@@ -315,13 +309,13 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
       await setVariable(REPOSITORY_VARIABLES.PROJECT_OWNER, projectOwner);
       if (newlyCreated) {
         await setVariable(REPOSITORY_VARIABLES.PROJECT_CREATED_ID, project.id);
-        await setVariable(REPOSITORY_VARIABLES.PROJECT_SETUP_STATUS, PROJECT_SETUP.CREATED);
+        await setVariable(REPOSITORY_VARIABLES.PROJECT_SETUP_STATUS, PROJECT_SETUP_STATES.CREATED);
       }
       const initializeProject =
         newlyCreated ||
         (recordedId === project.id &&
           variable(REPOSITORY_VARIABLES.PROJECT_CREATED_ID) === project.id &&
-          variable(REPOSITORY_VARIABLES.PROJECT_SETUP_STATUS) === PROJECT_SETUP.CREATED);
+          variable(REPOSITORY_VARIABLES.PROJECT_SETUP_STATUS) === PROJECT_SETUP_STATES.CREATED);
       const description = previousBinding
         ? project.shortDescription
         : [project.shortDescription, binding].filter(Boolean).join(" ");
@@ -383,7 +377,10 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
         `mutation($project: ID!, $repository: ID!) { linkProjectV2ToRepository(input: { projectId: $project, repositoryId: $repository }) { repository { id } } }`,
         { project: project.id, repository: repository.node_id },
       );
-      await setVariable(REPOSITORY_VARIABLES.PROJECT_SETUP_STATUS, PROJECT_SETUP.INITIALIZED);
+      await setVariable(
+        REPOSITORY_VARIABLES.PROJECT_SETUP_STATUS,
+        PROJECT_SETUP_STATES.INITIALIZED,
+      );
       await api.request(`repos/${repo}`, { method: "PATCH", body: repositorySettings });
       const recordedWriter = variable(publishingRoles.writer.app);
       if (recordedWriter && suppliedStatusAppId && recordedWriter !== suppliedStatusAppId)
@@ -421,12 +418,12 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
           statusAppId,
           releaseAppId,
           actionsAppId,
-          values[SETUP_ROOT_OPTION] ? configurationValidationCheckName : undefined,
+          values[CLI_OPTIONS.SETUP_ROOT] ? configurationValidationCheckName : undefined,
         ),
         phase: "stage",
-        preserveActiveBranchRules: Boolean(values[SETUP_ROOT_OPTION]),
+        preserveActiveBranchRules: Boolean(values[CLI_OPTIONS.SETUP_ROOT]),
         acknowledgeUnenforced: Boolean(values[CLI_OPTIONS.ACKNOWLEDGE_UNENFORCED_RULES]),
-        ...(values[SETUP_ROOT_OPTION]
+        ...(values[CLI_OPTIONS.SETUP_ROOT]
           ? {
               prompt: () => askSetupRules(),
               log: rulesetSetupLog,
@@ -475,12 +472,12 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
       config.controllerRepository = repo;
       config.humanOperators = actors.map((actor) => actor.login);
       await writeFile(WORKFLOW_CONFIG_FILE, `${JSON.stringify(config, null, 2)}\n`);
-      const originalOwners = await readFile(".github/CODEOWNERS", "utf8").catch((error) => {
+      const originalOwners = await readFile(REPOSITORY_FILES.CODEOWNERS, "utf8").catch((error) => {
         if (error.code === "ENOENT") return "# Human ownership is required for every change.\n";
         throw error;
       });
       await writeFile(
-        ".github/CODEOWNERS",
+        REPOSITORY_FILES.CODEOWNERS,
         preserveCodeowners(originalOwners, config.humanOperators),
       );
       console.log(
@@ -491,7 +488,10 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
       console.error(
         "Setup can be partially applied. Inspect the repository and project before rerunning; automation has not been enabled.",
       );
-      process.exitCode = error.code === "RULESET_SETUP_PENDING" ? 2 : 1;
+      process.exitCode =
+        error.code === SETUP_ERROR_CODES.RULESET_SETUP_PENDING
+          ? EXIT_CODES.SETUP_PENDING
+          : EXIT_CODES.FAILURE;
     }
   }
 }

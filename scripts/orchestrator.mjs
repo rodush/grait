@@ -23,11 +23,16 @@ import { assertApplicationRunner, selectTestFiles, verifyCommits } from "./lib/v
 import {
   CLI_COMMANDS,
   CLI_OPTIONS,
+  DECISION_ACTIONS,
   GITHUB_URL,
   HARNESS,
   ORCHESTRATOR_COMMANDS,
   ROLES,
+  SKILL_ROOTS,
   TDD_STAGES,
+  TEST_FILES_PLACEHOLDER,
+  WORKER_ROLES,
+  WORKFLOW_ROLES,
 } from "./lib/constants.mjs";
 
 /** Command-line options that only `orchestrator` accepts. */
@@ -48,12 +53,7 @@ const ORCHESTRATOR_OPTIONS = Object.freeze({
  * @returns {string} Repository-relative skill file path.
  */
 function skillPath(engine, role) {
-  const directory = {
-    [HARNESS.CODEX]: ".agents/skills",
-    [HARNESS.CLAUDE]: ".claude/skills",
-    [HARNESS.COPILOT]: ".github/skills",
-  }[engine];
-  return `${directory}/grait-${role}/SKILL.md`;
+  return `${SKILL_ROOTS[engine]}/grait-${role}/SKILL.md`;
 }
 
 /**
@@ -114,9 +114,9 @@ export async function orchestratorMain() {
     await command(
       config.engine,
       harnessArguments(config.engine, {
-        role: "orchestrator",
-        profile: resolveRoleProfile(config, config.engine, "orchestrator"),
-        prompt: `Apply the grait-orchestrator skill at ${skillPath(config.engine, "orchestrator")}. Manage this repository's Project queue and delegate specialist sub-agents locally in assigned worktrees. Resume existing claims and prioritize Review. Select and claim eligible Ready stories independently while Project and worker capacity permit. Honor the claim command's admission checks. Use the native subscription login. Check pause state before each stage. Humans merge and release.`,
+        role: WORKFLOW_ROLES.ORCHESTRATOR,
+        profile: resolveRoleProfile(config, config.engine, WORKFLOW_ROLES.ORCHESTRATOR),
+        prompt: `Apply the grait-orchestrator skill at ${skillPath(config.engine, WORKFLOW_ROLES.ORCHESTRATOR)}. Manage this repository's Project queue and delegate specialist sub-agents locally in assigned worktrees. Resume existing claims and prioritize Review. Select and claim eligible Ready stories independently while Project and worker capacity permit. Honor the claim command's admission checks. Use the native subscription login. Check pause state before each stage. Humans merge and release.`,
       }),
       { interactive: true, env },
     );
@@ -292,13 +292,13 @@ export async function orchestratorMain() {
             reviewState.paused ||
             !hasCurrentGreen(state, head) ||
             state.fixPR ||
-            (!["fix", "rethink"].includes(decision.action) &&
+            (![DECISION_ACTIONS.FIX, DECISION_ACTIONS.RETHINK].includes(decision.action) &&
               !(await orchestrator.githubReviewAllowsFix(pr, fixContext, reviewState)))
           )
             throw new Error(
               "A new fix cycle needs an accepted current-head review and the previous Green handoff",
             );
-          if (decision.action === "rethink") {
+          if (decision.action === DECISION_ACTIONS.RETHINK) {
             const item = context.project.find(context.repo, number);
             if (
               item.status !== context.config.statuses.inProgress &&
@@ -339,7 +339,7 @@ export async function orchestratorMain() {
               ? JSON.parse(await readFile(values[ORCHESTRATOR_OPTIONS.EXPECTED], "utf8"))
               : tdd.expectedFailures;
           const runner = context.config.tdd.runner;
-          const testFiles = runner.command.includes("{testFiles}")
+          const testFiles = runner.command.includes(TEST_FILES_PLACEHOLDER)
             ? await selectTestFiles({
                 root: process.cwd(),
                 baseline: tdd.baseline,
@@ -400,8 +400,7 @@ export async function orchestratorMain() {
     } else if ([ORCHESTRATOR_COMMANDS.WORKTREE, ORCHESTRATOR_COMMANDS.WORKER].includes(task)) {
       const worker = task === ORCHESTRATOR_COMMANDS.WORKER;
       const role = values[ORCHESTRATOR_OPTIONS.ROLE];
-      if (worker && !["test", "implement", "fix"].includes(role))
-        throw new Error("Choose test, implement, or fix");
+      if (worker && !WORKER_ROLES.includes(role)) throw new Error("Choose test, implement, or fix");
       const { claim, issue } = worker
         ? await orchestrator.claim(number, { includeIssue: true })
         : { claim: await orchestrator.claim(number) };

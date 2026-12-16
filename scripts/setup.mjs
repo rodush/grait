@@ -13,14 +13,21 @@ import {
 } from "./lib/local-auth.mjs";
 import { githubRequest } from "./lib/setup-apps.mjs";
 import {
+  AGENT_ROOTS,
   CLI_OPTIONS,
   DEFAULT_MAX_CONCURRENT_WORKERS,
+  ERROR_MESSAGES,
+  EXIT_CODES,
   GITHUB_URL,
+  HARNESS,
   NO_CREDENTIAL_HELPERS,
+  NPM_FLAGS,
   PUBLISHING_IDENTITIES,
+  REPOSITORY_FILES,
   REPOSITORY_VARIABLES,
   ROLES,
   SETUP_STATE_KEYS,
+  SKILL_ROOTS,
   SUPPORTED_HARNESSES,
   TOKEN_CREDENTIAL_HELPER,
   WORKFLOW_CONFIG_FILE,
@@ -28,14 +35,8 @@ import {
 
 /** Command-line options that only `setup` accepts. */
 const SETUP_OPTIONS = Object.freeze({
-  PLAN: "plan",
-  YES: "yes",
-  NO_BROWSER: "no-browser",
   ACTIVATE: "activate",
   PUBLISH: "publish",
-  HARNESS: "harness",
-  WRITER_KEY: "writer-key",
-  REVIEWER_KEY: "reviewer-key",
 });
 
 /** Git arguments that authenticate pushes with the `GH_TOKEN` of the publishing identity. */
@@ -165,19 +166,19 @@ async function main() {
   const { values } = parseArgs({
     options: {
       [CLI_OPTIONS.HELP]: { type: "boolean" },
-      [SETUP_OPTIONS.PLAN]: { type: "boolean" },
-      [SETUP_OPTIONS.YES]: { type: "boolean" },
+      [CLI_OPTIONS.PLAN]: { type: "boolean" },
+      [CLI_OPTIONS.YES]: { type: "boolean" },
       [CLI_OPTIONS.ACKNOWLEDGE_UNENFORCED_RULES]: { type: "boolean" },
-      [SETUP_OPTIONS.NO_BROWSER]: { type: "boolean" },
+      [CLI_OPTIONS.NO_BROWSER]: { type: "boolean" },
       [SETUP_OPTIONS.ACTIVATE]: { type: "boolean" },
       [SETUP_OPTIONS.PUBLISH]: { type: "boolean" },
       [CLI_OPTIONS.REPO]: { type: "string" },
-      [SETUP_OPTIONS.HARNESS]: { type: "string" },
+      [CLI_OPTIONS.HARNESS]: { type: "string" },
       [CLI_OPTIONS.MAINTAINERS]: { type: "string" },
       [SETUP_STATE_KEYS.PROJECT_OWNER]: { type: "string" },
       [SETUP_STATE_KEYS.PROJECT_NUMBER]: { type: "string" },
-      [SETUP_OPTIONS.WRITER_KEY]: { type: "string" },
-      [SETUP_OPTIONS.REVIEWER_KEY]: { type: "string" },
+      [CLI_OPTIONS.WRITER_KEY]: { type: "string" },
+      [CLI_OPTIONS.REVIEWER_KEY]: { type: "string" },
     },
   });
   if (values[CLI_OPTIONS.HELP]) {
@@ -194,7 +195,7 @@ async function main() {
     config.controllerRepository ||
     JSON.parse((await command("gh", ["repo", "view", "--json", "nameWithOwner"])).stdout)
       .nameWithOwner;
-  const harness = values[SETUP_OPTIONS.HARNESS] || config.engine;
+  const harness = values[CLI_OPTIONS.HARNESS] || config.engine;
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo || "")) throw new Error("Provide --repo OWNER/REPO");
   if (!SUPPORTED_HARNESSES.includes(harness))
     throw new Error("Choose --harness codex, --harness claude, or --harness copilot");
@@ -207,7 +208,7 @@ async function main() {
     values[SETUP_STATE_KEYS.PROJECT_NUMBER] &&
     !/^[1-9]\d*$/.test(values[SETUP_STATE_KEYS.PROJECT_NUMBER])
   )
-    throw new Error("Invalid Project number");
+    throw new Error(ERROR_MESSAGES.INVALID_PROJECT_NUMBER);
   let defaultMaintainers = config.humanOperators || [];
   if (!values[CLI_OPTIONS.REPO] && !defaultMaintainers.length)
     defaultMaintainers = [JSON.parse((await command("gh", ["api", "user"])).stdout).login];
@@ -230,7 +231,7 @@ async function main() {
     acknowledgeUnenforcedRules: Boolean(values[CLI_OPTIONS.ACKNOWLEDGE_UNENFORCED_RULES]),
   };
   console.log(JSON.stringify(plan, null, 2));
-  if (values[SETUP_OPTIONS.PLAN]) return;
+  if (values[CLI_OPTIONS.PLAN]) return;
   if (values[SETUP_OPTIONS.ACTIVATE]) {
     await command(
       process.execPath,
@@ -273,7 +274,7 @@ async function main() {
     );
   await confirm(
     "Apply this plan and prepare a configuration PR? GitHub App approvals and native logins remain interactive.",
-    values[SETUP_OPTIONS.YES],
+    values[CLI_OPTIONS.YES],
   );
   let token;
   try {
@@ -297,7 +298,7 @@ async function main() {
   )
     throw new Error("Include the applying administrator among --maintainers");
   await requireSubscription(harness, { login: true });
-  await command("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], {
+  await command("npm", ["ci", NPM_FLAGS.IGNORE_SCRIPTS, NPM_FLAGS.NO_AUDIT, NPM_FLAGS.NO_FUND], {
     interactive: true,
     env: withoutCredentials(),
   });
@@ -324,10 +325,10 @@ async function main() {
       token,
       variables: publishedVariables,
       keys: {
-        writer: values[SETUP_OPTIONS.WRITER_KEY],
-        reviewer: values[SETUP_OPTIONS.REVIEWER_KEY],
+        writer: values[CLI_OPTIONS.WRITER_KEY],
+        reviewer: values[CLI_OPTIONS.REVIEWER_KEY],
       },
-      openBrowser: values[SETUP_OPTIONS.NO_BROWSER]
+      openBrowser: values[CLI_OPTIONS.NO_BROWSER]
         ? null
         : async (url) => {
             const opened = await command("gh", ["browse", url], { allowFailure: true });
@@ -373,16 +374,16 @@ async function main() {
       interactive: true,
       allowFailure: true,
     });
-    if (bootstrap.code !== 0) {
+    if (bootstrap.code !== EXIT_CODES.SUCCESS) {
       // Before bootstrap completes, only setup's own config write needs undoing.
       // Never overwrite concurrent edits; App and Project checkpoints are preserved.
       if (
-        bootstrap.code === 2 &&
+        bootstrap.code === EXIT_CODES.SETUP_PENDING &&
         (await readFile(WORKFLOW_CONFIG_FILE, "utf8")) === preparedConfigText
       )
         await writeFile(WORKFLOW_CONFIG_FILE, originalConfigText);
       throw new Error(
-        bootstrap.code === 2
+        bootstrap.code === EXIT_CODES.SETUP_PENDING
           ? "Ruleset configuration is pending. Rerun this setup command after manual configuration, or add --acknowledge-unenforced-rules to explicitly continue without verified GitHub enforcement. Saved Apps and Project will be reused."
           : `Bootstrap command failed (exit ${bootstrap.code ?? "signal"}); resolve the reported step and rerun`,
       );
@@ -433,15 +434,20 @@ async function main() {
     await command("git", [
       "add",
       WORKFLOW_CONFIG_FILE,
-      ".github/CODEOWNERS",
-      ".agents/skills",
-      ".claude/skills",
-      ".claude/agents",
-      ".github/skills",
-      ".github/agents",
-      ".github/copilot-instructions.md",
+      REPOSITORY_FILES.CODEOWNERS,
+      SKILL_ROOTS[HARNESS.CODEX],
+      SKILL_ROOTS[HARNESS.CLAUDE],
+      AGENT_ROOTS[HARNESS.CLAUDE],
+      SKILL_ROOTS[HARNESS.COPILOT],
+      AGENT_ROOTS[HARNESS.COPILOT],
+      REPOSITORY_FILES.COPILOT_INSTRUCTIONS,
     ]);
-    await command("git", ["add", "--force", ".codex/config.toml", ".codex/agents"]);
+    await command("git", [
+      "add",
+      "--force",
+      REPOSITORY_FILES.CODEX_CONFIG,
+      AGENT_ROOTS[HARNESS.CODEX],
+    ]);
     await command("git", ["commit", "-m", "chore: configure local GRAIT harness"]);
     const branch = (await command("git", ["branch", "--show-current"])).stdout.trim();
     store.state.configuration = {

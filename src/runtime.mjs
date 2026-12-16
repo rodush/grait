@@ -2,6 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { resolve } from "node:path";
 import { packageResource, bundledRuntime, runtimeFile } from "../scripts/lib/runtime-resources.mjs";
+import { CLI_COMMANDS, INTERNAL_FLAGS } from "../scripts/lib/constants.mjs";
 
 const execute = promisify(execFile);
 
@@ -31,14 +32,14 @@ export async function targetRoot(cwd = process.cwd()) {
  * @returns {Promise<number>} Child process exit code.
  */
 export async function runRuntime({ command, args = [], cwd = process.cwd() }) {
-  if (!["orchestrator", "github", "activate"].includes(command))
+  if (![CLI_COMMANDS.ORCHESTRATOR, CLI_COMMANDS.GITHUB, CLI_COMMANDS.ACTIVATE].includes(command))
     throw new Error("Unknown runtime command");
   const root = args.includes("--help") ? resolve(cwd) : await targetRoot(cwd);
   return new Promise((resolveResult, reject) => {
     const invocation = bundledRuntime
-      ? [runtimeFile, "--grait-internal-runtime", command, ...args]
-      : command === "activate"
-        ? [packageResource("src/cli.mjs"), "--grait-internal-runtime", command, ...args]
+      ? [runtimeFile, INTERNAL_FLAGS.RUNTIME, command, ...args]
+      : command === CLI_COMMANDS.ACTIVATE
+        ? [packageResource("src/cli.mjs"), INTERNAL_FLAGS.RUNTIME, command, ...args]
         : [packageResource(`scripts/${command}.mjs`), ...args];
     const child = spawn(process.execPath, invocation, {
       cwd: root,

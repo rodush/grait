@@ -5,7 +5,7 @@ import {
   matchesRuleValue,
   releaseTagRulesetName,
 } from "./rulesets.mjs";
-import { GITHUB_URL } from "./constants.mjs";
+import { GITHUB_URL, SETUP_ERROR_CODES } from "./constants.mjs";
 
 /**
  * Creates the error for a paused or incomplete ruleset setup.
@@ -15,7 +15,7 @@ function pending() {
   const error = new Error(
     "Ruleset configuration is pending. Rerun the same command after completing the configuration, or add --acknowledge-unenforced-rules to explicitly continue without verified GitHub enforcement. The overall setup --yes flag does not acknowledge this choice.",
   );
-  error.code = "RULESET_SETUP_PENDING";
+  error.code = SETUP_ERROR_CODES.RULESET_SETUP_PENDING;
   return error;
 }
 
