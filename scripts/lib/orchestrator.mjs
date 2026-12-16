@@ -10,6 +10,7 @@ import {
 } from "./review-recovery.mjs";
 import { verifyCommits } from "./verification.mjs";
 import { command, withoutCredentials } from "./setup-process.mjs";
+import { assertDefaultBranchCurrent, missingGreenMessage } from "./freshness.mjs";
 import {
   availableSlots,
   assertAcyclic,
@@ -1337,6 +1338,14 @@ export class LocalOrchestrator {
   async resumeReview(number, { root = process.cwd(), git = command, verify = verifyCommits } = {}) {
     if (!Number.isSafeInteger(number) || number < 1)
       throw new Error("Review recovery requires a positive PR number");
+    const { default_branch: freshBranch } = await this.api.request(`repos/${this.repo}`);
+    await assertDefaultBranchCurrent({
+      root,
+      repo: this.repo,
+      defaultBranch: freshBranch,
+      git,
+      token: this.api.token,
+    });
     const path = `repos/${this.repo}/pulls/${number}`;
     const pr = await this.api.request(path);
     await this.admit(pr);
@@ -1567,10 +1576,11 @@ export class LocalOrchestrator {
    * Publishes the formal review decision and inline findings.
    * @param {number} number Pull request number.
    * @param {object} data Exact-head review verdict, metadata, and findings.
+   * @param {object} [options] Checkout and Git runner used for stale-Green guidance.
    * @returns {Promise<object>} Recorded review-loop decision.
    * @throws {Error} If the pull request, review payload, or required evidence is invalid.
    */
-  async review(number, data) {
+  async review(number, data, { root = process.cwd(), git = command } = {}) {
     if (!Number.isSafeInteger(number) || number < 1 || !/^[a-f0-9]{40}$/.test(data.head))
       throw new Error("Review requires a positive PR number and exact head SHA");
     const path = `repos/${this.repo}/pulls/${number}`;
@@ -1684,7 +1694,16 @@ export class LocalOrchestrator {
           (issueState.scopeRecovered && issueState.triage?.tdd?.required !== false)) &&
         !hasCurrentGreen(issueState, pr.head.sha)
       )
-        throw new Error("Current-head Green evidence is required before review");
+        throw new Error(
+          `Current-head Green evidence is required before review. ${await missingGreenMessage({
+            root,
+            git,
+            pr: number,
+            recordedHead: issueState.tdd?.head,
+            phase: issueState.tdd?.phase,
+            head: pr.head.sha,
+          })}`,
+        );
     }
     if (comments.some((comment) => !files.some((file) => file.filename === comment.path)))
       throw new Error("Inline finding is outside the PR diff");
@@ -1694,6 +1713,16 @@ export class LocalOrchestrator {
     delete metadata.assignment;
     const body = `${data.body || "Agent review"}\n\n\`\`\`workflow-review\n${JSON.stringify(metadata)}\n\`\`\``;
     if (Buffer.byteLength(body) > 50000) throw new Error("Review report is too large");
+    if (!assignment) {
+      const { default_branch: defaultBranch } = await this.api.request(`repos/${this.repo}`);
+      await assertDefaultBranchCurrent({
+        root,
+        repo: this.repo,
+        defaultBranch,
+        git,
+        token: this.api.token,
+      });
+    }
     if (requiredChecks(this.config).length) {
       const checks = await this.checksForHead(data.head);
       if (!checks.ready)

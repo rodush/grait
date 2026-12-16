@@ -17,6 +17,8 @@ import {
   completeImplementation,
   returnToTester,
 } from "./lib/tdd.mjs";
+import { gateCliFreshness, missingGreenMessage } from "./lib/freshness.mjs";
+import { reviewGit } from "./lib/review-recovery.mjs";
 import { assertApplicationRunner, selectTestFiles, verifyCommits } from "./lib/verification.mjs";
 
 /**
@@ -125,6 +127,7 @@ export async function orchestratorMain() {
     throw new Error("Use rescope --issue N --file with the current ready triage JSON");
   if (task === "resume-review" && (!values.pr || values.issue))
     throw new Error("Use resume-review --pr N");
+  await gateCliFreshness(`orchestrator ${task}`, { git: command });
   const review =
     task === "review" && values.file ? JSON.parse(await readFile(values.file, "utf8")) : undefined;
   const context = await localContext({
@@ -202,6 +205,46 @@ export async function orchestratorMain() {
             reviewState.reviews || [],
             context.config,
           );
+          if (!hasCurrentGreen(state, head)) {
+            const root = process.cwd();
+            const prHead = pr.head.sha;
+            // Ancestry of a remote-only PR head needs its commit locally.
+            if (state.tdd.phase === "review" && ![head, state.tdd.head].includes(prHead))
+              await reviewGit(
+                { root, git: command, repo: context.repo, token: context.api.token },
+                [prHead],
+              );
+            throw new Error(
+              await missingGreenMessage({
+                root,
+                git: command,
+                pr: prNumber,
+                recordedHead: state.tdd.head,
+                phase: state.tdd.phase,
+                head: prHead,
+                localHead: head,
+              }),
+            );
+          }
+          if (pr.head.sha !== head) {
+            const root = process.cwd();
+            const run = await reviewGit(
+              { root, git: command, repo: context.repo, token: context.api.token },
+              [pr.head.sha],
+            );
+            // A local head ahead of the PR is unpublished work, which the refusal below covers.
+            if ((await run(["merge-base", "--is-ancestor", pr.head.sha, head], true)).code !== 0)
+              throw new Error(
+                await missingGreenMessage({
+                  root,
+                  git: command,
+                  pr: prNumber,
+                  recordedHead: state.tdd.head,
+                  phase: state.tdd.phase,
+                  head: pr.head.sha,
+                }),
+              );
+          }
           if (
             pr.head.sha !== head ||
             (pr.head.ref && pr.head.ref !== tdd.branch) ||

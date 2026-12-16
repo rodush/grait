@@ -118,6 +118,8 @@ export async function setupFixture(overrides = {}) {
       fork: false,
     },
     variables: [{ name: "AUTOMATION_ENABLED", value: "false" }],
+    // Activated fixtures can publish reviews, which compare main with its remote.
+    localDefaultBranchFetch: Boolean(overrides.localApps && overrides.localEnabled),
     calls: [],
     commands: [],
     createdProjects: 0,
@@ -456,6 +458,12 @@ const command = basename(process.argv[1]);
 state.commands.push({ command, args, cwd: process.cwd(), identity: process.env.GH_TOKEN === "synthetic-writer-installation" ? "writer" : "human", credentialNames: ["GH_TOKEN", "GITHUB_TOKEN", "PROJECT_TOKEN", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "COPILOT_GITHUB_TOKEN", "COPILOT_PROVIDER_API_KEY", "COPILOT_PROVIDER_BASE_URL", "COPILOT_PROVIDERS_CONFIG", "COPILOT_MODEL", "COPILOT_OFFLINE"].filter(name => process.env[name]) });
 writeFileSync(statePath, JSON.stringify(state));
 if (command === "git") {
+  const remoteIndex = args.indexOf("https://github.com/acme/service.git");
+  if (state.localDefaultBranchFetch && args.includes("fetch") && remoteIndex !== -1 && args.includes("main")) {
+    const local = args.map((arg, index) => index === remoteIndex ? "." : arg);
+    const result = spawnSync(process.env.GRAIT_FIXTURE_REAL_GIT, local, { env: process.env, encoding: "utf8" });
+    process.stderr.write(result.stderr || ""); process.exit(result.status === null ? 1 : result.status);
+  }
   if (args.includes("fetch") || args.includes("clone")) { process.stderr.write("External Git network is disabled in the fixture\\n"); process.exit(2); }
   if (args.includes("push")) { if (state.failPush) process.exit(9); process.stdout.write("Synthetic branch push completed\\n"); process.exit(0); }
   const result = spawnSync(process.env.GRAIT_FIXTURE_REAL_GIT, args, { env: process.env, encoding: "utf8" });

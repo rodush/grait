@@ -11,7 +11,7 @@ import { assertApplicationRunner, selectTestFiles } from "./verification.mjs";
  * @param {string[]} remoteCommits Exact GitHub object IDs.
  * @returns {Promise<function(string[], boolean=):Promise<object>>} A credential-free Git command runner.
  */
-async function reviewGit({ root, git, repo, token }, remoteCommits) {
+export async function reviewGit({ root, git, repo, token }, remoteCommits) {
   const env = {
     ...withoutCredentials(),
     GIT_TERMINAL_PROMPT: "0",
