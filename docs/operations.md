@@ -151,13 +151,23 @@ The candidate for a TDD claim must stay within the previous PR's implementation 
 
 For a TDD claim, the command reruns the accepted Red and candidate snapshots and records fresh Green only for the verified revision. For a TDD exemption, recovery checks the exact PR-specific paths against the implementation write boundaries before the CI gate. Required checks are rechecked after reserving a reviewer. `wait-ci` leaves the claim in Review and releases any unused reservation. Rerun after CI changes. If a required check fails on fresh Green, the existing `next --ci` correction path applies.
 
-GitHub's **Update branch** button, or any other push to a reviewed PR, advances the head past its completed Green. The next `review` or `next` refuses with the recorded Green and points to `grait orchestrator resume-review --pr N`; `next` checks the remote PR head, so the issue worktree can still be at Green. There is no `resume-review` hint while a tester or implementer handoff is unfinished, when the head equals the recorded head, or when the recorded Green is not an ancestor of the current head.
+GitHub's **Update branch** button, or any other push to a reviewed PR, advances the head past its completed Green. The next `review` or `next` refuses with the recorded Green and points to `grait orchestrator resume-review --pr N`; `next` checks the remote PR head, so the issue worktree can still be at Green. There is no `resume-review` hint while a tester or implementer handoff is unfinished, when the head equals the recorded head, or when the recorded Green is not an ancestor of the current head. When the PR head still equals the recorded Green and only the issue worktree has newer commits, `next` reports them as unpublished.
 
 Run the coordinator from current code on an up-to-date default branch. State-changing commands (`orchestrator ready`, `rescope`, `claim`, `worktree`, `worker`, `verify`, `handoff`, `next`, `resume-review`, `review`, `ready-pr`, `sync`, and `github push` and `pr`) refuse an outdated or unidentifiable CLI before reading workflow settings or calling GitHub. The read-only `orchestrator status` and `github checks` warn and continue. Versions are compared numerically, and the requirement depends on the checkout:
 
 - With a `.grait/installation.json` pin, the running version must be at least the pinned version and, at that version, the running revision must equal the pinned revision. The refusal prints the `npm exec ... -- grait install-global` command for the pinned release or historical Git commit.
 - Source scripts from a checkout with a `rodush/grait` `origin` (unless the target's `workflow.config.json` names another `controllerRepository`) compare with the remote `main` `package.json` and tip. At the same version, a `HEAD` that equals or contains the tip is current, including a story branch ahead of `main`.
 - A packaged or global `grait` without a pin applies the same remote requirement when the target checkout's `workflow.config.json` names `rodush/grait` and its `origin` is that repository. Use `npm run orchestrator --` or `npm run github --` from an up-to-date checkout instead. Other unpinned repositories are not gated.
+
+A claimed story branch is refused this way once `main` moves past it without a version bump. Keep the story `HEAD` as it is: merging or rebasing onto `main` changes the handoff diff and moves `HEAD` off recorded Green. Run the script from a separate checkout that contains the `main` tip, with the issue worktree as the working directory:
+
+```sh
+cd /path/to/issue-worktree
+node /path/to/up-to-date-checkout/scripts/orchestrator.mjs verify --issue 123 --phase green
+node /path/to/up-to-date-checkout/scripts/github.mjs push --issue 123
+```
+
+The same form applies to `handoff`, `next`, `review`, and `github pr`. `npm run` from the other checkout would use that checkout as the working directory.
 
 The running revision is the package manifest's `graitSourceRevision` for a packaged CLI, or the checkout's `HEAD` for source runs; an unknown running revision at the required version is current. The public `main` lookup disables credential helpers.
 

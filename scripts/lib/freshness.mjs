@@ -231,15 +231,25 @@ export async function assertDefaultBranchCurrent({ root, repo, defaultBranch, gi
 
 /**
  * Explains how to proceed when current-head Green evidence is missing.
- * @param {object} options - Checkout, runner, PR number, recorded handoff head and phase, and current head.
+ * @param {object} options - Checkout, runner, PR number, recorded handoff head and phase, PR head, and the local HEAD when known.
  * @returns {Promise<string>} Refusal text with the applicable guidance.
  */
-export async function missingGreenMessage({ root, git, pr, recordedHead, phase = "review", head }) {
+export async function missingGreenMessage({
+  root,
+  git,
+  pr,
+  recordedHead,
+  phase = "review",
+  head,
+  localHead = head,
+}) {
   const base = "Current-head Green evidence is required";
   if (!FULL_SHA.test(recordedHead || ""))
     return `${base}. No Green handoff is recorded; complete the tester and implementer handoffs`;
   if (phase !== "review")
     return `${base}. The recorded handoff is unfinished (phase ${phase}); complete the tester and implementer handoffs`;
+  if (recordedHead === head && localHead !== head)
+    return `${base}. Local HEAD ${localHead} has unpublished commits after recorded Green ${recordedHead}, which is still the head of PR #${pr}; complete the tester and implementer handoffs for them`;
   if (recordedHead === head)
     return `${base}. The recorded handoff has no valid Green evidence for ${head}; complete the tester and implementer handoffs`;
   const ancestry = FULL_SHA.test(head || "")
@@ -345,10 +355,9 @@ async function pinnedRemedy(root, pin) {
  * @returns {string} Remedy text.
  */
 function sourceRemedy(commandName) {
-  const update = bundledRuntime
-    ? "from an up-to-date rodush/grait checkout"
-    : `from a checkout that contains the remote ${SOURCE_DEFAULT_BRANCH} tip (git pull --ff-only origin ${SOURCE_DEFAULT_BRANCH} on ${SOURCE_DEFAULT_BRANCH}, or git merge origin/${SOURCE_DEFAULT_BRANCH} on a story branch after fetching)`;
-  return `npm run ${commandName.split(" ")[0]} -- ${update}`;
+  const [cli, task] = commandName.split(" ");
+  if (bundledRuntime) return `npm run ${cli} -- from an up-to-date ${SOURCE_REPOSITORY} checkout`;
+  return `node <up-to-date-checkout>/scripts/${cli}.mjs ${task} ... from the issue worktree (or the checkout the command targets), where <up-to-date-checkout> is a separate checkout that contains the remote ${SOURCE_DEFAULT_BRANCH} tip (update it with git pull --ff-only origin ${SOURCE_DEFAULT_BRANCH}). Leave the HEAD of a claimed story branch unchanged`;
 }
 
 /**

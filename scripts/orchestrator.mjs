@@ -205,17 +205,27 @@ export async function orchestratorMain() {
             reviewState.reviews || [],
             context.config,
           );
-          if (!hasCurrentGreen(state, head))
+          if (!hasCurrentGreen(state, head)) {
+            const root = process.cwd();
+            const prHead = pr.head.sha;
+            // Ancestry of a remote-only PR head needs its commit locally.
+            if (state.tdd.phase === "review" && ![head, state.tdd.head].includes(prHead))
+              await reviewGit(
+                { root, git: command, repo: context.repo, token: context.api.token },
+                [prHead],
+              );
             throw new Error(
               await missingGreenMessage({
-                root: process.cwd(),
+                root,
                 git: command,
                 pr: prNumber,
                 recordedHead: state.tdd.head,
                 phase: state.tdd.phase,
-                head,
+                head: prHead,
+                localHead: head,
               }),
             );
+          }
           if (pr.head.sha !== head) {
             const root = process.cwd();
             const run = await reviewGit(
