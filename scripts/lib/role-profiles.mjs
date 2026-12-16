@@ -1,11 +1,17 @@
-import { HARNESS, ROLES, WORKFLOW_ROLES } from "./constants.mjs";
+import {
+  DEFAULT_REASONING,
+  DEFAULT_REVIEW_REASONING,
+  HARNESS,
+  ROLES,
+  SHARED_REASONING_EFFORTS,
+  WORKFLOW_ROLES,
+} from "./constants.mjs";
 export const workflowRoles = Object.values(WORKFLOW_ROLES);
 
-const sharedEfforts = ["low", "medium", "high", "xhigh", "max"];
 const nativeEfforts = {
-  codex: ["none", "minimal", ...sharedEfforts, "ultra"],
-  claude: sharedEfforts,
-  copilot: sharedEfforts,
+  codex: ["none", "minimal", ...SHARED_REASONING_EFFORTS, "ultra"],
+  claude: SHARED_REASONING_EFFORTS,
+  copilot: SHARED_REASONING_EFFORTS,
 };
 const nativeEffortKeys = {
   codex: "model_reasoning_effort",
@@ -76,10 +82,10 @@ export function resolveRoleProfile(config, engine, role) {
   const selected = config.engine === engine;
   const override = selected ? config.roleProfiles?.[engine]?.[role] : undefined;
   const legacy = selected ? config.tdd?.profiles?.[legacyRoles[role]] : undefined;
-  const orchestratorEffort = config.orchestrator?.reasoning ?? "medium";
+  const orchestratorEffort = config.orchestrator?.reasoning ?? DEFAULT_REASONING;
   const defaultEffort =
     role === WORKFLOW_ROLES.REVIEW
-      ? "high"
+      ? DEFAULT_REVIEW_REASONING
       : role === WORKFLOW_ROLES.ORCHESTRATOR || engine !== HARNESS.CODEX
         ? orchestratorEffort
         : undefined;

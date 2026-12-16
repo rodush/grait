@@ -3,6 +3,7 @@ import { readArtifact } from "./artifact-stage.mjs";
 import { managedRoleFrontmatter } from "./role-frontmatter.mjs";
 import {
   ERROR_MESSAGES,
+  HARNESS_CHOICES,
   INSTALLATION_FILE,
   REPOSITORY_FILES,
   SUPPORTED_HARNESSES,
@@ -11,6 +12,7 @@ import {
 
 export const installationPath = INSTALLATION_FILE;
 export const installerWorkflow = "grait.yml";
+export const installerWorkflowPath = `${REPOSITORY_FILES.WORKFLOWS_DIRECTORY}/${installerWorkflow}`;
 export const installers = SUPPORTED_HARNESSES;
 export const projectOwnedPaths = new Set([WORKFLOW_CONFIG_FILE, REPOSITORY_FILES.CODEOWNERS]);
 
@@ -22,7 +24,7 @@ const mandatoryArtifacts = [
   REPOSITORY_FILES.AGENTS_INSTRUCTIONS,
   WORKFLOW_CONFIG_FILE,
   REPOSITORY_FILES.CODEOWNERS,
-  `.github/workflows/${installerWorkflow}`,
+  installerWorkflowPath,
 ];
 
 /**
@@ -49,7 +51,7 @@ export function validateRevision(revision) {
 export function validateTarget({ repository, harness, version }) {
   if (typeof repository !== "string" || !repoPattern.test(repository))
     throw new Error(ERROR_MESSAGES.REPOSITORY_REQUIRED);
-  if (!installers.includes(harness)) throw new Error("Choose codex, claude, or copilot");
+  if (!installers.includes(harness)) throw new Error(`Choose ${HARNESS_CHOICES}`);
   if (typeof version !== "string" || !versionPattern.test(version))
     throw new Error("Invalid installed GRAIT package version");
 }

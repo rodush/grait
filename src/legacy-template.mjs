@@ -48,7 +48,7 @@ const legacyScripts = new Set([
   "lib/tdd",
   "lib/verification",
 ]);
-export const legacyValidationWorkflow = ".github/workflows/ci.yml";
+export const legacyValidationWorkflow = `${REPOSITORY_FILES.WORKFLOWS_DIRECTORY}/${REPOSITORY_FILES.CI_WORKFLOW}`;
 const legacyFiles = new Set([
   legacyValidationWorkflow,
   REPOSITORY_FILES.AGENT_DEFINITIONS,

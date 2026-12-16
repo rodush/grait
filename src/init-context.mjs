@@ -3,7 +3,11 @@ import { sameLogin } from "../scripts/lib/policy.mjs";
 import { installers, readInstallation } from "./installation-record.mjs";
 import { readArtifact } from "./artifact-stage.mjs";
 import { setupQuestion } from "../scripts/lib/bootstrap.mjs";
-import { ERROR_MESSAGES, WORKFLOW_CONFIG_FILE } from "../scripts/lib/constants.mjs";
+import {
+  DEFAULT_HARNESS,
+  ERROR_MESSAGES,
+  WORKFLOW_CONFIG_FILE,
+} from "../scripts/lib/constants.mjs";
 
 const repoPattern = /^[\w.-]+\/[\w.-]+$/;
 /**
@@ -113,7 +117,7 @@ async function localDefaultBranch(root, repo, remotes) {
  * @returns {Promise<string>} The selected supported harness name.
  */
 async function chooseHarness() {
-  if (!process.stdin.isTTY) return "codex";
+  if (!process.stdin.isTTY) return DEFAULT_HARNESS;
   const available = (
     await Promise.all(
       installers.map(async (harness) => {
@@ -160,7 +164,7 @@ export async function initContext(input) {
   const repo = input.repo ?? currentTarget ?? recorded.repo ?? (await chooseRepository(remotes));
   if (!repoPattern.test(repo)) throw new Error(ERROR_MESSAGES.REPOSITORY_REQUIRED);
   if (currentTarget && !sameLogin(currentTarget, repo))
-    throw new Error("This checkout is configured for another repository");
+    throw new Error(ERROR_MESSAGES.REPOSITORY_MISMATCH);
   const state = recorded.repo ? recorded : { version: 1, repo, apps: {} };
   if (!sameLogin(state.repo, repo))
     throw new Error(

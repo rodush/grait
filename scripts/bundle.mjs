@@ -53,7 +53,7 @@ const notices = await Promise.all(
 );
 const result = await build({
   absWorkingDir: root,
-  entryPoints: ["src/cli.mjs"],
+  entryPoints: [REPOSITORY_FILES.CLI_SOURCE],
   outfile: join(output, "cli.mjs"),
   bundle: true,
   platform: "node",

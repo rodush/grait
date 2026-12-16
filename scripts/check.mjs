@@ -100,13 +100,13 @@ for (const path of await files(".")) {
   }
 }
 
-for (const name of await readdir(".github/workflows")) {
+for (const name of await readdir(REPOSITORY_FILES.WORKFLOWS_DIRECTORY)) {
   assert(
-    ["ci.yml", "release.yml"].includes(name),
-    `Only deterministic CI and operator release workflows belong in .github/workflows: ${name}`,
+    [REPOSITORY_FILES.CI_WORKFLOW, "release.yml"].includes(name),
+    `Only deterministic CI and operator release workflows belong in ${REPOSITORY_FILES.WORKFLOWS_DIRECTORY}: ${name}`,
   );
   if (!/\.ya?ml$/.test(name)) continue;
-  const text = await readFile(`.github/workflows/${name}`, "utf8");
+  const text = await readFile(`${REPOSITORY_FILES.WORKFLOWS_DIRECTORY}/${name}`, "utf8");
   assert(
     !/gh-aw|OPENAI_API_KEY|CODEX_API_KEY|ANTHROPIC_API_KEY|COPILOT_GITHUB_TOKEN/.test(text),
     `${name}: cloud agent execution and model credentials are not supported`,

@@ -14,7 +14,7 @@ import { renderInstallationPlan } from "./installation-plan.mjs";
 import {
   artifactOwnership,
   installationPath,
-  installerWorkflow,
+  installerWorkflowPath,
   readInstallation,
   validateInstallation,
   validateTarget,
@@ -43,8 +43,6 @@ import {
 
 /** Command-line options that only `migrate` accepts. */
 const MIGRATE_OPTIONS = Object.freeze({ LEGACY_REVISION: "legacy-revision" });
-
-const workflowPath = `.github/workflows/${installerWorkflow}`;
 
 /**
  * Checks whether project scripts invoke the legacy tooling.
@@ -186,17 +184,17 @@ async function migrationPlan({
   before[REPOSITORY_FILES.CODEOWNERS] = await readArtifact(root, REPOSITORY_FILES.CODEOWNERS);
   let owners =
     before[REPOSITORY_FILES.CODEOWNERS] ??
-    (await readArtifact(root, "CODEOWNERS")) ??
-    (await readArtifact(root, "docs/CODEOWNERS"));
+    (await readArtifact(root, REPOSITORY_FILES.ROOT_CODEOWNERS)) ??
+    (await readArtifact(root, REPOSITORY_FILES.DOCS_CODEOWNERS));
   if (owners === null) {
     if (!maintainers.length || maintainers.some((login) => !/^[a-z0-9-]+$/i.test(login)))
       throw new Error("Configure human CODEOWNERS before migrating this template");
     owners = preserveCodeowners("", maintainers);
   }
 
-  before[workflowPath] = await readArtifact(root, workflowPath);
+  before[installerWorkflowPath] = await readArtifact(root, installerWorkflowPath);
   const workflow = pinnedValidationWorkflow(revision, registryVersion);
-  if (before[workflowPath] !== null && before[workflowPath] !== workflow)
+  if (before[installerWorkflowPath] !== null && before[installerWorkflowPath] !== workflow)
     throw new Error("The existing .github/workflows/grait.yml conflicts with the pinned workflow");
 
   const policy = await generateProjectArtifacts({ ...options, existing });
@@ -208,7 +206,7 @@ async function migrationPlan({
     ...policy,
     [WORKFLOW_CONFIG_FILE]: config,
     [REPOSITORY_FILES.CODEOWNERS]: owners,
-    [workflowPath]: workflow,
+    [installerWorkflowPath]: workflow,
   };
   const record = {
     schemaVersion: 1,

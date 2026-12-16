@@ -161,8 +161,8 @@ export async function verifyCommits({
         if (arg === TEST_FILES_PLACEHOLDER) return selected;
         if (focused && arg === "{nodeAdapter}")
           return bundledRuntime
-            ? [runtimeFile, INTERNAL_FLAGS.NODE_ADAPTER, "--literal-files"]
-            : [packageResource("scripts/adapters/node-suite.mjs"), "--literal-files"];
+            ? [runtimeFile, INTERNAL_FLAGS.NODE_ADAPTER, INTERNAL_FLAGS.LITERAL_FILES]
+            : [packageResource("scripts/adapters/node-suite.mjs"), INTERNAL_FLAGS.LITERAL_FILES];
         if (bundledRuntime && arg.includes("{nodeAdapter}")) {
           if (arg !== "{nodeAdapter}")
             throw new Error("Use {nodeAdapter} as a separate command argument");

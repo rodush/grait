@@ -1,5 +1,6 @@
 import { sameLogin } from "../scripts/lib/policy.mjs";
 import { installationPath } from "./installation-record.mjs";
+import { GITHUB_STATES } from "../scripts/lib/constants.mjs";
 
 const shaPattern = /^[a-f0-9]{40}$/i;
 const mergeRequired =
@@ -55,13 +56,18 @@ async function pendingConfiguration(api, repo, defaultBranch, associated) {
     ...associated,
     ...(await pullsAvailable(
       api,
-      "repos/" + repo + "/pulls?state=open&base=" + encodeURIComponent(defaultBranch),
+      "repos/" +
+        repo +
+        "/pulls?state=" +
+        GITHUB_STATES.OPEN +
+        "&base=" +
+        encodeURIComponent(defaultBranch),
     )),
   ];
   const seen = new Set();
   for (const pull of pulls) {
     if (
-      pull.state !== "open" ||
+      pull.state !== GITHUB_STATES.OPEN ||
       !Number.isSafeInteger(pull.number) ||
       seen.has(pull.number) ||
       (pull.base?.ref && pull.base.ref !== defaultBranch) ||
@@ -108,7 +114,8 @@ export async function verifyInstallationMerge({ api, repo, defaultBranch, head }
   const otherMerges = [];
   let invalidMerge;
   for (const pull of associated) {
-    if (pull.state === "open" || !Number.isSafeInteger(pull.number) || pull.number < 1) continue;
+    if (pull.state === GITHUB_STATES.OPEN || !Number.isSafeInteger(pull.number) || pull.number < 1)
+      continue;
     // GitHub REST API 2026-03-10 omits merge_commit_sha.
     const result = await api.graphql(pullRequestMergeQuery, { owner, name, number: pull.number });
     const details = result.repository?.pullRequest;

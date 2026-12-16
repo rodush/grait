@@ -14,8 +14,10 @@ import {
 import { githubRequest } from "./lib/setup-apps.mjs";
 import {
   AGENT_ROOTS,
+  AUTOMATION_ENABLED_VALUES,
   CLI_OPTIONS,
   DEFAULT_MAX_CONCURRENT_WORKERS,
+  DEFAULT_REASONING,
   ERROR_MESSAGES,
   EXIT_CODES,
   GITHUB_URL,
@@ -203,7 +205,7 @@ async function main() {
     config.controllerRepository &&
     config.controllerRepository.toLowerCase() !== repo.toLowerCase()
   )
-    throw new Error("This checkout is configured for another repository");
+    throw new Error(ERROR_MESSAGES.REPOSITORY_MISMATCH);
   if (
     values[SETUP_STATE_KEYS.PROJECT_NUMBER] &&
     !/^[1-9]\d*$/.test(values[SETUP_STATE_KEYS.PROJECT_NUMBER])
@@ -296,7 +298,7 @@ async function main() {
       .split(",")
       .some((login) => login.replace(/^@/, "").toLowerCase() === operator.login.toLowerCase())
   )
-    throw new Error("Include the applying administrator among --maintainers");
+    throw new Error(ERROR_MESSAGES.ADMINISTRATOR_NOT_MAINTAINER);
   await requireSubscription(harness, { login: true });
   await command("npm", ["ci", NPM_FLAGS.IGNORE_SCRIPTS, NPM_FLAGS.NO_AUDIT, NPM_FLAGS.NO_FUND], {
     interactive: true,
@@ -313,7 +315,7 @@ async function main() {
      * @returns {string|undefined} Published value, if present.
      */
     const variable = (name) => publishedVariables.get(name);
-    if (variable(REPOSITORY_VARIABLES.AUTOMATION_ENABLED) === "true")
+    if (variable(REPOSITORY_VARIABLES.AUTOMATION_ENABLED) === AUTOMATION_ENABLED_VALUES.TRUE)
       throw new Error(
         "Pause the existing installation first: set AUTOMATION_ENABLED=false and stop any old hosted runs before upgrading",
       );
@@ -340,7 +342,7 @@ async function main() {
     config.execution = "local";
     config.supportedEngines = [...SUPPORTED_HARNESSES];
     config.maxConcurrentWorkers ||= DEFAULT_MAX_CONCURRENT_WORKERS;
-    config.orchestrator ||= { reasoning: "medium" };
+    config.orchestrator ||= { reasoning: DEFAULT_REASONING };
     for (const key of ["ghAwVersion", "ghAwActionsSha", "engineVersions", "budget"])
       delete config[key];
     if (config.tdd?.runner) delete config.tdd.runner.image;

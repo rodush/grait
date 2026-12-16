@@ -46,6 +46,11 @@ export const NPM_FLAGS = Object.freeze({
   NO_PACKAGE_LOCK: "--no-package-lock",
   PREFER_ONLINE: "--prefer-online",
   PREFIX: "--prefix",
+  ALLOW_GIT_ROOT: "--allow-git=root",
+  NO_GLOBAL: "--no-global",
+  JSON: "--json",
+  REGISTRY: "--registry",
+  SCOPED_REGISTRY: `--${PACKAGE_SCOPE}:registry`,
 });
 
 /** Repository-relative record of the installed GRAIT release. */
@@ -70,6 +75,23 @@ export const REVIEW_STATES = Object.freeze({
   PENDING: "PENDING",
 });
 
+/** Verdicts that review metadata records; each maps to one GitHub review state. */
+export const REVIEW_VERDICTS = Object.freeze({
+  APPROVE: "APPROVE",
+  REQUEST_CHANGES: "REQUEST_CHANGES",
+  COMMENT: "COMMENT",
+});
+
+/** Pull request, issue, check run, workflow run, and commit status states that GitHub reports. */
+export const GITHUB_STATES = Object.freeze({
+  OPEN: "open",
+  CLOSED: "closed",
+  COMPLETED: "completed",
+  SUCCESS: "success",
+  FAILURE: "failure",
+  ERROR: "error",
+});
+
 /** Git arguments that clear every configured credential helper. */
 export const NO_CREDENTIAL_HELPERS = Object.freeze(["-c", "credential.helper="]);
 
@@ -89,6 +111,30 @@ export const HARNESS = Object.freeze({
 /** Supported harnesses in their canonical `supportedEngines` configuration order. */
 export const SUPPORTED_HARNESSES = Object.freeze([HARNESS.CODEX, HARNESS.CLAUDE, HARNESS.COPILOT]);
 
+/** Harness selected when neither the user nor existing configuration chooses one. */
+export const DEFAULT_HARNESS = HARNESS.CODEX;
+
+/** Supported harnesses as an English choice list, such as "a, b, or c". */
+export const HARNESS_CHOICES = `${SUPPORTED_HARNESSES.slice(0, -1).join(", ")}, or ${SUPPORTED_HARNESSES.at(-1)}`;
+
+/** Reasoning effort levels that every supported harness accepts. */
+export const REASONING_EFFORTS = Object.freeze({
+  LOW: "low",
+  MEDIUM: "medium",
+  HIGH: "high",
+  XHIGH: "xhigh",
+  MAX: "max",
+});
+
+/** Reasoning effort levels shared by every harness, in ascending order. */
+export const SHARED_REASONING_EFFORTS = Object.freeze(Object.values(REASONING_EFFORTS));
+
+/** Orchestrator reasoning effort when the configuration sets none. */
+export const DEFAULT_REASONING = REASONING_EFFORTS.MEDIUM;
+
+/** Reasoning effort of the review role when its profile sets none. */
+export const DEFAULT_REVIEW_REASONING = REASONING_EFFORTS.HIGH;
+
 /** Repository-relative native skill directory of each harness. */
 export const SKILL_ROOTS = Object.freeze({
   [HARNESS.CODEX]: ".agents/skills",
@@ -106,6 +152,11 @@ export const AGENT_ROOTS = Object.freeze({
 /** Repository-relative files that GRAIT installs, generates, or reads. */
 export const REPOSITORY_FILES = Object.freeze({
   CODEOWNERS: ".github/CODEOWNERS",
+  ROOT_CODEOWNERS: "CODEOWNERS",
+  DOCS_CODEOWNERS: "docs/CODEOWNERS",
+  WORKFLOWS_DIRECTORY: ".github/workflows",
+  CI_WORKFLOW: "ci.yml",
+  CLI_SOURCE: "src/cli.mjs",
   CODEX_CONFIG: ".codex/config.toml",
   COPILOT_INSTRUCTIONS: ".github/copilot-instructions.md",
   AGENTS_INSTRUCTIONS: "AGENTS.md",
@@ -113,6 +164,15 @@ export const REPOSITORY_FILES = Object.freeze({
   CODEX_TEMPLATE: "config/codex.toml",
   AGENT_DEFINITIONS: "automation/agents.json",
   SHARED_POLICY: "automation/policy/shared.md",
+});
+
+/** CODEOWNERS content installed when the repository has no ownership file. */
+export const DEFAULT_CODEOWNERS = "# Human ownership is required for every change.\n";
+
+/** Directory names of setup state and issue scratch space under the Git common directory. */
+export const SETUP_DIRECTORIES = Object.freeze({
+  SETUP_ROOT: "grait-setup",
+  ISSUE_SCRATCH: "issue-scratch",
 });
 
 /** Workflow roles that GRAIT generates skills and agents for. */
@@ -132,12 +192,14 @@ export const WORKER_ROLES = Object.freeze([
   WORKFLOW_ROLES.FIX,
 ]);
 
-/** Next-step actions that the orchestrator's review-loop decision returns. */
+/** Next-step actions that the orchestrator's review-loop decision and `next` task return. */
 export const DECISION_ACTIONS = Object.freeze({
   FIX: "fix",
   RETHINK: "rethink",
   REVIEW: "review",
   PAUSE: "pause",
+  HUMAN_MERGE: "human-merge",
+  WAIT_CI: "wait-ci",
 });
 
 /** TDD worker roles and GitHub publishing identity roles. */
@@ -167,6 +229,23 @@ export const REPOSITORY_VARIABLES = Object.freeze({
   RELEASE_APP_ID: "RELEASE_APP_ID",
   AUTOMATION_LOGIN: "AUTOMATION_LOGIN",
   REVIEW_LOGIN: "REVIEW_LOGIN",
+});
+
+/**
+ * Values of the RULESET_ENFORCEMENT repository variable and activation checkpoints. `ACTIVE` is also
+ * the enforcement value of an active GitHub ruleset.
+ */
+export const RULESET_ENFORCEMENT_STATES = Object.freeze({
+  PENDING: "pending",
+  STAGED: "staged",
+  ACTIVE: "active",
+  UNENFORCED: "unenforced",
+});
+
+/** Values of the AUTOMATION_ENABLED repository variable. */
+export const AUTOMATION_ENABLED_VALUES = Object.freeze({
+  TRUE: "true",
+  FALSE: "false",
 });
 
 /** Values of the PROJECT_SETUP_STATUS repository variable during Project creation. */
@@ -212,6 +291,7 @@ export const CLI_OPTIONS = Object.freeze({
   REVIEWER_APP_ID: "reviewer-app-id",
   REVIEWER_BOT_USER_ID: "reviewer-bot-user-id",
   SETUP_ROOT: "setup-root",
+  CWD: "cwd",
 });
 
 /** GitHub commit status contexts published by GRAIT. */
@@ -247,10 +327,11 @@ export const CLI_COMMANDS = Object.freeze({
   INSTALL_GLOBAL: "install-global",
 });
 
-/** Internal `grait` entry-point flags that dispatch to a bundled runtime or test adapter. */
+/** Internal `grait` entry-point flags that dispatch to a bundled runtime or test adapter, and the adapter arguments. */
 export const INTERNAL_FLAGS = Object.freeze({
   RUNTIME: "--grait-internal-runtime",
   NODE_ADAPTER: "--grait-internal-node-adapter",
+  LITERAL_FILES: "--literal-files",
 });
 
 /** Error codes that setup commands attach to resumable or interrupted failures. */
@@ -273,6 +354,11 @@ export const ERROR_MESSAGES = Object.freeze({
   PLAN_OR_YES: "Choose either --plan or --yes",
   INVALID_PROJECT_NUMBER: "Invalid Project number",
   REPOSITORY_REQUIRED: "Provide --repo OWNER/REPOSITORY",
+  REPOSITORY_MISMATCH: "This checkout is configured for another repository",
+  ADMINISTRATOR_NOT_MAINTAINER: "Include the applying administrator among --maintainers",
+  CONFIRMATION_REQUIRED:
+    "Interactive confirmation is required; inspect --plan and use --yes to authorize it explicitly",
+  SETUP_CANCELLED: "Setup cancelled before applying this step",
 });
 
 /** Test runner argument that the focused test file selection replaces. */

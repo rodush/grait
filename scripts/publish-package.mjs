@@ -40,7 +40,14 @@ function npmErrorCode({ stdout, stderr }) {
 async function versionPublished(spec, version, registry) {
   const result = await command(
     "npm",
-    ["view", spec, "version", "--json", `--registry=${registry}`, NPM_FLAGS.PREFER_ONLINE],
+    [
+      "view",
+      spec,
+      "version",
+      NPM_FLAGS.JSON,
+      `${NPM_FLAGS.REGISTRY}=${registry}`,
+      NPM_FLAGS.PREFER_ONLINE,
+    ],
     { allowFailure: true },
   );
   if (result.code !== 0) {
@@ -82,7 +89,7 @@ async function publishTarball(tarball, revision, version, registry) {
     [
       "publish",
       path,
-      `--registry=${registry}`,
+      `${NPM_FLAGS.REGISTRY}=${registry}`,
       NPM_FLAGS.IGNORE_SCRIPTS,
       `--tag=release-${version}`,
       ...(registry === NPM_REGISTRIES.PUBLIC ? ["--access=public", "--provenance"] : []),

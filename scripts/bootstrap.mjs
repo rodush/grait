@@ -24,11 +24,14 @@ import { configureRepositoryRules } from "./lib/ruleset-setup.mjs";
 import { isEntrypoint } from "./lib/entrypoint.mjs";
 import { bundledRuntime } from "./lib/runtime-resources.mjs";
 import {
+  AUTOMATION_ENABLED_VALUES,
   CLI_OPTIONS,
+  DEFAULT_CODEOWNERS,
   EXIT_CODES,
   PROJECT_SETUP_STATES,
   REPOSITORY_FILES,
   REPOSITORY_VARIABLES,
+  RULESET_ENFORCEMENT_STATES,
   SETUP_ERROR_CODES,
   SETUP_STATE_KEYS,
   WORKFLOW_CONFIG_FILE,
@@ -248,16 +251,24 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
         );
       if (
         currentVariables.some(
-          (item) => item.name === REPOSITORY_VARIABLES.AUTOMATION_ENABLED && item.value === "true",
+          (item) =>
+            item.name === REPOSITORY_VARIABLES.AUTOMATION_ENABLED &&
+            item.value === AUTOMATION_ENABLED_VALUES.TRUE,
         )
       )
         throw new Error("Disable automation before reconfiguring a live repository");
       if (!currentVariables.some((item) => item.name === REPOSITORY_VARIABLES.AUTOMATION_ENABLED)) {
         await api.request(`repos/${repo}/actions/variables`, {
           method: "POST",
-          body: { name: REPOSITORY_VARIABLES.AUTOMATION_ENABLED, value: "false" },
+          body: {
+            name: REPOSITORY_VARIABLES.AUTOMATION_ENABLED,
+            value: AUTOMATION_ENABLED_VALUES.FALSE,
+          },
         });
-        currentVariables.push({ name: REPOSITORY_VARIABLES.AUTOMATION_ENABLED, value: "false" });
+        currentVariables.push({
+          name: REPOSITORY_VARIABLES.AUTOMATION_ENABLED,
+          value: AUTOMATION_ENABLED_VALUES.FALSE,
+        });
       }
       const owner = await api.request(`users/${projectOwner}`);
       let project;
@@ -409,7 +420,10 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
         if ([statusAppId, reviewerAppId].includes(Number(releaseAppId)))
           throw new Error("Release App must be separate from implementation and review Apps");
       }
-      await setVariable(REPOSITORY_VARIABLES.RULESET_ENFORCEMENT, "pending");
+      await setVariable(
+        REPOSITORY_VARIABLES.RULESET_ENFORCEMENT,
+        RULESET_ENFORCEMENT_STATES.PENDING,
+      );
       const { enforcement } = await configureRepositoryRules({
         api,
         repo,
@@ -466,14 +480,14 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
           [REPOSITORY_VARIABLES.AUTOMATION_LOGIN]: values[SETUP_STATE_KEYS.WRITER_LOGIN],
           [REPOSITORY_VARIABLES.REVIEW_LOGIN]: values[SETUP_STATE_KEYS.REVIEWER_LOGIN],
         }),
-        [REPOSITORY_VARIABLES.AUTOMATION_ENABLED]: "false",
+        [REPOSITORY_VARIABLES.AUTOMATION_ENABLED]: AUTOMATION_ENABLED_VALUES.FALSE,
       };
       for (const [name, value] of Object.entries(variables)) await setVariable(name, value);
       config.controllerRepository = repo;
       config.humanOperators = actors.map((actor) => actor.login);
       await writeFile(WORKFLOW_CONFIG_FILE, `${JSON.stringify(config, null, 2)}\n`);
       const originalOwners = await readFile(REPOSITORY_FILES.CODEOWNERS, "utf8").catch((error) => {
-        if (error.code === "ENOENT") return "# Human ownership is required for every change.\n";
+        if (error.code === "ENOENT") return DEFAULT_CODEOWNERS;
         throw error;
       });
       await writeFile(

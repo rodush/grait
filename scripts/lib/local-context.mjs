@@ -10,7 +10,12 @@ import {
   verifyPublishingIdentity,
 } from "./local-auth.mjs";
 import { SetupState } from "./setup-state.mjs";
-import { REPOSITORY_VARIABLES, ROLES, WORKFLOW_CONFIG_FILE } from "./constants.mjs";
+import {
+  AUTOMATION_ENABLED_VALUES,
+  REPOSITORY_VARIABLES,
+  ROLES,
+  WORKFLOW_CONFIG_FILE,
+} from "./constants.mjs";
 
 /**
  * Loads the local repository and workflow context.
@@ -50,7 +55,10 @@ export async function localContext({
       await humanApi.list(`repos/${repo}/actions/variables`, "variables"),
     );
     assertPublishingBindings(variables, state.apps);
-    if (variables.get(REPOSITORY_VARIABLES.AUTOMATION_ENABLED) !== "true" && !setupReview)
+    if (
+      variables.get(REPOSITORY_VARIABLES.AUTOMATION_ENABLED) !== AUTOMATION_ENABLED_VALUES.TRUE &&
+      !setupReview
+    )
       throw new Error("Repository automation is paused");
     const project = await new Project(
       new GitHub(process.env.PROJECT_TOKEN || (await humanToken())),
@@ -75,7 +83,8 @@ export async function localContext({
       const variable = await humanApi.request(
         `repos/${repo}/actions/variables/${REPOSITORY_VARIABLES.AUTOMATION_ENABLED}`,
       );
-      if (variable.value !== "true") throw new Error("Repository automation is paused");
+      if (variable.value !== AUTOMATION_ENABLED_VALUES.TRUE)
+        throw new Error("Repository automation is paused");
       await project.load();
       if (!sameLogin(project.controller, repo))
         throw new Error("Repository and Project must remain bound to this orchestrator");

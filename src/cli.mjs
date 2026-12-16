@@ -18,6 +18,7 @@ import { bootstrapMain } from "../scripts/bootstrap.mjs";
 import { activateMain } from "../scripts/activate.mjs";
 import {
   CLI_COMMANDS,
+  CLI_OPTIONS,
   EXIT_CODES,
   INTERNAL_FLAGS,
   SETUP_ERROR_CODES,
@@ -57,11 +58,12 @@ async function main(args = process.argv.slice(2)) {
     throw new Error("Unknown internal runtime command");
   }
   let cwd = process.cwd();
-  if (args[0] === "--cwd") {
+  const cwdOption = `--${CLI_OPTIONS.CWD}`;
+  if (args[0] === cwdOption) {
     if (!args[1] || args[1].startsWith("-")) throw new Error("Provide --cwd PATH");
     cwd = args.splice(0, 2)[1];
-  } else if (args[0]?.startsWith("--cwd=")) {
-    cwd = args.shift().slice("--cwd=".length);
+  } else if (args[0]?.startsWith(`${cwdOption}=`)) {
+    cwd = args.shift().slice(`${cwdOption}=`.length);
     if (!cwd) throw new Error("Provide --cwd PATH");
   }
   pendingUpdateNotice = updateNotice({ version, cwd });

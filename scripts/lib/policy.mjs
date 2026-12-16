@@ -6,12 +6,19 @@ import {
   DEFAULT_MAX_CONCURRENT_WORKERS,
   DEFAULT_MAX_READY,
   ERROR_MESSAGES,
+  GITHUB_STATES,
   HARNESS,
+  REASONING_EFFORTS,
   REVIEW_STATES,
+  REVIEW_VERDICTS,
   SUPPORTED_HARNESSES,
 } from "./constants.mjs";
 
-const ORCHESTRATOR_REASONING_LEVELS = ["low", "medium", "high"];
+const ORCHESTRATOR_REASONING_LEVELS = [
+  REASONING_EFFORTS.LOW,
+  REASONING_EFFORTS.MEDIUM,
+  REASONING_EFFORTS.HIGH,
+];
 const APPROVED_MAX_IN_PROGRESS = 5;
 const APPROVED_MAX_REVIEW_ROUNDS = 10;
 const APPROVED_MAX_REPEATED_BLOCKING_REVIEWS = 3;
@@ -252,12 +259,12 @@ export function validateReview(data, review, { number, head, round }) {
   ) {
     throw new Error("Review metadata does not match the requested PR revision and round");
   }
-  if (!["APPROVE", "REQUEST_CHANGES", "COMMENT"].includes(data.verdict))
+  if (!Object.values(REVIEW_VERDICTS).includes(data.verdict))
     throw new Error("Invalid review verdict");
   const expectedState =
-    data.verdict === "APPROVE"
+    data.verdict === REVIEW_VERDICTS.APPROVE
       ? REVIEW_STATES.APPROVED
-      : data.verdict === "REQUEST_CHANGES"
+      : data.verdict === REVIEW_VERDICTS.REQUEST_CHANGES
         ? REVIEW_STATES.CHANGES_REQUESTED
         : REVIEW_STATES.COMMENTED;
   if (review.state !== expectedState)
@@ -271,10 +278,13 @@ export function validateReview(data, review, { number, head, round }) {
     throw new Error("Duplicate blocker IDs");
   if (typeof data.rethink !== "boolean" || typeof data.conflicts !== "boolean")
     throw new Error("Review must state rethink and conflicts explicitly");
-  if (data.verdict === "APPROVE" && (data.blockers.length || data.rethink || data.conflicts))
+  if (
+    data.verdict === REVIEW_VERDICTS.APPROVE &&
+    (data.blockers.length || data.rethink || data.conflicts)
+  )
     throw new Error("Approval cannot contain blocking findings");
   if (
-    data.verdict === "REQUEST_CHANGES" &&
+    data.verdict === REVIEW_VERDICTS.REQUEST_CHANGES &&
     !data.blockers.length &&
     !data.rethink &&
     !data.conflicts
@@ -317,10 +327,10 @@ export function loopDecision(history, config) {
       action: DECISION_ACTIONS.PAUSE,
       reason: "Conflicting reviewer instructions require human judgment",
     };
-  if (history.length >= config.maxReviewRounds && current.verdict !== "APPROVE")
+  if (history.length >= config.maxReviewRounds && current.verdict !== REVIEW_VERDICTS.APPROVE)
     return { action: DECISION_ACTIONS.PAUSE, reason: ERROR_MESSAGES.REVIEW_ROUNDS_EXHAUSTED };
-  if (current.verdict === "APPROVE") return { action: "human-merge" };
-  if (current.verdict === "COMMENT" && !current.blockers.length && !current.rethink)
+  if (current.verdict === REVIEW_VERDICTS.APPROVE) return { action: DECISION_ACTIONS.HUMAN_MERGE };
+  if (current.verdict === REVIEW_VERDICTS.COMMENT && !current.blockers.length && !current.rethink)
     return {
       action: DECISION_ACTIONS.PAUSE,
       reason: "Reviewer needs human input or additional evidence",
@@ -393,8 +403,9 @@ export function availableSlots(items, config, reviewReservations = [], replacing
  */
 export function dependencyComplete(issue) {
   return (
-    issue.state?.toLowerCase() === "closed" &&
-    (issue.state_reason === "completed" || issue.stateReason === "COMPLETED")
+    issue.state?.toLowerCase() === GITHUB_STATES.CLOSED &&
+    (issue.state_reason === GITHUB_STATES.COMPLETED ||
+      issue.stateReason === GITHUB_STATES.COMPLETED.toUpperCase())
   );
 }
 

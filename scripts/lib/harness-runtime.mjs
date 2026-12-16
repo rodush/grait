@@ -1,5 +1,5 @@
 import { workflowRoles } from "./role-profiles.mjs";
-import { HARNESS, WORKFLOW_ROLES } from "./constants.mjs";
+import { DEFAULT_REASONING, HARNESS, WORKFLOW_ROLES } from "./constants.mjs";
 
 // CLI arguments are kept separate from GitHub publishing credentials and from
 // native permission controls. No engine receives automatic approval-bypass flags.
@@ -9,7 +9,10 @@ import { HARNESS, WORKFLOW_ROLES } from "./constants.mjs";
  * @param {{prompt: string, role: string=, profile: object=, reasoning: string=}} options Harness prompt and role settings.
  * @returns {string[]} Command-line arguments for the harness process.
  */
-export function harnessArguments(harness, { prompt, role, profile = {}, reasoning = "medium" }) {
+export function harnessArguments(
+  harness,
+  { prompt, role, profile = {}, reasoning = DEFAULT_REASONING },
+) {
   if (typeof prompt !== "string" || !prompt.trim())
     throw new Error("A native harness prompt is required");
   if (role && !workflowRoles.includes(role)) throw new Error("Unknown native role");

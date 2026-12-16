@@ -21,12 +21,33 @@ import {
   PACKAGE_ENTRY,
   PACKAGE_NAME,
   PACKAGE_SCOPE,
+  SOURCE_REPOSITORY,
 } from "../scripts/lib/constants.mjs";
 
 export const canonicalPackage = `git+${GITHUB_URL}/${repository}.git`;
 export const globalInstallCommand = `npm install --global ${NPM_FLAGS.IGNORE_SCRIPTS} ${PACKAGE_NAME}@VERSION`;
-const gitSource =
-  /^git\+(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com[:/])rodush\/grait(?:\.git)?#([a-f0-9]{40})$/i;
+/**
+ * Escapes text for literal use in a regular expression.
+ * @param {string} text - Literal text.
+ * @returns {string} Pattern source matching exactly the text.
+ */
+const escapePattern = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+const githubHost = escapePattern(new URL(GITHUB_URL).host);
+const gitSource = new RegExp(
+  `^git\\+(?:${escapePattern(GITHUB_URL)}\\/|ssh:\\/\\/git@${githubHost}[:/])` +
+    `${escapePattern(SOURCE_REPOSITORY)}(?:\\.git)?#([a-f0-9]{40})$`,
+  "i",
+);
+
+/**
+ * Builds npm options that pin both the default and the GRAIT scope registry.
+ * @param {string} registry - Official registry origin.
+ * @returns {string[]} npm registry options.
+ */
+const registryOptions = (registry) => [
+  `${NPM_FLAGS.REGISTRY}=${registry}`,
+  `${NPM_FLAGS.SCOPED_REGISTRY}=${registry}`,
+];
 const pinPattern = /^(?:[a-f0-9]{12}|[a-f0-9]{40})$/i;
 const tagPattern = /^v\d+\.\d+\.\d+$/;
 const receiptName = "grait-provenance.json";
@@ -128,7 +149,7 @@ function provenanceRegistries(resolved, publishRegistry) {
  */
 function registryInstallOptions(registry, stage) {
   const env = withoutCredentials();
-  const options = [`--registry=${registry}`, `--${PACKAGE_SCOPE}:registry=${registry}`];
+  const options = registryOptions(registry);
   if (registry === NPM_REGISTRIES.PUBLIC) {
     delete env.NODE_AUTH_TOKEN;
     delete env.NPM_TOKEN;
@@ -155,7 +176,7 @@ async function installRegistryPackage(stage, registry, version) {
       "install",
       NPM_FLAGS.PREFIX,
       stage,
-      "--no-global",
+      NPM_FLAGS.NO_GLOBAL,
       NPM_FLAGS.IGNORE_SCRIPTS,
       NPM_FLAGS.NO_AUDIT,
       NPM_FLAGS.NO_FUND,
@@ -500,9 +521,9 @@ export async function fetchInitRevision({ stage, selector }) {
         "install",
         NPM_FLAGS.PREFIX,
         stage,
-        "--no-global",
+        NPM_FLAGS.NO_GLOBAL,
         NPM_FLAGS.IGNORE_SCRIPTS,
-        "--allow-git=root",
+        NPM_FLAGS.ALLOW_GIT_ROOT,
         "--package-lock",
         NPM_FLAGS.NO_AUDIT,
         NPM_FLAGS.NO_FUND,
@@ -557,12 +578,8 @@ export async function installGlobal({ args, cwd }) {
   }
   const transport =
     kind === "registry"
-      ? [
-          `--registry=${registry}`,
-          `--${PACKAGE_SCOPE}:registry=${registry}`,
-          `${PACKAGE_NAME}@${version}`,
-        ]
-      : ["--allow-git=root", `${canonicalPackage}#${revision}`];
+      ? [...registryOptions(registry), `${PACKAGE_NAME}@${version}`]
+      : [NPM_FLAGS.ALLOW_GIT_ROOT, `${canonicalPackage}#${revision}`];
   const expected = await readFile(runtimeFile);
   const root = await command("npm", ["root", ...npmOptions], { cwd, env });
   const modules = root.stdout.trim();

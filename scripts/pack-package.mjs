@@ -61,7 +61,7 @@ async function pack() {
 
     const { stdout } = await command(
       "npm",
-      ["pack", "--json", NPM_FLAGS.IGNORE_SCRIPTS, "--pack-destination", temporary],
+      ["pack", NPM_FLAGS.JSON, NPM_FLAGS.IGNORE_SCRIPTS, "--pack-destination", temporary],
       { cwd: stage, env },
     );
     const result = JSON.parse(stdout);

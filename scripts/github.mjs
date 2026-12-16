@@ -14,6 +14,7 @@ import {
   GITHUB_COMMANDS,
   GITHUB_URL,
   NO_CREDENTIAL_HELPERS,
+  REPOSITORY_FILES,
   ROLES,
   TOKEN_CREDENTIAL_HELPER,
 } from "./lib/constants.mjs";
@@ -102,7 +103,8 @@ export async function githubMain() {
         }
       }
       const sourceWorkflowPush =
-        context.development && paths.some((path) => path.startsWith(".github/workflows/"));
+        context.development &&
+        paths.some((path) => path.startsWith(`${REPOSITORY_FILES.WORKFLOWS_DIRECTORY}/`));
       let token = context.api.token;
       if (sourceWorkflowPush) {
         const { state } = await orchestrator.ledger.load(claim.issue);

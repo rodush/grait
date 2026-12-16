@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { createRelease } from "./lib/release.mjs";
 import { GitHub } from "./lib/github.mjs";
-import { WORKFLOW_CONFIG_FILE } from "./lib/constants.mjs";
+import { GITHUB_STATES, REPOSITORY_FILES, WORKFLOW_CONFIG_FILE } from "./lib/constants.mjs";
 
 try {
   const event = JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, "utf8"));
@@ -36,10 +36,10 @@ try {
   if (commit.sha !== process.env.GITHUB_SHA)
     throw new Error("Default branch advanced; request a release of its current head");
   const runs = await api.list(
-    `repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${commit.sha}&event=push`,
+    `repos/${repo}/actions/workflows/${REPOSITORY_FILES.CI_WORKFLOW}/runs?head_sha=${commit.sha}&event=push`,
     "workflow_runs",
   );
-  if (!runs.some((run) => run.head_sha === commit.sha && run.conclusion === "success"))
+  if (!runs.some((run) => run.head_sha === commit.sha && run.conclusion === GITHUB_STATES.SUCCESS))
     throw new Error("Successful default-branch CI is required before release");
   await createRelease(releaseApi, repo, version, commit.sha);
   console.log(`Published ${version} at ${commit.sha}`);

@@ -2,7 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { resolve } from "node:path";
 import { packageResource, bundledRuntime, runtimeFile } from "../scripts/lib/runtime-resources.mjs";
-import { CLI_COMMANDS, INTERNAL_FLAGS } from "../scripts/lib/constants.mjs";
+import { CLI_COMMANDS, INTERNAL_FLAGS, REPOSITORY_FILES } from "../scripts/lib/constants.mjs";
 
 const execute = promisify(execFile);
 
@@ -39,7 +39,7 @@ export async function runRuntime({ command, args = [], cwd = process.cwd() }) {
     const invocation = bundledRuntime
       ? [runtimeFile, INTERNAL_FLAGS.RUNTIME, command, ...args]
       : command === CLI_COMMANDS.ACTIVATE
-        ? [packageResource("src/cli.mjs"), INTERNAL_FLAGS.RUNTIME, command, ...args]
+        ? [packageResource(REPOSITORY_FILES.CLI_SOURCE), INTERNAL_FLAGS.RUNTIME, command, ...args]
         : [packageResource(`scripts/${command}.mjs`), ...args];
     const child = spawn(process.execPath, invocation, {
       cwd: root,

@@ -27,16 +27,16 @@ import {
   verifyActiveRepositoryRules,
 } from "./lib/bootstrap.mjs";
 import {
+  AUTOMATION_ENABLED_VALUES,
   CLI_OPTIONS,
   EXIT_CODES,
+  GITHUB_STATES,
   REPOSITORY_FILES,
   REPOSITORY_VARIABLES,
+  RULESET_ENFORCEMENT_STATES,
   SETUP_ERROR_CODES,
   WORKFLOW_CONFIG_FILE,
 } from "./lib/constants.mjs";
-
-/** Ruleset enforcement recorded while activation has not finished configuring rulesets. */
-const PENDING_ENFORCEMENT = "pending";
 
 /**
  * Runs the activation CLI workflow.
@@ -46,7 +46,7 @@ const PENDING_ENFORCEMENT = "pending";
  */
 export async function activateMain(
   args = process.argv.slice(2),
-  { readInstalled, verifyMerge, workflow = "ci.yml", cwd = process.cwd() } = {},
+  { readInstalled, verifyMerge, workflow = REPOSITORY_FILES.CI_WORKFLOW, cwd = process.cwd() } = {},
 ) {
   const packaged = Boolean(readInstalled);
   const controller = new AbortController();
@@ -152,7 +152,7 @@ export async function activateMain(
         "&event=push",
       "workflow_runs",
     );
-    if (!ci.some((run) => run.head_sha === head.sha && run.conclusion === "success"))
+    if (!ci.some((run) => run.head_sha === head.sha && run.conclusion === GITHUB_STATES.SUCCESS))
       throw new Error(
         "Successful CI on the current default-branch head is required before activation. Wait for GRAIT validation at " +
           head.sha +
@@ -211,7 +211,9 @@ export async function activateMain(
       variables.get(REPOSITORY_VARIABLES.RELEASE_APP_ID),
       actionsAppId,
       installed
-        ? installedValidationCheckName(committedFiles[`.github/workflows/${workflow}`])
+        ? installedValidationCheckName(
+            committedFiles[`${REPOSITORY_FILES.WORKFLOWS_DIRECTORY}/${workflow}`],
+          )
         : undefined,
     );
     const fingerprint = digest(
@@ -230,12 +232,13 @@ export async function activateMain(
     );
     const checkpoint = state.activation?.fingerprint === fingerprint ? state.activation : null;
     const remoteEnforcement = variables.get(REPOSITORY_VARIABLES.RULESET_ENFORCEMENT);
-    let remotelyEnabled = variables.get(REPOSITORY_VARIABLES.AUTOMATION_ENABLED) === "true";
+    let remotelyEnabled =
+      variables.get(REPOSITORY_VARIABLES.AUTOMATION_ENABLED) === AUTOMATION_ENABLED_VALUES.TRUE;
     const matchedCheckpoint = checkpoint && remoteEnforcement === checkpoint.enforcement;
     step = "verifying the active repository rulesets";
     const drifted = Boolean(
-      (checkpoint?.enforcement === "active" ||
-        (remotelyEnabled && remoteEnforcement === "active")) &&
+      (checkpoint?.enforcement === RULESET_ENFORCEMENT_STATES.ACTIVE ||
+        (remotelyEnabled && remoteEnforcement === RULESET_ENFORCEMENT_STATES.ACTIVE)) &&
       !(await verifyActiveRepositoryRules(api, repo, rules)),
     );
     const resumed = Boolean(matchedCheckpoint && remotelyEnabled && !drifted);
@@ -246,7 +249,10 @@ export async function activateMain(
         `repos/${repo}/actions/variables/${REPOSITORY_VARIABLES.AUTOMATION_ENABLED}`,
         {
           method: "PATCH",
-          body: { name: REPOSITORY_VARIABLES.AUTOMATION_ENABLED, value: "false" },
+          body: {
+            name: REPOSITORY_VARIABLES.AUTOMATION_ENABLED,
+            value: AUTOMATION_ENABLED_VALUES.FALSE,
+          },
         },
       );
       remotelyEnabled = false;
@@ -299,14 +305,14 @@ export async function activateMain(
       if (!remotelyEnabled) {
         checkInterrupted();
         if (
-          store.state.rulesetEnforcement !== PENDING_ENFORCEMENT ||
+          store.state.rulesetEnforcement !== RULESET_ENFORCEMENT_STATES.PENDING ||
           store.state.enabled !== false
         ) {
-          store.state.rulesetEnforcement = PENDING_ENFORCEMENT;
+          store.state.rulesetEnforcement = RULESET_ENFORCEMENT_STATES.PENDING;
           store.state.enabled = false;
           await store.save();
         }
-        await recordEnforcement(PENDING_ENFORCEMENT);
+        await recordEnforcement(RULESET_ENFORCEMENT_STATES.PENDING);
       }
       const result = await configureRepositoryRules({
         api: guardedApi,
@@ -315,7 +321,7 @@ export async function activateMain(
         phase: "activate",
         acknowledgeUnenforced: Boolean(
           values[CLI_OPTIONS.ACKNOWLEDGE_UNENFORCED_RULES] ||
-          checkpoint?.enforcement === "unenforced",
+          checkpoint?.enforcement === RULESET_ENFORCEMENT_STATES.UNENFORCED,
         ),
         prompt: () => askSetupRules(controller.signal),
         log: packaged ? rulesetSetupLog : console.log,
@@ -332,7 +338,10 @@ export async function activateMain(
           `repos/${repo}/actions/variables/${REPOSITORY_VARIABLES.AUTOMATION_ENABLED}`,
           {
             method: "PATCH",
-            body: { name: REPOSITORY_VARIABLES.AUTOMATION_ENABLED, value: "true" },
+            body: {
+              name: REPOSITORY_VARIABLES.AUTOMATION_ENABLED,
+              value: AUTOMATION_ENABLED_VALUES.TRUE,
+            },
           },
         );
     }
@@ -347,7 +356,7 @@ export async function activateMain(
       );
     const start = packaged ? "grait orchestrator start" : "npm run orchestrator -- start";
     console.log(
-      enforcement === "active"
+      enforcement === RULESET_ENFORCEMENT_STATES.ACTIVE
         ? `Delivery rules are active. Start the subscription-backed local orchestrator with ${start}.`
         : `Host activated with unenforced rules. Human approval and human merge remain required. Start the local orchestrator with ${start}.`,
     );

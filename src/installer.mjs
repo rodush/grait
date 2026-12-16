@@ -11,7 +11,7 @@ import {
 import {
   artifactOwnership,
   installationPath,
-  installerWorkflow,
+  installerWorkflowPath,
   readInstallation,
   validateTarget,
   verifyOwnership,
@@ -22,16 +22,18 @@ import { generateProjectArtifacts } from "./project-policy.mjs";
 import { canonicalPackage, resolveInstallProvenance } from "./installation-revision.mjs";
 import { ciTarball } from "../scripts/lib/package-distribution.mjs";
 import {
+  DEFAULT_CODEOWNERS,
+  DEFAULT_HARNESS,
+  DEFAULT_REASONING,
   ERROR_MESSAGES,
   NPM_FLAGS,
   NPM_REGISTRIES,
   PACKAGE_NAME,
-  PACKAGE_SCOPE,
   REPOSITORY_FILES,
+  SUPPORTED_HARNESSES,
   WORKFLOW_CONFIG_FILE,
 } from "../scripts/lib/constants.mjs";
 
-const workflowPath = `.github/workflows/${installerWorkflow}`;
 /**
  * Serializes a value as indented JSON with a final newline.
  * @param {*} value - Value to serialize.
@@ -46,9 +48,9 @@ const serialize = (value) => `${JSON.stringify(value, null, 2)}\n`;
 function defaultConfig() {
   return {
     schemaVersion: 2,
-    engine: "codex",
+    engine: DEFAULT_HARNESS,
     authentication: "app",
-    supportedEngines: ["codex", "claude", "copilot"],
+    supportedEngines: [...SUPPORTED_HARNESSES],
     statuses: {
       backlog: "Backlog",
       ready: "Ready",
@@ -85,7 +87,7 @@ function defaultConfig() {
     },
     execution: "local",
     maxConcurrentWorkers: 5,
-    orchestrator: { reasoning: "medium" },
+    orchestrator: { reasoning: DEFAULT_REASONING },
   };
 }
 
@@ -97,8 +99,8 @@ function defaultConfig() {
  */
 export function pinnedValidationWorkflow(revision, version) {
   const validate = version
-    ? `npm exec --yes ${NPM_FLAGS.IGNORE_SCRIPTS} --registry=${NPM_REGISTRIES.PUBLIC} --${PACKAGE_SCOPE}:registry=${NPM_REGISTRIES.PUBLIC} --package='${PACKAGE_NAME}@${version}' -- grait validate --revision ${revision}`
-    : `npm exec --yes --allow-git=root ${NPM_FLAGS.IGNORE_SCRIPTS} --package='${canonicalPackage}#${revision}' -- grait validate`;
+    ? `npm exec --yes ${NPM_FLAGS.IGNORE_SCRIPTS} ${NPM_FLAGS.REGISTRY}=${NPM_REGISTRIES.PUBLIC} ${NPM_FLAGS.SCOPED_REGISTRY}=${NPM_REGISTRIES.PUBLIC} --package='${PACKAGE_NAME}@${version}' -- grait validate --revision ${revision}`
+    : `npm exec --yes ${NPM_FLAGS.ALLOW_GIT_ROOT} ${NPM_FLAGS.IGNORE_SCRIPTS} --package='${canonicalPackage}#${revision}' -- grait validate`;
   return `name: GRAIT validation
 on:
   push:
@@ -133,7 +135,7 @@ async function installationInputs(input) {
   const configContent = await readArtifact(root, WORKFLOW_CONFIG_FILE);
   const existingConfig = configContent === null ? {} : JSON.parse(configContent);
   const repo = input.repo ?? prior?.repository ?? existingConfig.controllerRepository;
-  const harness = input.harness ?? prior?.harness ?? existingConfig.engine ?? "codex";
+  const harness = input.harness ?? prior?.harness ?? existingConfig.engine ?? DEFAULT_HARNESS;
   const version = input.version;
   const revision = input.verifiedRevision;
   validateTarget({ repository: repo, harness, version });
@@ -142,7 +144,7 @@ async function installationInputs(input) {
       (candidate) => candidate && !sameLogin(candidate, repo),
     )
   )
-    throw new Error("This checkout is configured for another repository");
+    throw new Error(ERROR_MESSAGES.REPOSITORY_MISMATCH);
   if (
     prior &&
     (prior.revision !== revision || prior.version !== version || prior.harness !== harness)
@@ -202,22 +204,22 @@ async function prepareArtifacts(options) {
   const paths = new Set([
     ...Object.keys(generated),
     REPOSITORY_FILES.CODEOWNERS,
-    workflowPath,
+    installerWorkflowPath,
     ...Object.keys(options.prior?.artifacts ?? {}),
   ]);
   for (const path of paths) {
     if (!Object.hasOwn(before, path)) before[path] = await readArtifact(options.root, path);
   }
   if (options.prior) verifyOwnership(options.prior, before);
-  const currentWorkflow = before[workflowPath];
+  const currentWorkflow = before[installerWorkflowPath];
   const generatedWorkflow = pinnedValidationWorkflow(options.revision, options.registryVersion);
   if (currentWorkflow !== null && currentWorkflow !== generatedWorkflow)
     throw new Error("The existing grait.yml conflicts with the pinned installation workflow");
   const owners =
     before[REPOSITORY_FILES.CODEOWNERS] ??
-    (await readArtifact(options.root, "CODEOWNERS")) ??
-    (await readArtifact(options.root, "docs/CODEOWNERS")) ??
-    "# Human ownership is required for every change.\n";
+    (await readArtifact(options.root, REPOSITORY_FILES.ROOT_CODEOWNERS)) ??
+    (await readArtifact(options.root, REPOSITORY_FILES.DOCS_CODEOWNERS)) ??
+    DEFAULT_CODEOWNERS;
   const existing = Object.fromEntries(
     Object.keys(generated)
       .filter((path) => before[path] !== null)
@@ -240,7 +242,7 @@ function planFor(options, prepared, config, codeowners) {
     ...prepared.policy,
     [WORKFLOW_CONFIG_FILE]: serialize(config),
     [REPOSITORY_FILES.CODEOWNERS]: codeowners,
-    [workflowPath]: prepared.generatedWorkflow,
+    [installerWorkflowPath]: prepared.generatedWorkflow,
   };
   const record = {
     schemaVersion: 1,

@@ -5,7 +5,7 @@ import {
   matchesRuleValue,
   releaseTagRulesetName,
 } from "./rulesets.mjs";
-import { GITHUB_URL, SETUP_ERROR_CODES } from "./constants.mjs";
+import { GITHUB_URL, RULESET_ENFORCEMENT_STATES, SETUP_ERROR_CODES } from "./constants.mjs";
 
 /**
  * Creates the error for a paused or incomplete ruleset setup.
@@ -51,7 +51,7 @@ async function ask() {
  * @param {boolean} [options.acknowledgeUnenforced=false] Whether the operator explicitly accepts unverified enforcement.
  * @param {function():Promise.<(string|null)>} [options.prompt=ask] Prompts for the manual fallback decision.
  * @param {function(string):void} [options.log=console.log] Receives setup diagnostics and instructions.
- * @returns {Promise<{enforcement: "staged"|"active"|"unenforced"}>} Resulting enforcement state.
+ * @returns {Promise<{enforcement: string}>} Resulting `RULESET_ENFORCEMENT_STATES` value.
  */
 export async function configureRepositoryRules({
   api,
@@ -76,11 +76,18 @@ export async function configureRepositoryRules({
     rules.flatMap((rule) => {
       const existing = findRepositoryRuleset(existingRules, repo, rule);
       const stagingBranch = staging && rule.target === "branch";
-      if (preserveActive && stagingBranch && existing?.enforcement === "active") return [];
+      if (
+        preserveActive &&
+        stagingBranch &&
+        existing?.enforcement === RULESET_ENFORCEMENT_STATES.ACTIVE
+      )
+        return [];
       return [
         {
           ...rule,
-          enforcement: stagingBranch ? existing?.enforcement || "disabled" : "active",
+          enforcement: stagingBranch
+            ? existing?.enforcement || "disabled"
+            : RULESET_ENFORCEMENT_STATES.ACTIVE,
         },
       ];
     });
@@ -114,7 +121,10 @@ export async function configureRepositoryRules({
         }
       }
     }
-    return { enforcement: phase === "stage" ? "staged" : "active" };
+    return {
+      enforcement:
+        phase === "stage" ? RULESET_ENFORCEMENT_STATES.STAGED : RULESET_ENFORCEMENT_STATES.ACTIVE,
+    };
   } catch (error) {
     failure = error;
   }
@@ -171,7 +181,12 @@ export async function configureRepositoryRules({
           if (managesReleaseTags && (await findLegacyReleaseRules(api, repo, existingRules)).length)
             throw new Error("Legacy release tag rulesets remain configured");
           log("Manual ruleset configuration verified.");
-          return { enforcement: phase === "stage" ? "staged" : "active" };
+          return {
+            enforcement:
+              phase === "stage"
+                ? RULESET_ENFORCEMENT_STATES.STAGED
+                : RULESET_ENFORCEMENT_STATES.ACTIVE,
+          };
         } catch (error) {
           explain(error);
         }
@@ -185,5 +200,5 @@ export async function configureRepositoryRules({
   log(
     "Explicit acknowledgement received: continuing with unenforced rules (GitHub enforcement is not fully verified). Human approval and human merge are still required; agents never merge or release.",
   );
-  return { enforcement: "unenforced" };
+  return { enforcement: RULESET_ENFORCEMENT_STATES.UNENFORCED };
 }

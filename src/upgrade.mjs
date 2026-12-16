@@ -14,7 +14,7 @@ import { renderInstallationPlan } from "./installation-plan.mjs";
 import {
   artifactOwnership,
   installationPath,
-  installerWorkflow,
+  installerWorkflowPath,
   validateInstallation,
   validateTarget,
 } from "./installation-record.mjs";
@@ -101,7 +101,7 @@ async function buildUpgrade({ root, repo, revision, version, registryVersion }) 
   const artifacts = {
     ...Object.fromEntries(Object.keys(record.artifacts).map((path) => [path, before[path]])),
     ...managed,
-    [`.github/workflows/${installerWorkflow}`]: pinnedValidationWorkflow(revision, registryVersion),
+    [installerWorkflowPath]: pinnedValidationWorkflow(revision, registryVersion),
   };
   const upgraded = {
     ...record,

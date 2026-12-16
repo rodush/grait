@@ -15,7 +15,12 @@ import { constants, lstatSync, readFileSync, unlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import { command } from "./setup-process.mjs";
-import { PUBLISHING_IDENTITIES, ROLES } from "./constants.mjs";
+import {
+  PUBLISHING_IDENTITIES,
+  ROLES,
+  RULESET_ENFORCEMENT_STATES,
+  SETUP_DIRECTORIES,
+} from "./constants.mjs";
 
 const roles = new Set([...PUBLISHING_IDENTITIES, ROLES.RELEASE]);
 const reservations = new Map();
@@ -120,7 +125,9 @@ function validate(state, repo) {
   if (
     state.activation !== undefined &&
     (!/^[a-f0-9]{64}$/.test(state.activation?.fingerprint ?? "") ||
-      !["active", "unenforced"].includes(state.activation?.enforcement))
+      ![RULESET_ENFORCEMENT_STATES.ACTIVE, RULESET_ENFORCEMENT_STATES.UNENFORCED].includes(
+        state.activation?.enforcement,
+      ))
   )
     throw new Error("Invalid activation recovery checkpoint");
   if (state.enabled !== undefined && typeof state.enabled !== "boolean")
@@ -170,7 +177,7 @@ export class SetupState {
    */
   static async location(cwd = process.cwd()) {
     const result = await command("git", ["rev-parse", "--git-common-dir"], { cwd });
-    return join(resolve(cwd, result.stdout.trim()), "grait-setup");
+    return join(resolve(cwd, result.stdout.trim()), SETUP_DIRECTORIES.SETUP_ROOT);
   }
 
   /**
@@ -440,7 +447,8 @@ export class SetupState {
       return null;
     }
     const directory = join(this.directory, kind);
-    if (!(await artifactDirectory(directory, create, kind !== "issue-scratch"))) return null;
+    if (!(await artifactDirectory(directory, create, kind !== SETUP_DIRECTORIES.ISSUE_SCRATCH)))
+      return null;
     return join(directory, `issue-${issue}`);
   }
 
@@ -516,7 +524,7 @@ export class SetupState {
     if (!this.lock)
       throw new Error("Acquire the setup/orchestrator lock before preparing artifacts");
     await this.reserveIssue(issue);
-    const scratch = await this.issueArtifactPath(issue, "issue-scratch", true);
+    const scratch = await this.issueArtifactPath(issue, SETUP_DIRECTORIES.ISSUE_SCRATCH, true);
     const record = await this.issueArtifactPath(issue, "issue-scratch-owners", true);
     // A surviving record may belong to a missing or replaced directory.
     if (await localInfo(record)) return;

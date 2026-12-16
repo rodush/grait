@@ -44,13 +44,14 @@ const INIT_OPTIONS = Object.freeze({
  * @returns {string[]} Arguments with the verified revision selected.
  */
 function selectedRevisionArgs(args, revision) {
+  const revisionOption = `--${CLI_OPTIONS.REVISION}`;
   const forwarded = [];
   for (let index = 0; index < args.length; index++) {
     const option = args[index];
-    if (option === "--revision") index++;
-    else if (!option.startsWith("--revision=")) forwarded.push(option);
+    if (option === revisionOption) index++;
+    else if (!option.startsWith(`${revisionOption}=`)) forwarded.push(option);
   }
-  return [...forwarded, "--revision", revision];
+  return [...forwarded, revisionOption, revision];
 }
 
 /**
@@ -66,7 +67,13 @@ async function runSelectedInit(root, selector, args) {
     const { cliPath, revision } = await fetchInitRevision({ stage, selector });
     const { code } = await command(
       process.execPath,
-      [cliPath, "--cwd", root, "init", ...selectedRevisionArgs(args, revision)],
+      [
+        cliPath,
+        `--${CLI_OPTIONS.CWD}`,
+        root,
+        CLI_COMMANDS.INIT,
+        ...selectedRevisionArgs(args, revision),
+      ],
       { interactive: true, allowFailure: true },
     );
     return code ?? 1;

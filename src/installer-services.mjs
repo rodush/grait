@@ -16,8 +16,10 @@ import { sameLogin } from "../scripts/lib/policy.mjs";
 import { assertIntegrationBranch, githubLogin, verifyInitHarness } from "./init-context.mjs";
 import { bundledRuntime, packageResource, runtimeFile } from "../scripts/lib/runtime-resources.mjs";
 import {
+  AUTOMATION_ENABLED_VALUES,
   CLI_COMMANDS,
   CLI_OPTIONS,
+  ERROR_MESSAGES,
   EXIT_CODES,
   INTERNAL_FLAGS,
   PROJECT_SETUP_STATES,
@@ -120,13 +122,13 @@ export async function preflightInstallation(options) {
   await assertIntegrationBranch(root, defaultBranch);
   const maintainers = options.maintainers.length ? options.maintainers : [operator.login];
   if (!maintainers.some((login) => sameLogin(login, operator.login)))
-    throw new Error("Include the applying administrator among --maintainers");
+    throw new Error(ERROR_MESSAGES.ADMINISTRATOR_NOT_MAINTAINER);
   if (options.prior) return { ...options, defaultBranch, maintainers };
 
   const variables = publishingVariableMap(
     await api.list("repos/" + repo + "/actions/variables", "variables"),
   );
-  if (variables.get(REPOSITORY_VARIABLES.AUTOMATION_ENABLED) === "true")
+  if (variables.get(REPOSITORY_VARIABLES.AUTOMATION_ENABLED) === AUTOMATION_ENABLED_VALUES.TRUE)
     throw new Error(
       "Pause the existing workflow for " + repo + " before applying installation changes.",
     );
@@ -181,12 +183,12 @@ export async function provision(options) {
   const { api, token, operator, repository } = await readProvisioningContext(repo);
   const maintainers = options.maintainers.length ? options.maintainers : [operator.login];
   if (!maintainers.some((login) => sameLogin(login, operator.login)))
-    throw new Error("Include the applying administrator among --maintainers");
+    throw new Error(ERROR_MESSAGES.ADMINISTRATOR_NOT_MAINTAINER);
   await requireSubscription(options.harness, { login: true });
   const variables = publishingVariableMap(
     await api.list("repos/" + repo + "/actions/variables", "variables"),
   );
-  if (variables.get(REPOSITORY_VARIABLES.AUTOMATION_ENABLED) === "true")
+  if (variables.get(REPOSITORY_VARIABLES.AUTOMATION_ENABLED) === AUTOMATION_ENABLED_VALUES.TRUE)
     throw new Error("Pause the existing workflow before applying installation changes");
   checkSetupBindings(repo, variables, store.state);
   await preparePublishingApps({

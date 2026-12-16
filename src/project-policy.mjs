@@ -11,6 +11,7 @@ import {
 import {
   AGENT_ROOTS,
   HARNESS,
+  HARNESS_CHOICES,
   REPOSITORY_FILES,
   SKILL_ROOTS,
   SUPPORTED_HARNESSES,
@@ -146,7 +147,7 @@ export async function generateProjectArtifacts({
   config,
 }) {
   if (!SUPPORTED_HARNESSES.includes(harness))
-    throw new Error("Choose a supported harness: codex, claude, or copilot");
+    throw new Error(`Choose a supported harness: ${HARNESS_CHOICES}`);
   validateVersion(version);
   validateRoleProfiles(config?.roleProfiles);
   if (!project || typeof project !== "object" || Array.isArray(project))
