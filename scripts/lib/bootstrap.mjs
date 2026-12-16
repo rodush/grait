@@ -7,7 +7,7 @@ import {
   releaseTagPolicy,
   releaseTagRulesetName,
 } from "./rulesets.mjs";
-import { SETUP_ERROR_CODES, STATUS_CHECKS } from "./constants.mjs";
+import { RULESET_ENFORCEMENT_STATES, SETUP_ERROR_CODES, STATUS_CHECKS } from "./constants.mjs";
 
 const legacyValidationCheckName = "Template validation";
 export const configurationValidationCheckName = "GRAIT configuration validation";
@@ -70,7 +70,7 @@ export function repositoryRules(
     {
       name: "Required delivery gates",
       target: "branch",
-      enforcement: "active",
+      enforcement: RULESET_ENFORCEMENT_STATES.ACTIVE,
       bypass_actors: [],
       conditions,
       rules: [
