@@ -8,6 +8,7 @@ import { basename, join, relative } from "node:path";
 import { command, withoutCredentials } from "./setup-process.mjs";
 import { generateHarnessFiles } from "./harnesses.mjs";
 import { repositoryCloneUrl } from "./naming.mjs";
+import { compareVersions } from "./freshness.mjs";
 import {
   GITHUB_URL,
   NO_CREDENTIAL_HELPERS,
@@ -205,22 +206,35 @@ async function changedArtifacts(root, release, candidate) {
 }
 
 /**
+ * Decides whether a checkout belongs to the GRAIT source repository. The repository is
+ * identified by Actions or by a GitHub origin, which a candidate cannot edit; values from the
+ * candidate tree decide only when neither is available.
+ * @param {string} root - Candidate checkout.
+ * @param {string|null} origin - Origin URL of the candidate checkout.
+ * @returns {Promise<boolean>} True when the release gate applies.
+ */
+async function isSourceRepository(root, origin) {
+  // A repository created from the template keeps the source configuration until its setup runs,
+  // so its own identity takes precedence over that configuration.
+  const hosted = [GITHUB_URL, "git@", "ssh://git@"].some((prefix) => origin?.startsWith(prefix));
+  const repository = process.env.GITHUB_REPOSITORY || (hosted && GITHUB_REMOTE.exec(origin)?.[1]);
+  if (repository) return repository.toLowerCase() === SOURCE_REPOSITORY;
+  const config = await readJson(root, WORKFLOW_CONFIG_FILE);
+  if (config.controllerRepository?.toLowerCase() !== SOURCE_REPOSITORY) return false;
+  return (await readJson(root, MANIFEST_FILE)).name === PACKAGE_NAME;
+}
+
+/**
  * Checks that a candidate GRAIT source checkout bumps its package version whenever its CLI
  * bundle or shipped agent instructions differ from the release of that version.
  * @param {string} root - Candidate checkout.
  * @returns {Promise<string[]>} Failure messages; empty when the check passes or does not apply.
  */
 export async function releaseGateFailures(root) {
-  const config = await readJson(root, WORKFLOW_CONFIG_FILE);
-  if (config.controllerRepository?.toLowerCase() !== SOURCE_REPOSITORY) return [];
-  const manifest = await readJson(root, MANIFEST_FILE);
-  if (manifest.name !== PACKAGE_NAME) return [];
   const remote = await git(["remote", "get-url", "origin"], { cwd: root, allowFailure: true });
   const origin = remote.code === 0 ? remote.stdout.trim() : null;
-  // A repository created from the template keeps this configuration until its setup runs.
-  const hosted = origin?.startsWith(GITHUB_URL) || origin?.startsWith("git@");
-  const originRepository = hosted && GITHUB_REMOTE.exec(origin)?.[1].toLowerCase();
-  if (originRepository && originRepository !== SOURCE_REPOSITORY) return [];
+  if (!(await isSourceRepository(root, origin))) return [];
+  const manifest = await readJson(root, MANIFEST_FILE);
 
   const lockedVersion = (await readJson(root, LOCKFILE)).version;
   if (lockedVersion !== manifest.version)
@@ -235,6 +249,12 @@ export async function releaseGateFailures(root) {
     );
     await Promise.all([repository, release].map((directory) => mkdir(directory)));
     await fetchDefaultBranch(repository, origin, root);
+    const tip = await git(["show", `${FETCHED_REF}:${MANIFEST_FILE}`], { cwd: repository });
+    const current = JSON.parse(tip.stdout).version;
+    if (manifest.version !== current && !(compareVersions(manifest.version, current) > 0))
+      return [
+        `Package version ${manifest.version} is not higher than ${current} on ${SOURCE_DEFAULT_BRANCH}. Bump the package version above ${current} in ${MANIFEST_FILE} and ${LOCKFILE}; see docs/grait-development.md`,
+      ];
     const commit = await findReleaseCommit(repository, manifest.version);
     if (!commit) return [];
     await git([`--work-tree=${release}`, "checkout", "--force", commit, "--", "."], {

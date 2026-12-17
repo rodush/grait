@@ -78,6 +78,20 @@ function parseVersion(version) {
 }
 
 /**
+ * Compares two versions by their numeric major, minor, and patch components.
+ * @param {*} left - First version string.
+ * @param {*} right - Second version string.
+ * @returns {number|null} Positive when left is higher, negative when lower, zero when the
+ *   components are equal, or null when either is unparseable.
+ */
+export function compareVersions(left, right) {
+  const [have, need] = [left, right].map(parseVersion);
+  if (!have || !need) return null;
+  const index = have.findIndex((part, position) => part !== need[position]);
+  return index < 0 ? 0 : Math.sign(have[index] - need[index]);
+}
+
+/**
  * Formats a version and optional revision for diagnostics.
  * @param {{version?: string, revision?: string}} cli - CLI identity.
  * @returns {string} Human-readable identity.
@@ -92,14 +106,13 @@ function describeCli({ version, revision }) {
  * @returns {{fresh: boolean, reason: string}} Freshness decision with its reason.
  */
 export function assessCliFreshness({ running, required, containsRequired = false }) {
-  const have = parseVersion(running?.version);
-  const need = parseVersion(required?.version);
-  if (!have) return { fresh: false, reason: "The running CLI version is unknown" };
-  if (!need) return { fresh: false, reason: "The required CLI version is unknown" };
-  for (let index = 0; index < have.length; index++) {
-    if (have[index] > need[index]) return { fresh: true, reason: "The running CLI is newer" };
-    if (have[index] < need[index]) return { fresh: false, reason: OLDER_VERSION };
-  }
+  if (!parseVersion(running?.version))
+    return { fresh: false, reason: "The running CLI version is unknown" };
+  if (!parseVersion(required?.version))
+    return { fresh: false, reason: "The required CLI version is unknown" };
+  const order = compareVersions(running.version, required.version);
+  if (order > 0) return { fresh: true, reason: "The running CLI is newer" };
+  if (order < 0) return { fresh: false, reason: OLDER_VERSION };
   if (
     required.revision &&
     running.revision &&
@@ -441,7 +454,7 @@ async function packagedStaleness(checkout, git, running, required) {
     required,
   });
   if (!fresh) return reason;
-  if (parseVersion(running.version).join() !== parseVersion(required.version)?.join()) return null;
+  if (compareVersions(running.version, required.version) !== 0) return null;
   if (!FULL_SHA.test(running.revision || "")) return UNIDENTIFIED_REVISION;
   return (await containsRevision(checkout, git, running.revision, required.revision))
     ? null
