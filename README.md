@@ -74,6 +74,8 @@ Replace `OWNER/REPOSITORY` with your target. Choose a reviewed GRAIT commit and 
 
 The preview leaves the application checkout untouched. Follow the guide to apply as a repository administrator, open a configuration PR, and activate after human merge and successful CI. [Installation and activation](docs/installation.md#guided-configuration)
 
+See the [changelog](docs/changelog.md) for what changes in each release and whether you need to take action when upgrading.
+
 ## What you get
 
 | Component                                                 | Purpose                                                                                                |

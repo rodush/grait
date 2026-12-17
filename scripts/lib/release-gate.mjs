@@ -10,6 +10,7 @@ import { command, withoutCredentials } from "./setup-process.mjs";
 import { generateHarnessFiles } from "./harnesses.mjs";
 import { repositoryCloneUrl } from "./naming.mjs";
 import { compareVersions, minimumCliVersionProblem } from "./freshness.mjs";
+import { CHANGELOG_FILE, changelogFailures } from "./changelog.mjs";
 import {
   GITHUB_URL,
   MIN_CLI_VERSION_FIELD,
@@ -126,6 +127,32 @@ async function fetchDefaultBranch(repository, origin, root) {
 }
 
 /**
+ * Reads the origin URL of a checkout.
+ * @param {string} root - Checkout directory.
+ * @returns {Promise<string|null>} Origin URL, or null when there is no origin.
+ */
+async function originUrl(root) {
+  const remote = await git(["remote", "get-url", "origin"], { cwd: root, allowFailure: true });
+  return remote.code === 0 ? remote.stdout.trim() : null;
+}
+
+/**
+ * Reads the package version on the source default branch, from the same remotes as the gate.
+ * @param {string} root - Candidate checkout.
+ * @returns {Promise<string>} Package version on the default branch.
+ */
+export async function defaultBranchVersion(root) {
+  const repository = await mkdtemp(join(tmpdir(), TEMPORARY_PREFIX));
+  try {
+    await fetchDefaultBranch(repository, await originUrl(root), root);
+    const tip = await git(["show", `${FETCHED_REF}:${MANIFEST_FILE}`], { cwd: repository });
+    return JSON.parse(tip.stdout).version;
+  } finally {
+    await rm(repository, { recursive: true, force: true });
+  }
+}
+
+/**
  * Finds the commit in which the default branch first had a package version.
  * @param {string} repository - Repository with the fetched default branch.
  * @param {string} version - Package version to find.
@@ -229,13 +256,13 @@ async function isSourceRepository(root, origin) {
 /**
  * Checks that a candidate GRAIT source checkout bumps its package version whenever its CLI
  * bundle or shipped agent instructions differ from the release of that version, and that it
- * declares a valid minimum compatible CLI version no higher than its own version.
+ * declares a valid minimum compatible CLI version no higher than its own version. Also checks
+ * that the changelog has one entry per version and an entry exactly for a version bump.
  * @param {string} root - Candidate checkout.
  * @returns {Promise<string[]>} Failure messages; empty when the check passes or does not apply.
  */
 export async function releaseGateFailures(root) {
-  const remote = await git(["remote", "get-url", "origin"], { cwd: root, allowFailure: true });
-  const origin = remote.code === 0 ? remote.stdout.trim() : null;
+  const origin = await originUrl(root);
   if (!(await isSourceRepository(root, origin))) return [];
   const manifest = await readJson(root, MANIFEST_FILE);
 
@@ -264,17 +291,28 @@ export async function releaseGateFailures(root) {
       return [
         `Package version ${manifest.version} is not higher than ${current} on ${SOURCE_DEFAULT_BRANCH}. Bump the package version above ${current} in ${MANIFEST_FILE} and ${LOCKFILE}; see docs/grait-development.md`,
       ];
+    const mainChangelog = await git(["show", `${FETCHED_REF}:${CHANGELOG_FILE}`], {
+      cwd: repository,
+      allowFailure: true,
+    });
+    const failures = changelogFailures({
+      changelog: (await readOptional(root, CHANGELOG_FILE)) ?? "",
+      mainChangelog: mainChangelog.code === 0 ? mainChangelog.stdout : "",
+      version: manifest.version,
+      bumped: manifest.version !== current,
+    });
     const commit = await findReleaseCommit(repository, manifest.version);
-    if (!commit) return [];
+    if (!commit) return failures;
     await git([`--work-tree=${release}`, "checkout", "--force", commit, "--", "."], {
       cwd: repository,
     });
     const changed = await changedArtifacts(root, release, candidate);
     return changed.length
       ? [
+          ...failures,
           `Shipped GRAIT artifacts differ from release ${manifest.version} (${SOURCE_DEFAULT_BRANCH} commit ${commit}):\n${changed.map((path) => `  - ${path}`).join("\n")}\nBump the package version from ${manifest.version} in ${MANIFEST_FILE} and ${LOCKFILE}; see docs/grait-development.md`,
         ]
-      : [];
+      : failures;
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
