@@ -55,6 +55,9 @@ export const READ_ONLY_COMMANDS = new Set([
 ]);
 
 const UNSHALLOW = "--unshallow";
+const OLDER_VERSION = "The running CLI is older";
+const UNIDENTIFIED_REVISION = "The running CLI has no source revision";
+const UNRELEASED_REVISION = `The running CLI revision is not in the history of ${SOURCE_DEFAULT_BRANCH}`;
 
 const SOURCE_ORIGIN = new RegExp(
   `^(?:https://github\\.com/|(?:ssh://)?git@github\\.com[:/])${SOURCE_REPOSITORY}(?:\\.git)?/?$`,
@@ -75,6 +78,20 @@ function parseVersion(version) {
 }
 
 /**
+ * Compares two versions by their numeric major, minor, and patch components.
+ * @param {*} left - First version string.
+ * @param {*} right - Second version string.
+ * @returns {number|null} Positive when left is higher, negative when lower, zero when the
+ *   components are equal, or null when either is unparseable.
+ */
+export function compareVersions(left, right) {
+  const [have, need] = [left, right].map(parseVersion);
+  if (!have || !need) return null;
+  const index = have.findIndex((part, position) => part !== need[position]);
+  return index < 0 ? 0 : Math.sign(have[index] - need[index]);
+}
+
+/**
  * Formats a version and optional revision for diagnostics.
  * @param {{version?: string, revision?: string}} cli - CLI identity.
  * @returns {string} Human-readable identity.
@@ -89,14 +106,13 @@ function describeCli({ version, revision }) {
  * @returns {{fresh: boolean, reason: string}} Freshness decision with its reason.
  */
 export function assessCliFreshness({ running, required, containsRequired = false }) {
-  const have = parseVersion(running?.version);
-  const need = parseVersion(required?.version);
-  if (!have) return { fresh: false, reason: "The running CLI version is unknown" };
-  if (!need) return { fresh: false, reason: "The required CLI version is unknown" };
-  for (let index = 0; index < have.length; index++) {
-    if (have[index] > need[index]) return { fresh: true, reason: "The running CLI is newer" };
-    if (have[index] < need[index]) return { fresh: false, reason: "The running CLI is older" };
-  }
+  if (!parseVersion(running?.version))
+    return { fresh: false, reason: "The running CLI version is unknown" };
+  if (!parseVersion(required?.version))
+    return { fresh: false, reason: "The required CLI version is unknown" };
+  const order = compareVersions(running.version, required.version);
+  if (order > 0) return { fresh: true, reason: "The running CLI is newer" };
+  if (order < 0) return { fresh: false, reason: OLDER_VERSION };
   if (
     required.revision &&
     running.revision &&
@@ -119,7 +135,15 @@ export function assessCliFreshness({ running, required, containsRequired = false
  */
 export function enforceCliFreshness({ command, running, required, instead, containsRequired }) {
   const { fresh, reason } = assessCliFreshness({ running, required, containsRequired });
-  if (fresh) return {};
+  return fresh ? {} : rejectStaleCli({ command, reason, running, required, instead });
+}
+
+/**
+ * Refuses a state-changing command or builds the warning for a read-only one.
+ * @param {object} options - Command, reason, CLI identities, and remedy text.
+ * @returns {{warning: string}} The warning for a read-only command.
+ */
+function rejectStaleCli({ command, reason, running, required, instead }) {
   const message = `${reason}: running ${describeCli(running)}, required ${describeCli(required)}. Run ${instead}`;
   if (STATE_CHANGING_COMMANDS.has(command))
     throw new Error(`Refusing grait ${command} with an outdated CLI. ${message}`);
@@ -386,26 +410,22 @@ async function pinnedRemedy(root, pin) {
  */
 function sourceRemedy(commandName) {
   const [cli, task] = commandName.split(" ");
-  if (bundledRuntime) return `npm run ${cli} -- from an up-to-date ${SOURCE_REPOSITORY} checkout`;
   return `node <up-to-date-checkout>/scripts/${cli}.mjs ${task} ... from the issue worktree (or the checkout the command targets), where <up-to-date-checkout> is a separate checkout that contains the remote ${SOURCE_DEFAULT_BRANCH} tip (update it with git pull --ff-only origin ${SOURCE_DEFAULT_BRANCH}). Leave the HEAD of a claimed story branch unchanged`;
 }
 
 /**
- * Checks whether the running revision contains the required revision. A shallow checkout
- * may lack the history that links them, so it is deepened from the source repository
- * before the check is repeated.
- * @param {string} directory - Checkout holding both commits.
+ * Checks whether one revision contains another. A shallow checkout may lack the history that
+ * links them, so it is deepened from the source repository before the check is repeated.
+ * @param {string} directory - Checkout for Git reads.
  * @param {function} git - Git runner.
- * @param {{revision?: string}} running - Running CLI.
- * @param {{revision: string}} required - Required CLI.
+ * @param {string} ancestor - Revision that must be contained.
+ * @param {string} descendant - Revision that must contain it.
  * @returns {Promise<boolean>} True only when ancestry is proven.
  */
-async function containsRevision(directory, git, running, required) {
-  if (!running.revision || running.revision === required.revision) return false;
+async function containsRevision(directory, git, ancestor, descendant) {
   const run = runGit(directory, git);
   const isAncestor = async () =>
-    (await run(["merge-base", "--is-ancestor", required.revision, running.revision], true)).code ===
-    0;
+    (await run(["merge-base", "--is-ancestor", ancestor, descendant], true)).code === 0;
   if (await isAncestor()) return true;
   const shallow = await run(["rev-parse", "--is-shallow-repository"], true);
   if (shallow.code !== 0 || shallow.stdout.trim() !== "true") return false;
@@ -417,6 +437,66 @@ async function containsRevision(directory, git, running, required) {
     fetchOptions: [UNSHALLOW],
   });
   return isAncestor();
+}
+
+/**
+ * Explains why a packaged CLI is stale against the source default branch. At the same
+ * version, the CLI is current when the default branch contains its source revision.
+ * @param {string} checkout - GRAIT source checkout for Git reads.
+ * @param {function} git - Git runner.
+ * @param {{version?: string, revision?: string}} running - Running CLI.
+ * @param {{version: string, revision: string}} required - Default-branch identity.
+ * @returns {Promise<string|null>} The reason, or null when the CLI is current.
+ */
+async function packagedStaleness(checkout, git, running, required) {
+  const { fresh, reason } = assessCliFreshness({
+    running: { version: running.version },
+    required,
+  });
+  if (!fresh) return reason;
+  if (compareVersions(running.version, required.version) !== 0) return null;
+  if (!FULL_SHA.test(running.revision || "")) return UNIDENTIFIED_REVISION;
+  return (await containsRevision(checkout, git, running.revision, required.revision))
+    ? null
+    : UNRELEASED_REVISION;
+}
+
+/**
+ * Warns that freshness could not be verified for a read-only command, and rethrows otherwise.
+ * @param {string} commandName - Command such as `github push`.
+ * @param {Error} error - Verification failure.
+ * @returns {void}
+ */
+function warnUnverified(commandName, error) {
+  if (!READ_ONLY_COMMANDS.has(commandName)) throw error;
+  console.error(`Warning: cannot verify CLI freshness for grait ${commandName}: ${error.message}`);
+}
+
+/**
+ * Gates a packaged CLI without an installation pin in the GRAIT source repository.
+ * @param {string} commandName - Command such as `github push`.
+ * @param {string} checkout - GRAIT source checkout for Git reads.
+ * @param {function} git - Git runner.
+ * @param {{version: string, revision: string}} required - Default-branch identity.
+ * @returns {Promise<void>} Throws for stale state-changing commands; warns for read-only ones.
+ */
+async function gatePackagedCli(commandName, checkout, git, required) {
+  const running = await runningCli(git);
+  let reason;
+  try {
+    reason = await packagedStaleness(checkout, git, running, required);
+  } catch (error) {
+    return warnUnverified(commandName, error);
+  }
+  if (!reason) return;
+  const { warning } = rejectStaleCli({
+    command: commandName,
+    reason,
+    running,
+    required,
+    instead: `npm install --global --ignore-scripts ${PACKAGE_NAME}@${required.version}`,
+  });
+  console.error(warning);
 }
 
 /**
@@ -442,12 +522,9 @@ export async function gateCliFreshness(commandName, { root = process.cwd(), git 
         git,
       });
     } catch (error) {
-      if (!READ_ONLY_COMMANDS.has(commandName)) throw error;
-      console.error(
-        `Warning: cannot verify CLI freshness for grait ${commandName}: ${error.message}`,
-      );
-      return;
+      return warnUnverified(commandName, error);
     }
+    if (bundledRuntime) return gatePackagedCli(commandName, checkout, git, required);
     identity = { required, checkout, instead: sourceRemedy(commandName) };
   }
   const running = await runningCli(git);
@@ -455,15 +532,18 @@ export async function gateCliFreshness(commandName, { root = process.cwd(), git 
   // Only a same-version revision mismatch depends on ancestry; other outcomes need no history.
   if (
     identity.checkout &&
+    running.revision &&
     assessCliFreshness({ running, required: identity.required }).reason === REVISION_DIFFERS
   ) {
     try {
-      containsRequired = await containsRevision(identity.checkout, git, running, identity.required);
-    } catch (error) {
-      if (!READ_ONLY_COMMANDS.has(commandName)) throw error;
-      console.error(
-        `Warning: cannot verify CLI freshness for grait ${commandName}: ${error.message}`,
+      containsRequired = await containsRevision(
+        identity.checkout,
+        git,
+        identity.required.revision,
+        running.revision,
       );
+    } catch (error) {
+      warnUnverified(commandName, error);
     }
   }
   const { warning } = enforceCliFreshness({

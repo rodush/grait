@@ -62,6 +62,15 @@ The package allows the built CLI and license. npm also adds the manifest and REA
 
 Release a new package version in the same PR whenever a change affects the shipped CLI, its public behavior, or the artifacts it installs. Check which templates and policies the bundle ships or uses to generate installed files. Source-only work, such as tests or development guidance that leaves the distribution and installed artifacts unchanged, uses **No release needed** with a reason.
 
+The installed `grait` passes the [freshness gate](operations.md) in this repository while its version matches `main`, so the same version must mean the same GRAIT behavior. `npm run check`, which both required CI checks run, enforces this. It fetches `main` without credentials, finds the commit where `main` first had the candidate's package version, and fails when any of the following differs from that commit:
+
+- the built `dist/cli.mjs`, or the locked version of a package compiled into it
+- `automation/policy/shared.md`
+- `automation/skills/` or `automation/agents.json`
+- the generated harness adapters, including changes caused only by role profiles in `workflow.config.json`
+
+There is no opt-out. Behavior changes are usually minor bumps, and behavior-preserving changes such as refactors are at least a patch. Docs-only chores that change none of the above pass without a bump. A version that differs from the one on `main` must be higher in numeric major.minor.patch, so a lower version or a prerelease of the current version fails. The check applies to `rodush/grait`, identified by `GITHUB_REPOSITORY` in Actions and by the `origin` remote locally; without either, by `controllerRepository` and the package name. The check needs network access to `rodush/grait` or to an `origin` with the full `main` history.
+
 The primary contributor chooses the version and explains the bump in the PR’s **Package release** section. When a PR contains several changes, choose the bump for the most significant change.
 
 | Bump  | When to use it                                                                                                                                                                              |

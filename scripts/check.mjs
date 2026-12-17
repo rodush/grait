@@ -4,6 +4,7 @@ import { parse } from "yaml";
 import { parse as parseToml } from "smol-toml";
 import { conventionalTitle, validateConfig } from "./lib/policy.mjs";
 import { renderCodexConfig } from "./lib/harnesses.mjs";
+import { releaseGateFailures } from "./lib/release-gate.mjs";
 import { REPOSITORY_FILES, WORKFLOW_CONFIG_FILE } from "./lib/constants.mjs";
 
 const failures = [];
@@ -119,6 +120,7 @@ if (eventPath && process.env.GITHUB_EVENT_NAME === "pull_request") {
 }
 if (config.controllerRepository)
   assert(config.humanOperators.length > 0, "Configured repositories require human operators");
+failures.push(...(await releaseGateFailures(process.cwd())));
 if (failures.length) {
   console.error(failures.join("\n"));
   process.exitCode = 1;
