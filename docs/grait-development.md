@@ -101,6 +101,7 @@ Read the numbers with these limits in mind:
 - Node processes spawned by the tests are included when they inherit `NODE_V8_COVERAGE` and load files from this checkout's `scripts/`. Scripts copied into a temporary directory are not.
 - Execution of the bundled `dist/cli.mjs` is not attributed to `scripts/`, so behavior exercised only through the bundle counts as uncovered or is missing from the report.
 - A file under `scripts/` that no test loads is absent from the report and from the totals. Deleting the only tests that load a poorly covered file can therefore raise the totals.
+- The numbers can vary between runs of the same commit. Two runs on Node.js 24.22.1 differed by 0.02 points in total lines, 0.07 in total branches, and 0 in functions. The only file that changed was `scripts/lib/setup-state.mjs` (0.34 points in lines, 1.18 in branches), where the malformed-checkpoint error in `acquire()` was reported as covered once although no test reaches it. Node merges V8 block ranges from the separate test processes imprecisely and can report unexecuted lines as covered. What made the merge differ between these two runs was not isolated. Confirm a small change with a focused test before treating it as a gain or regression.
 
 ### Compare a branch against its base
 
