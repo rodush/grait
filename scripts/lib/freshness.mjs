@@ -7,6 +7,7 @@ import {
   GITHUB_COMMANDS,
   INSTALLATION_FILE,
   INSTALLER_WORKFLOW_PATH,
+  MIN_CLI_VERSION_FIELD,
   NO_CREDENTIAL_HELPERS,
   ORCHESTRATOR_COMMANDS,
   PACKAGE_NAME,
@@ -55,6 +56,9 @@ export const READ_ONLY_COMMANDS = new Set([
 ]);
 
 const UNSHALLOW = "--unshallow";
+/** Tarball written by the printed registry-free installation commands, relative to the checkout. */
+const LOCAL_TARBALL = "dist/grait.tgz";
+const STRICT_VERSION = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 const OLDER_VERSION = "The running CLI is older";
 const UNIDENTIFIED_REVISION = "The running CLI has no source revision";
 const UNRELEASED_REVISION = `The running CLI revision is not in the history of ${SOURCE_DEFAULT_BRANCH}`;
@@ -89,6 +93,24 @@ export function compareVersions(left, right) {
   if (!have || !need) return null;
   const index = have.findIndex((part, position) => part !== need[position]);
   return index < 0 ? 0 : Math.sign(have[index] - need[index]);
+}
+
+/**
+ * Validates a declared minimum compatible CLI version. Only a plain `X.Y.Z` string is accepted.
+ * @param {*} minimum - Declared value of the minimum field.
+ * @param {string} ceiling - Package version that the minimum must not exceed.
+ * @returns {string|null} What is wrong with the minimum, or null when it is valid.
+ */
+export function minimumCliVersionProblem(minimum, ceiling) {
+  if (minimum === undefined) return `${MIN_CLI_VERSION_FIELD} is missing`;
+  if (typeof minimum !== "string" || !STRICT_VERSION.test(minimum))
+    return `${MIN_CLI_VERSION_FIELD} must be a version of the form X.Y.Z, found ${JSON.stringify(minimum)}`;
+  const order = compareVersions(minimum, ceiling);
+  if (order === null)
+    return `${MIN_CLI_VERSION_FIELD} ${minimum} cannot be compared with the package version ${JSON.stringify(ceiling)}`;
+  return order > 0
+    ? `${MIN_CLI_VERSION_FIELD} ${minimum} is above the package version ${ceiling}`
+    : null;
 }
 
 /**
@@ -145,10 +167,21 @@ export function enforceCliFreshness({ command, running, required, instead, conta
  */
 function rejectStaleCli({ command, reason, running, required, instead }) {
   const message = `${reason}: running ${describeCli(running)}, required ${describeCli(required)}. Run ${instead}`;
-  if (STATE_CHANGING_COMMANDS.has(command))
-    throw new Error(`Refusing grait ${command} with an outdated CLI. ${message}`);
-  if (READ_ONLY_COMMANDS.has(command))
-    return { warning: `Warning: grait ${command} is using an outdated CLI. ${message}` };
+  return rejectCommand(command, {
+    refusal: `with an outdated CLI. ${message}`,
+    warning: `is using an outdated CLI. ${message}`,
+  });
+}
+
+/**
+ * Throws for a state-changing command and returns the warning for a read-only one.
+ * @param {string} command - Command such as `orchestrator claim`.
+ * @param {{refusal: string, warning: string}} messages - Message text following the command name.
+ * @returns {{warning: string}} The warning for a read-only command.
+ */
+function rejectCommand(command, { refusal, warning }) {
+  if (STATE_CHANGING_COMMANDS.has(command)) throw new Error(`Refusing grait ${command} ${refusal}`);
+  if (READ_ONLY_COMMANDS.has(command)) return { warning: `Warning: grait ${command} ${warning}` };
   throw new Error(`Unknown command for CLI freshness: ${command}`);
 }
 
@@ -230,14 +263,16 @@ async function fetchRemoteTip({ root, git, repo, defaultBranch, token }) {
 /**
  * Reads the trusted CLI identity from the remote default branch of a public repository.
  * @param {object} options - Checkout, repository, and Git runner.
- * @returns {Promise<{version: string, revision: string}>} Package version and tip SHA.
+ * @returns {Promise<{version: string, revision: string, minimum?: *}>} Package version, tip SHA,
+ *   and the unvalidated minimum compatible CLI version when the manifest declares one.
  */
 export async function trustedDefaultBranchCli({ root, repo, defaultBranch, git }) {
   const revision = await fetchRemoteTip({ root, git, repo, defaultBranch });
   const manifest = JSON.parse(
     (await runGit(root, git)(["show", `${revision}:package.json`])).stdout,
   );
-  return { version: manifest.version, revision };
+  const minimum = manifest[MIN_CLI_VERSION_FIELD];
+  return { version: manifest.version, revision, ...(minimum !== undefined && { minimum }) };
 }
 
 /**
@@ -440,25 +475,42 @@ async function containsRevision(directory, git, ancestor, descendant) {
 }
 
 /**
- * Explains why a packaged CLI is stale against the source default branch. At the same
- * version, the CLI is current when the default branch contains its source revision.
+ * Explains why a packaged CLI is stale against the source default branch. From the minimum
+ * compatible version up to the version on the default branch, the CLI is current when that
+ * branch contains its source revision. A newer version is current.
  * @param {string} checkout - GRAIT source checkout for Git reads.
  * @param {function} git - Git runner.
  * @param {{version?: string, revision?: string}} running - Running CLI.
- * @param {{version: string, revision: string}} required - Default-branch identity.
+ * @param {{version: string, revision: string, minimum: string}} required - Default-branch identity with a valid minimum.
  * @returns {Promise<string|null>} The reason, or null when the CLI is current.
  */
 async function packagedStaleness(checkout, git, running, required) {
-  const { fresh, reason } = assessCliFreshness({
+  const againstMinimum = assessCliFreshness({
     running: { version: running.version },
-    required,
+    required: { version: required.minimum },
   });
-  if (!fresh) return reason;
-  if (compareVersions(running.version, required.version) !== 0) return null;
+  if (!againstMinimum.fresh) return againstMinimum.reason;
+  if (compareVersions(running.version, required.version) > 0) return null;
   if (!FULL_SHA.test(running.revision || "")) return UNIDENTIFIED_REVISION;
   return (await containsRevision(checkout, git, running.revision, required.revision))
     ? null
     : UNRELEASED_REVISION;
+}
+
+/**
+ * Builds the update commands for a packaged CLI: the registry release of the minimum, and a
+ * build from the default branch for the time that release is not published yet.
+ * @param {{revision: string, minimum: string}} required - Default-branch identity with a valid minimum.
+ * @returns {string} Remedy text.
+ */
+function packagedRemedy({ revision, minimum }) {
+  const install = "npm install --global --ignore-scripts";
+  return `${install} ${PACKAGE_NAME}@${minimum}
+If npm does not have ${minimum} yet, build and install ${SOURCE_DEFAULT_BRANCH} instead. From a clean checkout of ${SOURCE_REPOSITORY} at the ${SOURCE_DEFAULT_BRANCH} tip ${revision}, run:
+  npm ci
+  npm run bundle
+  node scripts/pack-package.mjs --revision=${revision} --output=${LOCAL_TARBALL}
+  ${install} ./${LOCAL_TARBALL}`;
 }
 
 /**
@@ -473,14 +525,24 @@ function warnUnverified(commandName, error) {
 }
 
 /**
- * Gates a packaged CLI without an installation pin in the GRAIT source repository.
+ * Gates a packaged CLI without an installation pin in the GRAIT source repository. An invalid
+ * minimum on the default branch fails closed for every running version, including a newer one.
  * @param {string} commandName - Command such as `github push`.
  * @param {string} checkout - GRAIT source checkout for Git reads.
  * @param {function} git - Git runner.
- * @param {{version: string, revision: string}} required - Default-branch identity.
+ * @param {{version: string, revision: string, minimum?: *}} required - Default-branch identity.
  * @returns {Promise<void>} Throws for stale state-changing commands; warns for read-only ones.
  */
 async function gatePackagedCli(commandName, checkout, git, required) {
+  const problem = minimumCliVersionProblem(required.minimum, required.version);
+  if (problem) {
+    const message = `the minimum compatible CLI version on ${SOURCE_DEFAULT_BRANCH} (${required.revision}) is invalid: ${problem}. Updating the CLI does not help; fix ${MIN_CLI_VERSION_FIELD} in package.json on ${SOURCE_DEFAULT_BRANCH}. To publish that fix, run ${sourceRemedy(commandName)}`;
+    const { warning } = rejectCommand(commandName, {
+      refusal: `because ${message}`,
+      warning: `cannot verify CLI freshness: ${message}`,
+    });
+    return console.error(warning);
+  }
   const running = await runningCli(git);
   let reason;
   try {
@@ -489,12 +551,10 @@ async function gatePackagedCli(commandName, checkout, git, required) {
     return warnUnverified(commandName, error);
   }
   if (!reason) return;
-  const { warning } = rejectStaleCli({
-    command: commandName,
-    reason,
-    running,
-    required,
-    instead: `npm install --global --ignore-scripts ${PACKAGE_NAME}@${required.version}`,
+  const message = `${reason}: running ${describeCli(running)}, required ${required.minimum} or newer from ${SOURCE_DEFAULT_BRANCH} (${describeCli(required)}). Run ${packagedRemedy(required)}`;
+  const { warning } = rejectCommand(commandName, {
+    refusal: `with an outdated CLI. ${message}`,
+    warning: `is using an outdated CLI. ${message}`,
   });
   console.error(warning);
 }

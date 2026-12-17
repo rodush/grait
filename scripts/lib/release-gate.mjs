@@ -1,6 +1,7 @@
 /**
- * Release gate for the GRAIT source repository. The installed CLI passes the freshness gate
- * whenever its version matches `main`, so shipped behavior may only change with a new version.
+ * Release gate for the GRAIT source repository. Installed CLIs are identified by their version
+ * in the freshness gate, so shipped behavior may only change with a new version, and the
+ * declared minimum compatible CLI version must be one that `main` can satisfy.
  */
 import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -8,9 +9,10 @@ import { basename, join, relative } from "node:path";
 import { command, withoutCredentials } from "./setup-process.mjs";
 import { generateHarnessFiles } from "./harnesses.mjs";
 import { repositoryCloneUrl } from "./naming.mjs";
-import { compareVersions } from "./freshness.mjs";
+import { compareVersions, minimumCliVersionProblem } from "./freshness.mjs";
 import {
   GITHUB_URL,
+  MIN_CLI_VERSION_FIELD,
   NO_CREDENTIAL_HELPERS,
   PACKAGE_ENTRY,
   PACKAGE_NAME,
@@ -226,7 +228,8 @@ async function isSourceRepository(root, origin) {
 
 /**
  * Checks that a candidate GRAIT source checkout bumps its package version whenever its CLI
- * bundle or shipped agent instructions differ from the release of that version.
+ * bundle or shipped agent instructions differ from the release of that version, and that it
+ * declares a valid minimum compatible CLI version no higher than its own version.
  * @param {string} root - Candidate checkout.
  * @returns {Promise<string[]>} Failure messages; empty when the check passes or does not apply.
  */
@@ -235,6 +238,12 @@ export async function releaseGateFailures(root) {
   const origin = remote.code === 0 ? remote.stdout.trim() : null;
   if (!(await isSourceRepository(root, origin))) return [];
   const manifest = await readJson(root, MANIFEST_FILE);
+
+  const problem = minimumCliVersionProblem(manifest[MIN_CLI_VERSION_FIELD], manifest.version);
+  if (problem)
+    return [
+      `Invalid minimum compatible CLI version: ${problem}. Set ${MIN_CLI_VERSION_FIELD} in ${MANIFEST_FILE}; see docs/grait-development.md`,
+    ];
 
   const lockedVersion = (await readJson(root, LOCKFILE)).version;
   if (lockedVersion !== manifest.version)

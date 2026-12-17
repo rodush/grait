@@ -210,7 +210,8 @@ test("the trusted default-branch CLI is read from the remote without credentials
     defaultBranch: "main",
     git: localRemote(root, remote),
   });
-  assert.deepEqual(required, { version: "0.12.0", revision: tip });
+  assert.equal(required.version, "0.12.0");
+  assert.equal(required.revision, tip);
 });
 
 async function branchFixture(t) {
@@ -435,7 +436,8 @@ test("an unknown running revision does not excuse an older version or a known re
 });
 
 const sourceVersion = JSON.parse(await readFile(join(sourceRoot, "package.json"), "utf8")).version;
-const sourceManifest = (version) => JSON.stringify({ type: "module", version });
+const sourceManifest = (version, extra = {}) =>
+  JSON.stringify({ type: "module", version, ...extra });
 
 /**
  * Creates a rodush/grait-like remote and a checkout of it that runs its own copied scripts.
@@ -782,7 +784,11 @@ async function packagedGate(t, targetRepository) {
   await mkdir(remote);
   await mkdir(root);
   await initRepository(remote);
-  await commitFile(remote, "package.json", sourceManifest("99.0.0"));
+  await commitFile(
+    remote,
+    "package.json",
+    sourceManifest("99.0.0", { graitMinCliVersion: "99.0.0" }),
+  );
   await initRepository(root);
   await commitFile(
     root,

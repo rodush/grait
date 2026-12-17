@@ -15,6 +15,9 @@ export const SOURCE_REPOSITORY = "rodush/grait";
 /** Default branch of the GRAIT source repository. */
 export const SOURCE_DEFAULT_BRANCH = "main";
 
+/** Field of the source `package.json` that declares the oldest CLI allowed to run in that repository. */
+export const MIN_CLI_VERSION_FIELD = "graitMinCliVersion";
+
 /** Package name that both registries publish GRAIT under. */
 export const PACKAGE_NAME = "@rodush/grait";
 

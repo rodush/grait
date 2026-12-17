@@ -174,3 +174,20 @@ test("configured worker capacity drives Codex generation without changing other 
     await assert.rejects(generateHarnessFiles(temporary), /one to five concurrent local workers/);
   }
 });
+
+test("skills seeded into adopting repositories carry no GRAIT-only CLI version rule", async () => {
+  const sourceOnlyRule =
+    /graitMinCliVersion|rodush\/grait|minimum compatible CLI|older (`grait` )?CLI/i;
+  const offending = [];
+  for (const directory of [
+    "automation/skills",
+    ".agents/skills",
+    ".claude/skills",
+    ".github/skills",
+  ])
+    for (const { skill } of definitions) {
+      const path = `${directory}/${skill}/SKILL.md`;
+      if (sourceOnlyRule.test(await readFile(join(root, path), "utf8"))) offending.push(path);
+    }
+  assert.deepEqual(offending, []);
+});
