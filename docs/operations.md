@@ -159,15 +159,7 @@ Run the coordinator from current code on an up-to-date default branch. State-cha
 - Source scripts from a checkout with a `rodush/grait` `origin` (unless the target's `workflow.config.json` names another `controllerRepository`) compare with the remote `main` `package.json` and tip. At the same version, a `HEAD` that equals or contains the tip is current, including a story branch ahead of `main`. In a shallow checkout, such as CI's, when the ancestry cannot be proven locally, the gate deepens the checkout with a credential-free `git fetch --unshallow` from the source repository URL and checks again. Only this same-version check deepens history; a newer or older version is decided without it. If the deepening fetch fails, state-changing commands refuse, and read-only commands warn that freshness could not be verified and continue.
 - A packaged or global `grait` without a pin is checked against the remote `main` when the target checkout's `workflow.config.json` names `rodush/grait` and its `origin` is that repository. A newer version is current and an older one is stale. At the same version, the CLI is current when `main` contains its source revision, so a published release keeps working after merges that need no release. A build from a branch or fork, or one without a source revision, is stale. The target checkout's `HEAD` does not take part. Shallow checkouts are deepened the same way as for source scripts. The refusal or warning prints the update command, `npm install --global --ignore-scripts @rodush/grait@<main's version>`. [Required CI](grait-development.md#decide-and-prepare-a-package-release) keeps the same version equivalent to the same shipped behavior. Other unpinned repositories are not gated.
 
-Source scripts from a claimed story branch are refused once `main` moves past it without a version bump. Prefer the installed `grait`. Keep the story `HEAD` as it is: merging or rebasing onto `main` changes the handoff diff and moves `HEAD` off recorded Green. Run the script from a separate checkout that contains the `main` tip, with the issue worktree as the working directory:
-
-```sh
-cd /path/to/issue-worktree
-node /path/to/up-to-date-checkout/scripts/orchestrator.mjs verify --issue 123 --phase green
-node /path/to/up-to-date-checkout/scripts/github.mjs push --issue 123
-```
-
-The same form applies to `handoff`, `next`, `review`, and `github pr`. `npm run` from the other checkout would use that checkout as the working directory.
+Run workflow commands, including those for a claimed story branch, with a current installed `grait`; see [CLI entry points](grait-development.md#cli-entry-points). Keep the story `HEAD` as it is: merging or rebasing onto `main` changes the handoff diff and moves `HEAD` off recorded Green.
 
 The running revision is the package manifest's `graitSourceRevision` for a packaged CLI, or the checkout's `HEAD` for source runs; an unknown running revision at the required version is current, except for a packaged CLI without a pin in `rodush/grait`. The public `main` lookup disables credential helpers.
 

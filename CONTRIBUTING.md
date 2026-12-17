@@ -6,7 +6,7 @@ Read [AGENTS.md](AGENTS.md), the [coding guidelines](docs/coding-guidelines.md),
 
 All implementation starts with an issue in the GitHub Project. A Ready issue must describe the outcome, acceptance criteria, validation, and dependencies without unresolved ambiguity. The local orchestrator serializes claims on its designated host; do not move an issue into In Progress yourself. All agents run in the user's harness.
 
-Use `npm run orchestrator -- claim --issue 123` to request a claim. Wait for its accepted state before starting. Use one orchestrator host per Project.
+Use `grait orchestrator claim --issue 123` to request a claim. Wait for its accepted state before starting. Use one orchestrator host per Project.
 
 ## Make a change
 

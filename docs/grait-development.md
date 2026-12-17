@@ -28,6 +28,38 @@ Each source validation job installs locked dependencies, builds the CLI once, an
 
 The installed GRAIT workflow uses one validation command after checkout and runtime setup. Application CI remains configured in the adopting repository.
 
+## CLI entry points
+
+The installed `grait` CLI is the single entry point for orchestrator and GitHub publisher commands, both in `rodush/grait` and in repositories that adopt GRAIT: `grait orchestrator <cmd>` and `grait github <cmd>`. Run commands that act on an issue branch, such as `verify`, `handoff`, `next`, `github push`, and `github pr`, from the issue worktree. Run queue and review commands from the coordinator checkout.
+
+### Install or update `grait`
+
+An adopting repository installs the release it pins; see [installation](installation.md#choose-and-run-a-pinned-cli). On a fresh clone of `rodush/grait` without a `grait`, install the version that `main` declares in its `package.json`. Name the version explicitly, because the npm `latest` tag can lag the newest release:
+
+```sh
+git fetch origin main
+GRAIT_VERSION=$(git show origin/main:package.json | node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).version')
+npm install --global --ignore-scripts @rodush/grait@$GRAIT_VERSION
+grait --version
+```
+
+If `grait` is refused as stale, run the same commands again to update it; see the [freshness gate](operations.md#resume-review-after-a-push). If npm does not have that version yet, wait for its publication to finish or use [GitHub Packages](installation.md#install-from-github-packages).
+
+### Trying out branch code
+
+In a `rodush/grait` checkout, `npm run` executes the checked-out branch's scripts. In an issue worktree that is unreviewed code, so use this form only to try out a change, without credentials. Never use it for workflow steps such as claims, verification, pushes, PR creation, or review publication.
+
+```sh
+# cli-form: exception
+npm run orchestrator -- --help
+# cli-form: exception
+npm run github -- --help
+```
+
+<!-- cli-form: exception -->
+
+`npm run check` fails on an `npm run orchestrator` or `npm run github` command in `docs/` or `automation/` Markdown, `AGENTS.md`, `CONTRIBUTING.md`, or a generated role definition, naming the file and line. Mark an intentional exception with `cli-form: exception` on the same line or the line before it, as an HTML comment in prose or a `#` comment in shell blocks.
+
 ## Runtime and commands
 
 GRAIT tooling uses Node.js 24 and the npm version recorded in its tooling `package.json`. This runtime supports the automation; the application may use any language. `.npmrc` keeps dependency install scripts disabled and requires package maturity.
