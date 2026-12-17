@@ -9,6 +9,12 @@ import test from "node:test";
 const repositoryRoot = fileURLToPath(new URL("..", import.meta.url));
 const cliFormModule = new URL("../scripts/lib/cli-form.mjs", import.meta.url);
 const exceptionMarker = "<!-- cli-form: exception -->";
+const checkFixturePath = "docs/cli-form-fixture.md";
+const sharedDirectories = ["docs", "automation"];
+const sharedRootFiles = ["AGENTS.md", "CONTRIBUTING.md"];
+const npmCommand = /npm run (?:orchestrator|github)\b/;
+const credentialedNpmCommand =
+  /npm run (?:github -- (?:push|pr)|orchestrator -- (?:claim|ready|ready-pr|review|resume-review|sync|verify|handoff|next|worker|worktree|start))(?![\w-])/;
 
 /**
  * Loads the CLI form checker, turning a missing module into an assertion failure.
@@ -32,16 +38,23 @@ const documentOf = (path, lines) => ({ path, text: `${lines.join("\n")}\n` });
 
 const locations = (findings) => findings.map(({ path, line, form }) => ({ path, line, form }));
 
-test("a file using only the npm run form passes", async () => {
+test("every unmarked npm run command fails even when the file uses no other form", async () => {
   const { findCliFormMixes } = await loadCliForm();
+  const path = "automation/skills/example/SKILL.md";
   const findings = findCliFormMixes([
-    documentOf("automation/skills/example/SKILL.md", [
+    documentOf(path, [
       "# Example",
       "Run `npm run orchestrator -- status`.",
+      "",
       "Then `npm run github -- push --issue N`.",
     ]),
   ]);
-  assert.deepEqual(findings, []);
+  assert.deepEqual(locations(findings), [
+    { path, line: 2, form: "npm" },
+    { path, line: 4, form: "npm" },
+  ]);
+  assert.ok(findings[0].message.includes(`${path}:2`));
+  assert.ok(findings[1].message.includes(`${path}:4`));
 });
 
 test("a file using only the grait form passes", async () => {
@@ -53,15 +66,6 @@ test("a file using only the grait form passes", async () => {
       "grait github checks --pr 456",
       "```",
     ]),
-  ]);
-  assert.deepEqual(findings, []);
-});
-
-test("different files may each use their own single form", async () => {
-  const { findCliFormMixes } = await loadCliForm();
-  const findings = findCliFormMixes([
-    documentOf("docs/adopter.md", ["Run `grait orchestrator status`."]),
-    documentOf("docs/source.md", ["Run `npm run orchestrator -- status`."]),
   ]);
   assert.deepEqual(findings, []);
 });
@@ -89,19 +93,17 @@ test("an unexplained mix fails naming the file and line", async () => {
   assert.ok(findings[1].message.includes("docs/mixed.md:9"));
 });
 
-test("the first unmarked occurrence sets the file form", async () => {
+test("grait is never the offending form, even after an unmarked npm run command", async () => {
   const { findCliFormMixes } = await loadCliForm();
+  const path = "automation/skills/example/SKILL.md";
   const findings = findCliFormMixes([
-    documentOf("automation/skills/example/SKILL.md", [
+    documentOf(path, [
       "1. Inspect `npm run orchestrator -- status`.",
       "2. Use `grait github checks --pr N`.",
-      "3. Publish with `npm run github -- push --issue N`.",
+      "3. Then `grait orchestrator status`.",
     ]),
   ]);
-  assert.deepEqual(locations(findings), [
-    { path: "automation/skills/example/SKILL.md", line: 2, form: "grait" },
-  ]);
-  assert.ok(findings[0].message.includes("automation/skills/example/SKILL.md:2"));
+  assert.deepEqual(locations(findings), [{ path, line: 1, form: "npm" }]);
 });
 
 test("a marked exception on the same line passes", async () => {
@@ -119,40 +121,38 @@ test("a marked exception on the preceding line passes", async () => {
   const { findCliFormMixes } = await loadCliForm();
   const findings = findCliFormMixes([
     documentOf("docs/marked.md", [
-      "Run `npm run orchestrator -- status`.",
+      "Run `grait orchestrator status`.",
       exceptionMarker,
-      "An adopting repository runs `grait orchestrator status`.",
+      "Try branch code without credentials: `npm run orchestrator -- --help`.",
       "```sh",
       "# cli-form: exception",
-      "grait github checks --pr 456",
+      "npm run github -- --help",
       "```",
     ]),
   ]);
   assert.deepEqual(findings, []);
 });
 
-test("a marker two lines above does not explain an occurrence", async () => {
+test("a marker two lines above does not excuse an npm run command", async () => {
   const { findCliFormMixes } = await loadCliForm();
   const findings = findCliFormMixes([
     documentOf("docs/distant.md", [
-      "Run `npm run orchestrator -- status`.",
+      "# Distant",
       exceptionMarker,
       "",
-      "An adopting repository runs `grait orchestrator status`.",
+      "Try `npm run orchestrator -- --help`.",
     ]),
   ]);
-  assert.deepEqual(locations(findings), [{ path: "docs/distant.md", line: 4, form: "grait" }]);
+  assert.deepEqual(locations(findings), [{ path: "docs/distant.md", line: 4, form: "npm" }]);
 });
 
-test("repository slugs, skill names, and the up-to-date main script form are not CLI forms", async () => {
+test("repository slugs, package names, and skill names are not CLI commands", async () => {
   const { findCliFormMixes } = await loadCliForm();
   const findings = findCliFormMixes([
     documentOf("docs/names.md", [
-      "Run `npm run orchestrator -- status`.",
       "The rodush/grait github App and the @rodush/grait github package are names.",
       "Load the grait-orchestrator and grait-review skills.",
-      "cd ../issue-123 && node ../grait/scripts/orchestrator.mjs status",
-      "cd ../issue-123 && node ../grait/scripts/github.mjs push --issue 123",
+      "Other scripts such as `npm run check` and `npm run validate:local` are unaffected.",
     ]),
   ]);
   assert.deepEqual(findings, []);
@@ -171,22 +171,26 @@ async function writeFiles(root, files) {
   }
 }
 
-test("the repository check scans shared docs and automation content only", async (t) => {
+test("the repository check scans docs, automation, AGENTS.md, and CONTRIBUTING.md", async (t) => {
   const { checkRepositoryCliForms } = await loadCliForm();
   const root = await mkdtemp(join(tmpdir(), "grait-cli-form-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const mixed = ["Run `grait orchestrator status`.", "Then `npm run github -- push --issue N`."];
+  const unmarked = ["# Fixture", "Run `npm run github -- push --issue N`."];
   await writeFiles(root, {
-    "docs/project/mixed.md": mixed,
-    "automation/skills/example/SKILL.md": mixed,
-    "automation/policy/clean.md": ["Run `npm run orchestrator -- status`."],
-    "scripts/notes.md": mixed,
-    "tests/fixture.md": mixed,
+    "AGENTS.md": unmarked,
+    "CONTRIBUTING.md": unmarked,
+    "docs/project/unmarked.md": unmarked,
+    "automation/skills/example/SKILL.md": unmarked,
+    "automation/policy/clean.md": ["Run `grait orchestrator status`."],
+    "scripts/notes.md": unmarked,
+    "tests/fixture.md": unmarked,
   });
   const findings = await checkRepositoryCliForms(root);
   assert.deepEqual(locations(findings), [
+    { path: "AGENTS.md", line: 2, form: "npm" },
+    { path: "CONTRIBUTING.md", line: 2, form: "npm" },
     { path: "automation/skills/example/SKILL.md", line: 2, form: "npm" },
-    { path: "docs/project/mixed.md", line: 2, form: "npm" },
+    { path: "docs/project/unmarked.md", line: 2, form: "npm" },
   ]);
 });
 
@@ -199,26 +203,121 @@ test("the repository's shared content has no unexplained CLI form mix", async ()
   );
 });
 
-test("shared automation documents the up-to-date main command form for issue worktrees", async () => {
-  const markdown = [];
+/**
+ * Reads the shared Markdown that instructs contributors and agents.
+ * @returns {Promise<Array<{path: string, lines: string[]}>>} Documents split into lines.
+ */
+async function readSharedMarkdown() {
+  const paths = [...sharedRootFiles];
   const collect = async (directory) => {
-    for (const entry of await readdir(directory, { withFileTypes: true })) {
-      const path = join(directory, entry.name);
+    for (const entry of await readdir(join(repositoryRoot, directory), { withFileTypes: true })) {
+      const path = `${directory}/${entry.name}`;
       if (entry.isDirectory()) await collect(path);
-      else if (entry.name.endsWith(".md")) markdown.push(await readFile(path, "utf8"));
+      else if (entry.name.endsWith(".md")) paths.push(path);
     }
   };
-  await collect(join(repositoryRoot, "automation"));
-  const text = markdown.join("\n");
-  for (const cli of ["orchestrator", "github"])
-    assert.match(
-      text,
-      new RegExp(`cd [^\\s&]+ && node [^\\s]+/scripts/${cli}\\.mjs`),
-      `automation must document running scripts/${cli}.mjs from up-to-date main against an issue worktree`,
-    );
+  for (const directory of sharedDirectories) await collect(directory);
+  return Promise.all(
+    paths.sort().map(async (path) => ({
+      path,
+      lines: (await readFile(join(repositoryRoot, path), "utf8")).split(/\r?\n/),
+    })),
+  );
+}
+
+/**
+ * Lists `path:line` locations of shared Markdown lines accepted by a predicate.
+ * @param {(line: string, previous: string) => boolean} matches - Line predicate.
+ * @returns {Promise<string[]>} Matching locations.
+ */
+async function sharedLocations(matches) {
+  return (await readSharedMarkdown()).flatMap(({ path, lines }) =>
+    lines.flatMap((line, index) =>
+      matches(line, lines[index - 1] ?? "") ? [`${path}:${index + 1}`] : [],
+    ),
+  );
+}
+
+test("shared content has no unmarked npm run orchestrator or github command", async () => {
+  const marker = "cli-form: exception";
+  assert.deepEqual(
+    await sharedLocations(
+      (line, previous) =>
+        npmCommand.test(line) && !line.includes(marker) && !previous.includes(marker),
+    ),
+    [],
+  );
 });
 
-test("npm run check fails on an unexplained mix and names the file and line", async (t) => {
+test("shared content never gives credentialed workflow commands in the npm run form", async () => {
+  assert.deepEqual(await sharedLocations((line) => credentialedNpmCommand.test(line)), []);
+});
+
+test("shared content does not instruct running scripts from a separate main checkout", async () => {
+  assert.deepEqual(
+    await sharedLocations(
+      (line) =>
+        /\bnode\s+\S+\/scripts\/(?:orchestrator|github)\.mjs/.test(line) ||
+        line.includes("<up-to-date-main>") ||
+        (npmCommand.test(line) && /up-to-date/.test(line)),
+    ),
+    [],
+  );
+});
+
+test("orchestrator skill gives credentialed issue worktree steps in the grait form", async () => {
+  const skill = await readFile(
+    join(repositoryRoot, "automation/skills/grait-orchestrator/SKILL.md"),
+    "utf8",
+  );
+  for (const command of [
+    "grait orchestrator claim --issue",
+    "grait orchestrator verify --issue",
+    "grait github push --issue",
+    "grait github pr --issue",
+    "grait orchestrator review --pr",
+  ])
+    assert.ok(skill.includes(command), `orchestrator skill must give \`${command}\``);
+});
+
+/**
+ * Reads the shared rule for choosing the CLI entry point.
+ * @returns {Promise<string>} Text of the CLI entry points section.
+ */
+async function readEntryPointGuidance() {
+  const text = await readFile(join(repositoryRoot, "docs/grait-development.md"), "utf8");
+  const section = text.split(/^## /m).find((part) => part.startsWith("CLI entry points\n"));
+  assert.ok(section, "docs/grait-development.md must keep the CLI entry points section");
+  return section;
+}
+
+test("entry point guidance explains how to install a current grait on a fresh clone", async () => {
+  const guidance = await readEntryPointGuidance();
+  assert.match(guidance, /fresh/i);
+  assert.match(guidance, /npm install --global --ignore-scripts @rodush\/grait/);
+});
+
+test("entry point guidance explains how to update a grait refused as stale", async () => {
+  const guidance = await readEntryPointGuidance();
+  assert.match(guidance, /\b(?:stale|outdated)\b/i);
+  assert.match(guidance, /\b(?:update|upgrade|reinstall)\b/i);
+});
+
+test("entry point guidance limits npm run to trying out branch code without credentials", async () => {
+  const guidance = await readEntryPointGuidance();
+  assert.match(guidance, /without credentials/i);
+  assert.match(guidance, /branch/i);
+  assert.match(guidance, npmCommand);
+  assert.match(guidance, /cli-form: exception/);
+});
+
+/**
+ * Runs the repository check in a disposable copy that contains one extra document.
+ * @param {import("node:test").TestContext} t - Test context used for cleanup.
+ * @param {string[]} lines - Lines of the added document.
+ * @returns {Promise<import("node:child_process").SpawnSyncReturns<string>>} Check result.
+ */
+async function runCheckWithDocument(t, lines) {
   const copy = await mkdtemp(join(tmpdir(), "grait-cli-form-check-"));
   t.after(() => rm(copy, { recursive: true, force: true }));
   await cp(repositoryRoot, copy, {
@@ -229,20 +328,32 @@ test("npm run check fails on an unexplained mix and names the file and line", as
     },
   });
   await symlink(join(repositoryRoot, "node_modules"), join(copy, "node_modules"), "dir");
-  await writeFiles(copy, {
-    "docs/cli-form-fixture.md": [
-      "# Fixture",
-      "",
-      "Run `grait orchestrator status`.",
-      "",
-      "Then `npm run orchestrator -- sync --pr 456`.",
-    ],
-  });
-  const result = spawnSync(process.execPath, ["scripts/check.mjs"], {
+  await writeFiles(copy, { [checkFixturePath]: lines });
+  return spawnSync(process.execPath, ["scripts/check.mjs"], {
     cwd: copy,
     encoding: "utf8",
     env: { ...process.env, GITHUB_EVENT_PATH: "", GITHUB_EVENT_NAME: "" },
   });
+}
+
+test("npm run check fails on an unexplained mix and names the file and line", async (t) => {
+  const result = await runCheckWithDocument(t, [
+    "# Fixture",
+    "",
+    "Run `grait orchestrator status`.",
+    "",
+    "Then `npm run orchestrator -- sync --pr 456`.",
+  ]);
   assert.notEqual(result.status, 0);
-  assert.ok(result.stderr.includes("docs/cli-form-fixture.md:5"));
+  assert.ok(result.stderr.includes(`${checkFixturePath}:5`));
+});
+
+test("npm run check fails on an unmarked npm run command in a file with no grait commands", async (t) => {
+  const result = await runCheckWithDocument(t, [
+    "# Fixture",
+    "",
+    "Run `npm run orchestrator -- sync --pr 456`.",
+  ]);
+  assert.notEqual(result.status, 0);
+  assert.ok(result.stderr.includes(`${checkFixturePath}:3`));
 });
