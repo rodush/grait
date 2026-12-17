@@ -358,7 +358,7 @@ The update notifier is disabled when `CI` is set or output is not a terminal. To
 
 ## Upgrade an existing GRAIT installation
 
-Install the desired GRAIT version from the [public npm registry](#install-from-the-public-npm-registry) or [GitHub Packages](#install-from-github-packages), or run [the pinned CLI](#choose-and-run-a-pinned-cli) at the reviewed version or historical Git revision. In the target repository, create an integration branch and run the interactive upgrade.
+Install the desired GRAIT version from the [public npm registry](#install-from-the-public-npm-registry) or [GitHub Packages](#install-from-github-packages), or run [the pinned CLI](#choose-and-run-a-pinned-cli) at the reviewed version or historical Git revision. In the target repository, create an integration branch and run the interactive upgrade. The [changelog](changelog.md) lists what changes in each version and any action to take before or after upgrading.
 
 ```sh
 grait upgrade
