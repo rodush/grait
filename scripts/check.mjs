@@ -4,6 +4,7 @@ import { parse } from "yaml";
 import { parse as parseToml } from "smol-toml";
 import { conventionalTitle, validateConfig } from "./lib/policy.mjs";
 import { renderCodexConfig } from "./lib/harnesses.mjs";
+import { REPOSITORY_FILES, WORKFLOW_CONFIG_FILE } from "./lib/constants.mjs";
 
 const failures = [];
 /**
@@ -15,21 +16,21 @@ const failures = [];
 const assert = (condition, message) => {
   if (!condition) failures.push(message);
 };
-const config = validateConfig(JSON.parse(await readFile("workflow.config.json", "utf8")));
+const config = validateConfig(JSON.parse(await readFile(WORKFLOW_CONFIG_FILE, "utf8")));
 const npmrc = await readFile(".npmrc", "utf8");
 assert(/^min-release-age=3$/m.test(npmrc), "npm packages must mature for at least three days");
 assert(/^engine-strict=true$/m.test(npmrc), "npm must enforce engine support for the age gate");
 assert(/^ignore-scripts=true$/m.test(npmrc), "Dependency install scripts must stay disabled");
-const codexText = await readFile("config/codex.toml", "utf8");
+const codexText = await readFile(REPOSITORY_FILES.CODEX_TEMPLATE, "utf8");
 const codex = parseToml(codexText);
-const installedCodex = await readFile(".codex/config.toml", "utf8").catch((error) => {
+const installedCodex = await readFile(REPOSITORY_FILES.CODEX_CONFIG, "utf8").catch((error) => {
   if (error.code === "ENOENT") return null;
   throw error;
 });
 if (installedCodex !== null)
   assert(
     installedCodex === renderCodexConfig(codexText, config),
-    "Installed .codex/config.toml must match the Codex template and configured worker limit",
+    `Installed ${REPOSITORY_FILES.CODEX_CONFIG} must match the Codex template and configured worker limit`,
   );
 assert(typeof codex.model === "string" && !!codex.model, "Codex needs an explicit model");
 assert(
@@ -99,13 +100,13 @@ for (const path of await files(".")) {
   }
 }
 
-for (const name of await readdir(".github/workflows")) {
+for (const name of await readdir(REPOSITORY_FILES.WORKFLOWS_DIRECTORY)) {
   assert(
-    ["ci.yml", "release.yml"].includes(name),
-    `Only deterministic CI and operator release workflows belong in .github/workflows: ${name}`,
+    [REPOSITORY_FILES.CI_WORKFLOW, "release.yml"].includes(name),
+    `Only deterministic CI and operator release workflows belong in ${REPOSITORY_FILES.WORKFLOWS_DIRECTORY}: ${name}`,
   );
   if (!/\.ya?ml$/.test(name)) continue;
-  const text = await readFile(`.github/workflows/${name}`, "utf8");
+  const text = await readFile(`${REPOSITORY_FILES.WORKFLOWS_DIRECTORY}/${name}`, "utf8");
   assert(
     !/gh-aw|OPENAI_API_KEY|CODEX_API_KEY|ANTHROPIC_API_KEY|COPILOT_GITHUB_TOKEN/.test(text),
     `${name}: cloud agent execution and model credentials are not supported`,

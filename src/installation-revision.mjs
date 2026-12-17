@@ -5,24 +5,56 @@ import { basename, dirname, join, relative, sep } from "node:path";
 import { parseArgs } from "node:util";
 import {
   ciTarball,
+  FULL_SHA_PATTERN,
   fullSha,
-  githubPackages,
-  packageName as registryPackage,
-  publicNpm,
   registryVersion,
-  repository,
 } from "../scripts/lib/package-distribution.mjs";
 import { command, withoutCredentials } from "../scripts/lib/setup-process.mjs";
 import { bundledRuntime, runtimeFile } from "../scripts/lib/runtime-resources.mjs";
+import {
+  CLI_OPTIONS,
+  GITHUB_URL,
+  NPM_REGISTRIES,
+  PACKAGE_BASENAME,
+  PACKAGE_ENTRY,
+  PACKAGE_NAME,
+  PACKAGE_SCOPE,
+  PROVENANCE_KINDS,
+  SOURCE_REPOSITORY,
+} from "../scripts/lib/constants.mjs";
+import { gitPackageSpec } from "../scripts/lib/naming.mjs";
+import { DEFAULT_API_URL } from "../scripts/lib/github.mjs";
 
-export const canonicalPackage = "git+https://github.com/rodush/grait.git";
-export const globalInstallCommand = "npm install --global --ignore-scripts @rodush/grait@VERSION";
-const gitSource =
-  /^git\+(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com[:/])rodush\/grait(?:\.git)?#([a-f0-9]{40})$/i;
+export const canonicalPackage = gitPackageSpec(SOURCE_REPOSITORY);
+export const globalInstallCommand = `npm install --global --ignore-scripts ${PACKAGE_NAME}@VERSION`;
+/**
+ * Escapes text for literal use in a regular expression.
+ * @param {string} text - Literal text.
+ * @returns {string} Pattern source matching exactly the text.
+ */
+const escapePattern = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+const githubHost = escapePattern(new URL(GITHUB_URL).host);
+const gitSource = new RegExp(
+  `^git\\+(?:${escapePattern(GITHUB_URL)}\\/|ssh:\\/\\/git@${githubHost}[:/])${escapePattern(SOURCE_REPOSITORY)}(?:\\.git)?#(${FULL_SHA_PATTERN})$`,
+  "i",
+);
+
+/**
+ * Builds npm options that pin both the default and the GRAIT scope registry.
+ * @param {string} registry - Official registry origin.
+ * @returns {string[]} npm registry options.
+ */
+const registryOptions = (registry) => [
+  `--registry=${registry}`,
+  `--${PACKAGE_SCOPE}:registry=${registry}`,
+];
 const pinPattern = /^(?:[a-f0-9]{12}|[a-f0-9]{40})$/i;
 const tagPattern = /^v\d+\.\d+\.\d+$/;
 const receiptName = "grait-provenance.json";
-const canonicalRaw = "https://raw.githubusercontent.com/rodush/grait";
+
+/** Command-line options that only `install-global` accepts. */
+const INSTALL_GLOBAL_OPTIONS = Object.freeze({ PREFIX: "prefix" });
+const canonicalRaw = `https://raw.githubusercontent.com/${SOURCE_REPOSITORY}`;
 
 /**
  * Locates both the current scoped and the historical unscoped npm installations.
@@ -30,7 +62,7 @@ const canonicalRaw = "https://raw.githubusercontent.com/rodush/grait";
  * @returns {string[]} Candidate executable paths.
  */
 function cliCandidates(modules) {
-  return [registryPackage, "grait"].map((name) => join(modules, name, "dist", "cli.mjs"));
+  return [PACKAGE_NAME, PACKAGE_BASENAME].map((name) => join(modules, name, PACKAGE_ENTRY));
 }
 
 /**
@@ -102,10 +134,11 @@ async function readReceipt(packageRoot, cliPath) {
 function provenanceRegistries(resolved, publishRegistry) {
   const origin = URL.parse(resolved)?.origin;
   for (const candidate of [origin, publishRegistry]) {
-    if (candidate === publicNpm || candidate === githubPackages) return [candidate];
+    if (candidate === NPM_REGISTRIES.PUBLIC || candidate === NPM_REGISTRIES.GITHUB_PACKAGES)
+      return [candidate];
   }
   // Some global installs have no lockfile. Try the public copy before requiring credentials.
-  return [publicNpm, githubPackages];
+  return [NPM_REGISTRIES.PUBLIC, NPM_REGISTRIES.GITHUB_PACKAGES];
 }
 
 /**
@@ -116,8 +149,8 @@ function provenanceRegistries(resolved, publishRegistry) {
  */
 function registryInstallOptions(registry, stage) {
   const env = withoutCredentials();
-  const options = [`--registry=${registry}`, `--@rodush:registry=${registry}`];
-  if (registry === publicNpm) {
+  const options = registryOptions(registry);
+  if (registry === NPM_REGISTRIES.PUBLIC) {
     delete env.NODE_AUTH_TOKEN;
     delete env.NPM_TOKEN;
     options.push(
@@ -153,7 +186,7 @@ async function installRegistryPackage(stage, registry, version) {
       "--cache",
       join(stage, "cache"),
       ...options,
-      `${registryPackage}@${version}`,
+      `${PACKAGE_NAME}@${version}`,
     ],
     { cwd: stage, env, timeoutMs: 30_000, allowFailure: true },
   );
@@ -171,11 +204,11 @@ async function publishedRegistryPackage(version, registries) {
     const stage = await mkdtemp(join(tmpdir(), "grait-npm-provenance-"));
     try {
       if (!(await installRegistryPackage(stage, registry, version))) continue;
-      const packageRoot = join(stage, "node_modules", registryPackage);
+      const packageRoot = join(stage, "node_modules", PACKAGE_NAME);
       const manifest = JSON.parse(await readFile(join(packageRoot, "package.json"), "utf8"));
       const executable =
         manifest.graitDistribution === ciTarball
-          ? await readFile(join(packageRoot, "dist", "cli.mjs"))
+          ? await readFile(join(packageRoot, PACKAGE_ENTRY))
           : undefined;
       return { manifest, executable, registry };
     } finally {
@@ -216,7 +249,7 @@ async function registryProvenance(packageRoot, cliPath, resolved, fetcher) {
     publishConfig,
   } = JSON.parse(await readFile(join(packageRoot, "package.json"), "utf8"));
   if (
-    name !== registryPackage ||
+    name !== PACKAGE_NAME ||
     typeof version !== "string" ||
     !registryVersion.test(version) ||
     typeof revision !== "string" ||
@@ -251,14 +284,14 @@ async function registryProvenance(packageRoot, cliPath, resolved, fetcher) {
   } else {
     if (distribution !== undefined)
       throw new Error("Unrecognized GRAIT registry distribution format");
-    const trackedExecutable = await canonicalFile(sha, "dist/cli.mjs", fetcher);
+    const trackedExecutable = await canonicalFile(sha, PACKAGE_ENTRY, fetcher);
     if (
       !trackedExecutable.ok ||
       !localBytes.equals(Buffer.from(await trackedExecutable.arrayBuffer()))
     )
       throw new Error("The GRAIT registry package does not match its published source commit");
   }
-  return { revision: sha, kind: "registry", registry, version, distribution };
+  return { revision: sha, kind: PROVENANCE_KINDS.REGISTRY, registry, version, distribution };
 }
 
 /**
@@ -279,11 +312,12 @@ export async function installedProvenance({
   if (!cliPath) return undefined;
   const packageRoot = dirname(dirname(cliPath));
   const scopeOrModules = dirname(packageRoot);
-  const scoped = basename(scopeOrModules) === "@rodush";
+  const scoped = basename(scopeOrModules) === PACKAGE_SCOPE;
   const modules = scoped ? dirname(scopeOrModules) : scopeOrModules;
-  if (basename(packageRoot) !== "grait" || basename(modules) !== "node_modules") return undefined;
+  if (basename(packageRoot) !== PACKAGE_BASENAME || basename(modules) !== "node_modules")
+    return undefined;
   const receipt = await readReceipt(packageRoot, cliPath);
-  if (receipt) return { revision: receipt, kind: "global" };
+  if (receipt) return { revision: receipt, kind: PROVENANCE_KINDS.GLOBAL };
   const root = dirname(modules);
   let resolved = await resolvedFromLock(join(modules, ".package-lock.json"), root, packageRoot);
   // npm can omit its hidden lock, for example after a different client handles node_modules.
@@ -294,7 +328,7 @@ export async function installedProvenance({
     if (!searchParents || dirname(dir) === dir) break;
   }
   const match = typeof resolved === "string" && resolved.match(gitSource);
-  if (match) return { revision: match[1].toLowerCase(), kind: "npm" };
+  if (match) return { revision: match[1].toLowerCase(), kind: PROVENANCE_KINDS.NPM };
   if (scoped && allowRegistry) return registryProvenance(packageRoot, cliPath, resolved, fetcher);
   return undefined;
 }
@@ -412,7 +446,7 @@ export async function verifyFetchedGitPackage({ stage, selector }) {
       allowRegistry: false,
     });
     if (
-      resolved?.kind === "npm" &&
+      resolved?.kind === PROVENANCE_KINDS.NPM &&
       (tagPattern.test(selector) || resolved.revision.startsWith(selector))
     )
       return { cliPath, revision: resolved.revision };
@@ -428,10 +462,13 @@ export async function verifyFetchedGitPackage({ stage, selector }) {
 async function canonicalSelection(selector) {
   let revision = selector;
   if (!fullSha.test(selector)) {
-    const response = await fetch(`https://api.github.com/repos/${repository}/commits/${selector}`, {
-      redirect: "error",
-      signal: AbortSignal.timeout(10_000),
-    });
+    const response = await fetch(
+      `${DEFAULT_API_URL}/repos/${SOURCE_REPOSITORY}/commits/${selector}`,
+      {
+        redirect: "error",
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
     if (!response.ok) throw new Error("Cannot resolve the canonical GRAIT source revision");
     ({ sha: revision } = await response.json());
     if (
@@ -460,13 +497,13 @@ export async function fetchInitRevision({ stage, selector }) {
   if (manifest?.graitDistribution !== undefined) {
     if (
       manifest.graitDistribution !== ciTarball ||
-      manifest.name !== registryPackage ||
+      manifest.name !== PACKAGE_NAME ||
       typeof manifest.version !== "string" ||
       !registryVersion.test(manifest.version) ||
-      !(await installRegistryPackage(stage, publicNpm, manifest.version))
+      !(await installRegistryPackage(stage, NPM_REGISTRIES.PUBLIC, manifest.version))
     )
       throw new Error(`No verified prebuilt GRAIT release is available for ${revision}`);
-    const cliPath = join(stage, "node_modules", registryPackage, "dist", "cli.mjs");
+    const cliPath = join(stage, "node_modules", PACKAGE_NAME, PACKAGE_ENTRY);
     const packageRoot = dirname(dirname(cliPath));
     const packed = JSON.parse(await readFile(join(packageRoot, "package.json"), "utf8"));
     if (
@@ -515,32 +552,36 @@ export async function fetchInitRevision({ stage, selector }) {
 export async function installGlobal({ args, cwd }) {
   const { values } = parseArgs({
     args,
-    options: { help: { type: "boolean", short: "h" }, prefix: { type: "string" } },
+    options: {
+      [CLI_OPTIONS.HELP]: { type: "boolean", short: "h" },
+      [INSTALL_GLOBAL_OPTIONS.PREFIX]: { type: "string" },
+    },
   });
-  if (values.help) {
+  if (values[CLI_OPTIONS.HELP]) {
     console.log(
       "Run install-global from an exact published or historical Git-pinned package. Set --prefix PATH to use an isolated npm prefix.",
     );
     return 0;
   }
   const { kind, revision, registry, version } = await requireInstalledProvenance();
-  if (kind !== "npm" && kind !== "registry")
+  if (kind !== PROVENANCE_KINDS.NPM && kind !== PROVENANCE_KINDS.REGISTRY)
     throw provenanceError(
       "Select an exact published or historical Git package to install globally.",
     );
-  const npmOptions = ["--global", ...(values.prefix ? ["--prefix", values.prefix] : [])];
+  const npmOptions = [
+    "--global",
+    ...(values[INSTALL_GLOBAL_OPTIONS.PREFIX]
+      ? ["--prefix", values[INSTALL_GLOBAL_OPTIONS.PREFIX]]
+      : []),
+  ];
   const env = withoutCredentials();
-  if (registry === publicNpm) {
+  if (registry === NPM_REGISTRIES.PUBLIC) {
     delete env.NODE_AUTH_TOKEN;
     delete env.NPM_TOKEN;
   }
   const transport =
-    kind === "registry"
-      ? [
-          `--registry=${registry}`,
-          `--@rodush:registry=${registry}`,
-          `${registryPackage}@${version}`,
-        ]
+    kind === PROVENANCE_KINDS.REGISTRY
+      ? [...registryOptions(registry), `${PACKAGE_NAME}@${version}`]
       : ["--allow-git=root", `${canonicalPackage}#${revision}`];
   const expected = await readFile(runtimeFile);
   const root = await command("npm", ["root", ...npmOptions], { cwd, env });
@@ -561,7 +602,7 @@ export async function installGlobal({ args, cwd }) {
   }
   if (!packageRoot)
     throw provenanceError("The global GRAIT executable does not match the verified package.");
-  if (kind !== "registry") await writeReceipt(packageRoot, revision, expected);
+  if (kind !== PROVENANCE_KINDS.REGISTRY) await writeReceipt(packageRoot, revision, expected);
   console.log(
     "Installed GRAIT globally at " + revision + ". Run grait init in your target checkout.",
   );

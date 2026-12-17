@@ -2,6 +2,7 @@ import { readdir, readFile, mkdir, writeFile, rm, chmod } from "node:fs/promises
 import { fileURLToPath } from "node:url";
 import { join, dirname } from "node:path";
 import { build } from "esbuild";
+import { REPOSITORY_FILES } from "./lib/constants.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const output = join(root, "dist");
@@ -43,7 +44,7 @@ async function files(directory, prefix = "") {
 // One Node.js entry embeds all executable helpers, policy, and version data.
 // Imports and subprocess adapters reuse this file without package siblings.
 const { version } = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
-const policy = await readFile(join(root, "automation/policy/shared.md"), "utf8");
+const policy = await readFile(join(root, REPOSITORY_FILES.SHARED_POLICY), "utf8");
 const notices = await Promise.all(
   ["smol-toml", "yaml"].map(async (name) => {
     const license = await readFile(join(root, "node_modules", name, "LICENSE"), "utf8");
@@ -52,7 +53,7 @@ const notices = await Promise.all(
 );
 const result = await build({
   absWorkingDir: root,
-  entryPoints: ["src/cli.mjs"],
+  entryPoints: [REPOSITORY_FILES.CLI_SOURCE],
   outfile: join(output, "cli.mjs"),
   bundle: true,
   platform: "node",

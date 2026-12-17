@@ -4,6 +4,14 @@ import { join } from "node:path";
 import { withoutCredentials } from "./setup-process.mjs";
 import { assertRoleChanges, assertTddWriteScopes, isTestPath, validateEvidence } from "./tdd.mjs";
 import { assertApplicationRunner, selectTestFiles } from "./verification.mjs";
+import {
+  NO_CREDENTIAL_HELPERS,
+  ROLES,
+  TDD_STAGES,
+  TEST_FILES_PLACEHOLDER,
+  TOKEN_CREDENTIAL_HELPER,
+} from "./constants.mjs";
+import { repositoryCloneUrl } from "./naming.mjs";
 
 /**
  * Makes exact GitHub commits available to read in the coordinator checkout.
@@ -31,14 +39,12 @@ export async function reviewGit({ root, git, repo, token }, remoteCommits) {
     await git(
       "git",
       [
-        "-c",
-        "credential.helper=",
-        "-c",
-        "credential.helper=!gh auth git-credential",
+        ...NO_CREDENTIAL_HELPERS,
+        ...TOKEN_CREDENTIAL_HELPER,
         "fetch",
         "--no-tags",
         "--no-write-fetch-head",
-        `https://github.com/${repo}.git`,
+        repositoryCloneUrl(repo),
         ...remoteCommits,
       ],
       { cwd: root, env: { ...env, GH_TOKEN: token } },
@@ -313,7 +319,7 @@ export async function assertExemptReviewScope({ root, git, repo, token, config, 
   try {
     assertRoleChanges(
       paths.map((filename) => ({ filename })),
-      "implementer",
+      ROLES.IMPLEMENTER,
       config,
     );
   } catch (error) {
@@ -408,7 +414,7 @@ export async function verifyReviewCandidate({
       throw new Error(
         `PR-specific changes introduced an unverified path outside the accepted scope: ${filename}`,
       );
-    const role = isTestPath(filename, config) ? "tester" : "implementer";
+    const role = isTestPath(filename, config) ? ROLES.TESTER : ROLES.IMPLEMENTER;
     try {
       assertRoleChanges([{ filename }], role, config);
     } catch (error) {
@@ -416,7 +422,7 @@ export async function verifyReviewCandidate({
     }
   }
 
-  const testFiles = runner.command.includes("{testFiles}")
+  const testFiles = runner.command.includes(TEST_FILES_PLACEHOLDER)
     ? await selectTestFiles({
         root,
         baseline: tdd.baseline,
@@ -433,7 +439,7 @@ export async function verifyReviewCandidate({
     acceptanceDigest: tdd.acceptanceDigest,
     head,
     baseline: tdd.redHead,
-    phase: "green",
+    phase: TDD_STAGES.GREEN,
     expectedFailures: tdd.expectedFailures,
     runner,
     testFiles,

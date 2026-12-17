@@ -3,6 +3,7 @@ import { realpath, rm } from "node:fs/promises";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { sameLogin } from "../scripts/lib/policy.mjs";
 import { command, confirm, withoutCredentials } from "../scripts/lib/setup-process.mjs";
+import { hasPolicyMarker } from "../scripts/lib/naming.mjs";
 import { readArtifact } from "./artifact-stage.mjs";
 import {
   applyArtifactTransaction,
@@ -11,13 +12,7 @@ import {
   recoverArtifactTransaction,
 } from "./artifact-transaction.mjs";
 import { renderInstallationPlan } from "./installation-plan.mjs";
-import {
-  artifactOwnership,
-  installationPath,
-  installerWorkflow,
-  validateInstallation,
-  validateTarget,
-} from "./installation-record.mjs";
+import { artifactOwnership, validateInstallation, validateTarget } from "./installation-record.mjs";
 import {
   fetchInitRevision,
   installedProvenance,
@@ -28,8 +23,13 @@ import { installerStore, privateStagingDirectory } from "./installer-services.mj
 import { pinnedValidationWorkflow } from "./installer.mjs";
 import { generateProjectArtifacts } from "./project-policy.mjs";
 import { targetRoot } from "./runtime.mjs";
-
-const configPath = "workflow.config.json";
+import {
+  CLI_COMMANDS,
+  CLI_OPTIONS,
+  INSTALLATION_FILE,
+  INSTALLER_WORKFLOW_PATH,
+  WORKFLOW_CONFIG_FILE,
+} from "../scripts/lib/constants.mjs";
 
 /**
  * Runs the upgrade using the fetched target revision.
@@ -52,7 +52,7 @@ async function runFetchedUpgrade({ root, pin, args }) {
       );
     }
     const { cliPath } = selected;
-    const { code } = await command(process.execPath, [cliPath, "upgrade", ...args], {
+    const { code } = await command(process.execPath, [cliPath, CLI_COMMANDS.UPGRADE, ...args], {
       cwd: root,
       env,
       interactive: true,
@@ -85,7 +85,7 @@ async function buildUpgrade({ root, repo, revision, version, registryVersion }) 
   for (const path of Object.keys(generated)) {
     if (Object.hasOwn(before, path)) continue;
     before[path] = await readArtifact(root, path);
-    if (/grait:policy:(?:start|end)/.test(before[path] ?? ""))
+    if (hasPolicyMarker(before[path] ?? ""))
       throw new Error(`Unrecorded GRAIT policy conflicts with the upgrade: ${path}`);
   }
   const existing = Object.fromEntries(
@@ -97,7 +97,7 @@ async function buildUpgrade({ root, repo, revision, version, registryVersion }) 
   const artifacts = {
     ...Object.fromEntries(Object.keys(record.artifacts).map((path) => [path, before[path]])),
     ...managed,
-    [`.github/workflows/${installerWorkflow}`]: pinnedValidationWorkflow(revision, registryVersion),
+    [INSTALLER_WORKFLOW_PATH]: pinnedValidationWorkflow(revision, registryVersion),
   };
   const upgraded = {
     ...record,
@@ -107,8 +107,8 @@ async function buildUpgrade({ root, repo, revision, version, registryVersion }) 
       Object.entries(artifacts).map(([path, content]) => [path, artifactOwnership(path, content)]),
     ),
   };
-  artifacts[installationPath] = isDeepStrictEqual(upgraded, record)
-    ? before[installationPath]
+  artifacts[INSTALLATION_FILE] = isDeepStrictEqual(upgraded, record)
+    ? before[INSTALLATION_FILE]
     : `${JSON.stringify(upgraded, null, 2)}\n`;
   const changes = Object.keys(artifacts)
     .sort()
@@ -133,21 +133,25 @@ export async function runUpgrade({ args, cwd, version }) {
   const { values } = parseArgs({
     args,
     options: {
-      help: { type: "boolean", short: "h" },
-      plan: { type: "boolean" },
-      yes: { type: "boolean" },
-      "show-diff": { type: "boolean" },
-      revision: { type: "string" },
+      [CLI_OPTIONS.HELP]: { type: "boolean", short: "h" },
+      [CLI_OPTIONS.PLAN]: { type: "boolean" },
+      [CLI_OPTIONS.YES]: { type: "boolean" },
+      [CLI_OPTIONS.SHOW_DIFF]: { type: "boolean" },
+      [CLI_OPTIONS.REVISION]: { type: "string" },
     },
   });
-  if (values.help) {
+  if (values[CLI_OPTIONS.HELP]) {
     console.log(
       "grait upgrade [--plan|--yes] [--show-diff] [--revision GIT_PIN]\nGRAIT upgrades to the running package's verified Git revision and version by default. Use --revision to select a full Git commit SHA or its 12-character prefix. GRAIT fetches and verifies the requested revision when needed. Plans show a summary by default. Add --show-diff to include the full artifact patch. Inspect the plan, then rerun without --plan to confirm or use --yes to apply it.",
     );
     return 0;
   }
-  if (values.plan && values.yes) throw new Error("Choose either --plan or --yes");
-  const pin = values.revision === undefined ? undefined : revisionPin(values.revision);
+  if (values[CLI_OPTIONS.PLAN] && values[CLI_OPTIONS.YES])
+    throw new Error("Choose either --plan or --yes");
+  const pin =
+    values[CLI_OPTIONS.REVISION] === undefined
+      ? undefined
+      : revisionPin(values[CLI_OPTIONS.REVISION]);
   const root = await realpath(await targetRoot(cwd));
   const provenance = await installedProvenance().catch(() => undefined);
   const revision = provenance?.revision;
@@ -156,7 +160,7 @@ export async function runUpgrade({ args, cwd, version }) {
     throw provenanceError(
       "Cannot verify the running GRAIT package's Git revision. Reinstall the desired package version or use --revision with a full Git commit SHA or its 12-character prefix.",
     );
-  const config = await readArtifact(root, configPath);
+  const config = await readArtifact(root, WORKFLOW_CONFIG_FILE);
   const repo = config && JSON.parse(config).controllerRepository;
   if (typeof repo !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(repo))
     throw new Error("Install GRAIT with a bound repository before upgrading");
@@ -168,22 +172,27 @@ export async function runUpgrade({ args, cwd, version }) {
     registryVersion: provenance.distribution === ciTarball ? provenance.version : undefined,
   };
   const store = await installerStore(input);
-  const transaction = pendingArtifactTransaction(store, "upgrade");
+  const transaction = pendingArtifactTransaction(store, CLI_COMMANDS.UPGRADE);
   if (transaction && transaction.revision !== revision)
     throw new Error("Retry the interrupted upgrade with its recorded GRAIT Git revision");
   const preview = transaction ? null : await buildUpgrade(input);
-  const display = { operation: "upgrade", version, revision, showDiff: values["show-diff"] };
+  const display = {
+    operation: CLI_COMMANDS.UPGRADE,
+    version,
+    revision,
+    showDiff: values[CLI_OPTIONS.SHOW_DIFF],
+  };
   console.log(
     transaction
       ? "An interrupted upgrade needs recovery. A confirmed retry will recover its journal before previewing the remaining changes."
       : renderInstallationPlan(preview, { ...display, current: preview.current }),
   );
-  if (values.plan || (preview && !preview.changes.length)) return 0;
+  if (values[CLI_OPTIONS.PLAN] || (preview && !preview.changes.length)) return 0;
   await confirm(
     transaction
       ? "Recover the interrupted upgrade and preview the remaining changes?"
       : "Apply this upgrade plan?",
-    values.yes,
+    values[CLI_OPTIONS.YES],
   );
 
   await store.acquire();
@@ -192,14 +201,15 @@ export async function runUpgrade({ args, cwd, version }) {
     const current = await buildUpgrade(input);
     if (transaction) {
       console.log(renderInstallationPlan(current, { ...display, current: current.current }));
-      if (current.changes.length) await confirm("Apply this upgrade plan?", values.yes);
+      if (current.changes.length)
+        await confirm("Apply this upgrade plan?", values[CLI_OPTIONS.YES]);
     } else assertExpectedChanges(preview.changes, current.changes);
     if (!current.changes.length) return 0;
     await applyArtifactTransaction({
       ...input,
       ...current,
       store,
-      operation: "upgrade",
+      operation: CLI_COMMANDS.UPGRADE,
     });
   } finally {
     await store.release();

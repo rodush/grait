@@ -15,6 +15,19 @@ import { GitHub } from "../scripts/lib/github.mjs";
 import { sameLogin } from "../scripts/lib/policy.mjs";
 import { assertIntegrationBranch, githubLogin, verifyInitHarness } from "./init-context.mjs";
 import { bundledRuntime, packageResource, runtimeFile } from "../scripts/lib/runtime-resources.mjs";
+import {
+  AUTOMATION_ENABLED_VALUES,
+  CLI_COMMANDS,
+  CLI_OPTIONS,
+  EXIT_CODES,
+  INTERNAL_FLAGS,
+  PROJECT_SETUP_STATES,
+  REPOSITORY_FILES,
+  REPOSITORY_VARIABLES,
+  SETUP_ERROR_CODES,
+  SETUP_STATE_KEYS,
+  WORKFLOW_CONFIG_FILE,
+} from "../scripts/lib/constants.mjs";
 
 /**
  * Creates the private staging directory used during installation.
@@ -114,7 +127,7 @@ export async function preflightInstallation(options) {
   const variables = publishingVariableMap(
     await api.list("repos/" + repo + "/actions/variables", "variables"),
   );
-  if (variables.get("AUTOMATION_ENABLED") === "true")
+  if (variables.get(REPOSITORY_VARIABLES.AUTOMATION_ENABLED) === AUTOMATION_ENABLED_VALUES.TRUE)
     throw new Error(
       "Pause the existing workflow for " + repo + " before applying installation changes.",
     );
@@ -128,8 +141,8 @@ export async function preflightInstallation(options) {
   } catch (error) {
     throw new Error(`Cannot reuse publishing App credentials for ${repo}. ${error.message}`);
   }
-  const owner = variables.get("PROJECT_OWNER");
-  const number = variables.get("PROJECT_NUMBER");
+  const owner = variables.get(REPOSITORY_VARIABLES.PROJECT_OWNER);
+  const number = variables.get(REPOSITORY_VARIABLES.PROJECT_NUMBER);
   if (
     (owner && options.projectOwner && !sameLogin(owner, options.projectOwner)) ||
     (number && options.projectNumber && number !== options.projectNumber)
@@ -142,8 +155,8 @@ export async function preflightInstallation(options) {
   if (
     !number &&
     !options.projectNumber &&
-    !variables.get("PROJECT_ID") &&
-    variables.get("PROJECT_SETUP_STATUS") === "creating"
+    !variables.get(REPOSITORY_VARIABLES.PROJECT_ID) &&
+    variables.get(REPOSITORY_VARIABLES.PROJECT_SETUP_STATUS) === PROJECT_SETUP_STATES.CREATING
   )
     throw new Error(
       "Project creation was interrupted for " +
@@ -174,7 +187,7 @@ export async function provision(options) {
   const variables = publishingVariableMap(
     await api.list("repos/" + repo + "/actions/variables", "variables"),
   );
-  if (variables.get("AUTOMATION_ENABLED") === "true")
+  if (variables.get(REPOSITORY_VARIABLES.AUTOMATION_ENABLED) === AUTOMATION_ENABLED_VALUES.TRUE)
     throw new Error("Pause the existing workflow before applying installation changes");
   checkSetupBindings(repo, variables, store.state);
   await preparePublishingApps({
@@ -198,41 +211,42 @@ export async function provision(options) {
   try {
     await mkdir(join(stage, ".github"));
     await writeFile(
-      join(stage, "workflow.config.json"),
+      join(stage, WORKFLOW_CONFIG_FILE),
       `${JSON.stringify(options.config, null, 2)}\n`,
     );
     if (options.codeowners !== undefined)
-      await writeFile(join(stage, ".github/CODEOWNERS"), options.codeowners);
+      await writeFile(join(stage, REPOSITORY_FILES.CODEOWNERS), options.codeowners);
     const args = [
       ...(bundledRuntime
-        ? [runtimeFile, "--grait-internal-runtime", "bootstrap"]
+        ? [runtimeFile, INTERNAL_FLAGS.RUNTIME, CLI_COMMANDS.BOOTSTRAP]
         : [packageResource("scripts/bootstrap.mjs")]),
-      "--apply",
-      "--repo",
+      `--${CLI_OPTIONS.APPLY}`,
+      `--${CLI_OPTIONS.REPO}`,
       repo,
-      "--maintainers",
+      `--${CLI_OPTIONS.MAINTAINERS}`,
       maintainers.join(","),
-      "--writer-login",
+      `--${SETUP_STATE_KEYS.WRITER_LOGIN}`,
       `${store.state.apps.writer.slug}[bot]`,
-      "--status-app-id",
+      `--${CLI_OPTIONS.STATUS_APP_ID}`,
       String(store.state.apps.writer.id),
-      "--writer-bot-user-id",
+      `--${CLI_OPTIONS.WRITER_BOT_USER_ID}`,
       String(store.state.apps.writer.botUserId),
-      "--reviewer-app-id",
+      `--${CLI_OPTIONS.REVIEWER_APP_ID}`,
       String(store.state.apps.reviewer.id),
-      "--reviewer-bot-user-id",
+      `--${CLI_OPTIONS.REVIEWER_BOT_USER_ID}`,
       String(store.state.apps.reviewer.botUserId),
-      "--setup-root",
+      `--${CLI_OPTIONS.SETUP_ROOT}`,
       root,
-      "--reviewer-login",
+      `--${SETUP_STATE_KEYS.REVIEWER_LOGIN}`,
       `${store.state.apps.reviewer.slug}[bot]`,
     ];
     for (const [key, flag] of [
-      ["projectOwner", "project-owner"],
-      ["projectNumber", "project-number"],
+      ["projectOwner", SETUP_STATE_KEYS.PROJECT_OWNER],
+      ["projectNumber", SETUP_STATE_KEYS.PROJECT_NUMBER],
     ])
       if (options[key]) args.push(`--${flag}`, String(options[key]));
-    if (options.acknowledgeUnenforcedRules) args.push("--acknowledge-unenforced-rules");
+    if (options.acknowledgeUnenforcedRules)
+      args.push(`--${CLI_OPTIONS.ACKNOWLEDGE_UNENFORCED_RULES}`);
     const result = await command(process.execPath, args, {
       cwd: stage,
       allowFailure: true,
@@ -243,13 +257,14 @@ export async function provision(options) {
         ...(process.env.PROJECT_TOKEN ? { PROJECT_TOKEN: process.env.PROJECT_TOKEN } : {}),
       },
     });
-    if (result.code !== 0) {
+    if (result.code !== EXIT_CODES.SUCCESS) {
       const error = new Error(
-        result.code === 2
+        result.code === EXIT_CODES.SETUP_PENDING
           ? "Ruleset configuration is pending. Resume after configuring it, or explicitly use --acknowledge-unenforced-rules. Saved Apps and Project will be reused."
           : "Provisioning did not complete. Preserve private App credentials and resume the same installation; the target remains unchanged.",
       );
-      if (result.code === 2) error.code = "RULESET_SETUP_PENDING";
+      if (result.code === EXIT_CODES.SETUP_PENDING)
+        error.code = SETUP_ERROR_CODES.RULESET_SETUP_PENDING;
       throw error;
     }
     if (store.state.setupPublishingBindingsPending) {
@@ -257,8 +272,8 @@ export async function provision(options) {
       await store.save();
     }
     return {
-      config: JSON.parse(await readFile(join(stage, "workflow.config.json"), "utf8")),
-      codeowners: await readFile(join(stage, ".github/CODEOWNERS"), "utf8"),
+      config: JSON.parse(await readFile(join(stage, WORKFLOW_CONFIG_FILE), "utf8")),
+      codeowners: await readFile(join(stage, REPOSITORY_FILES.CODEOWNERS), "utf8"),
     };
   } finally {
     await rm(stage, { recursive: true, force: true });

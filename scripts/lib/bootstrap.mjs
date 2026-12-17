@@ -7,6 +7,7 @@ import {
   releaseTagPolicy,
   releaseTagRulesetName,
 } from "./rulesets.mjs";
+import { RULESET_ENFORCEMENT_STATES, SETUP_ERROR_CODES, STATUS_CHECKS } from "./constants.mjs";
 
 const legacyValidationCheckName = "Template validation";
 export const configurationValidationCheckName = "GRAIT configuration validation";
@@ -69,7 +70,7 @@ export function repositoryRules(
     {
       name: "Required delivery gates",
       target: "branch",
-      enforcement: "active",
+      enforcement: RULESET_ENFORCEMENT_STATES.ACTIVE,
       bypass_actors: [],
       conditions,
       rules: [
@@ -94,7 +95,7 @@ export function repositoryRules(
             required_status_checks: [
               { context: validationCheckName, integration_id: actionsAppId },
               {
-                context: "Agent review",
+                context: STATUS_CHECKS.AGENT_REVIEW,
                 ...(statusAppId ? { integration_id: Number(statusAppId) } : {}),
               },
             ],
@@ -193,7 +194,7 @@ export function setupError(message) {
  */
 export function interruptionError() {
   const error = new Error("Setup interrupted");
-  error.code = "SETUP_INTERRUPTED";
+  error.code = SETUP_ERROR_CODES.SETUP_INTERRUPTED;
   return error;
 }
 

@@ -310,3 +310,25 @@ test("the update notice and its opt-out are documented", async () => {
   assert.ok(text.includes("GRAIT_NO_UPDATE_NOTIFIER"), "the opt-out variable is documented");
   assert.match(text, /update notice|update notifier/i, "the update notice is documented");
 });
+
+/** Resolves the registry document URL helper, failing as an assertion when it is not exported. */
+function registryDocumentUrl(packageName) {
+  assert.equal(
+    typeof updateNoticeModule.registryDocumentUrl,
+    "function",
+    "scripts/lib/update-notice.mjs exports registryDocumentUrl",
+  );
+  return updateNoticeModule.registryDocumentUrl(packageName);
+}
+
+test("the registry document URL encodes the scope separator of the published package", () => {
+  assert.equal(registryDocumentUrl("@rodush/grait"), registryUrl);
+});
+
+test("the registry document URL encodes every slash in a package name", () => {
+  assert.equal(registryDocumentUrl("@scope/a/b"), "https://registry.npmjs.org/@scope%2fa%2fb");
+});
+
+test("the update notice queries the registry document URL of the published package", () => {
+  assert.equal(updateNoticeModule.UPDATE_NOTICE_REGISTRY_URL, registryDocumentUrl("@rodush/grait"));
+});

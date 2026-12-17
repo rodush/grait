@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { isEntrypoint } from "../lib/entrypoint.mjs";
 import { bundledRuntime, runtimeFile } from "../lib/runtime-resources.mjs";
+import { INTERNAL_FLAGS } from "../lib/constants.mjs";
 
 /**
  * Runs the selected Node.js test files and reports the results.
@@ -12,7 +13,7 @@ import { bundledRuntime, runtimeFile } from "../lib/runtime-resources.mjs";
  */
 export async function runNodeSuite(patterns = process.argv.slice(2)) {
   const files = [];
-  if (patterns[0] === "--literal-files") {
+  if (patterns[0] === INTERNAL_FLAGS.LITERAL_FILES) {
     files.push(...patterns.slice(1).map((file) => `./${file}`));
   } else {
     for (const pattern of patterns) for await (const file of glob(pattern)) files.push(file);

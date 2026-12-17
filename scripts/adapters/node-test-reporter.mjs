@@ -1,5 +1,6 @@
 import { sanitizeObservation } from "./test-observation.mjs";
 import { isAbsolute, relative } from "node:path";
+import { ASSERTION_FAILURE_KIND } from "../lib/constants.mjs";
 // Emit stable repository-relative identities. A test name must be unique within
 // its file/suite; line numbers deliberately do not enter handoff identities.
 /**
@@ -37,7 +38,7 @@ export default async function* reporter(source) {
       if (cause?.code === "ERR_ASSERTION")
         failed.push({
           id,
-          kind: "assertion",
+          kind: ASSERTION_FAILURE_KIND,
           ...(cause.publicObservation
             ? { observation: sanitizeObservation(cause.publicObservation) }
             : {}),

@@ -1,10 +1,12 @@
 import { copyFile, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { ciTarball, fullSha, packageName, registryVersion } from "./lib/package-distribution.mjs";
+import { ciTarball, fullSha, registryVersion } from "./lib/package-distribution.mjs";
 import { command, withoutCredentials } from "./lib/setup-process.mjs";
+import { CLI_OPTIONS, PACKAGE_BASENAME, PACKAGE_NAME } from "./lib/constants.mjs";
 
-const packedFiles = ["LICENSE", "README.md", "dist/cli.mjs", "package.json"];
+/** Command-line options that only `pack-package` accepts. */
+const PACK_OPTIONS = Object.freeze({ OUTPUT: "output" });
 
 /**
  * Packs the existing build for the selected checkout and tests an isolated installation.
@@ -12,21 +14,27 @@ const packedFiles = ["LICENSE", "README.md", "dist/cli.mjs", "package.json"];
  */
 async function pack() {
   const { values } = parseArgs({
-    options: { revision: { type: "string" }, output: { type: "string" } },
+    options: {
+      [CLI_OPTIONS.REVISION]: { type: "string" },
+      [PACK_OPTIONS.OUTPUT]: { type: "string" },
+    },
   });
-  const { revision, output } = values;
+  const { [CLI_OPTIONS.REVISION]: revision, [PACK_OPTIONS.OUTPUT]: output } = values;
   const { stdout: head } = await command("git", ["rev-parse", "HEAD"]);
   if (!fullSha.test(revision ?? "") || head.trim() !== revision || !output)
     throw new Error("Provide --output and --revision matching the checked-out source SHA");
   const { stdout: source } = await command("git", ["show", `${revision}:package.json`]);
   const manifest = JSON.parse(source);
+  const cliEntry = manifest.bin?.[PACKAGE_BASENAME];
   if (
-    manifest.name !== packageName ||
+    manifest.name !== PACKAGE_NAME ||
+    typeof cliEntry !== "string" ||
     !registryVersion.test(manifest.version ?? "") ||
     manifest.graitDistribution !== ciTarball ||
     manifest.private
   )
     throw new Error("Invalid GRAIT source package metadata");
+  const packedFiles = ["LICENSE", "README.md", cliEntry, "package.json"];
 
   const archive = resolve(output);
   await mkdir(dirname(archive), { recursive: true });
@@ -36,7 +44,7 @@ async function pack() {
   delete env.NPM_TOKEN;
   try {
     const stage = join(temporary, "package");
-    await mkdir(join(stage, "dist"), { recursive: true });
+    await mkdir(join(stage, dirname(cliEntry)), { recursive: true });
     await Promise.all(
       packedFiles
         .filter((file) => file !== "package.json")
@@ -52,8 +60,8 @@ async function pack() {
       { cwd: stage, env },
     );
     const result = JSON.parse(stdout);
-    const packed = Array.isArray(result) ? result[0] : result[packageName];
-    if (!packed || packed.name !== packageName || packed.version !== manifest.version)
+    const packed = Array.isArray(result) ? result[0] : result[PACKAGE_NAME];
+    if (!packed || packed.name !== PACKAGE_NAME || packed.version !== manifest.version)
       throw new Error("npm did not report the expected GRAIT archive");
     const files = packed.files.map(({ path }) => path).sort();
     if (files.join("\n") !== packedFiles.join("\n"))
@@ -77,13 +85,13 @@ async function pack() {
     );
     const { stdout: installedVersion } = await command(
       process.execPath,
-      [join(prefix, "node_modules", ".bin", "grait"), "--version"],
+      [join(prefix, "node_modules", ".bin", PACKAGE_BASENAME), "--version"],
       { cwd: temporary, env },
     );
     if (installedVersion.trim() !== manifest.version)
       throw new Error("The installed GRAIT executable did not report the packed version");
     await rename(tarball, archive);
-    console.log(`Smoke-tested ${packageName}@${manifest.version} from ${revision}`);
+    console.log(`Smoke-tested ${PACKAGE_NAME}@${manifest.version} from ${revision}`);
   } finally {
     await rm(temporary, { recursive: true, force: true });
   }

@@ -1,8 +1,6 @@
 import { sameLogin, validateConfig } from "./policy.mjs";
 import { assertApplicationRunner } from "./verification.mjs";
-
-const sourceRepository = "rodush/grait";
-const configPath = "workflow.config.json";
+import { SOURCE_REPOSITORY, WORKFLOW_CONFIG_FILE } from "./constants.mjs";
 
 /**
  * Loads the trusted source-repository development configuration.
@@ -13,24 +11,24 @@ const configPath = "workflow.config.json";
  */
 export async function repositoryDevelopmentConfig(config, api, { trustedConfig = false } = {}) {
   const { controllerRepository: repository } = config;
-  const source = sameLogin(repository, sourceRepository);
+  const source = sameLogin(repository, SOURCE_REPOSITORY);
   if (!source && !trustedConfig) return { config, development: false };
   const trustedBranch = source ? "the GRAIT default branch" : "the repository default branch";
 
   // The Contents API uses the repository's default branch when no ref is supplied.
   let file;
   try {
-    file = await api.request(`repos/${repository}/contents/${configPath}`);
+    file = await api.request(`repos/${repository}/contents/${WORKFLOW_CONFIG_FILE}`);
   } catch (error) {
     if (error?.status === 404)
-      throw new Error(`Missing trusted ${configPath} on ${trustedBranch}`, {
+      throw new Error(`Missing trusted ${WORKFLOW_CONFIG_FILE} on ${trustedBranch}`, {
         cause: error,
       });
     throw error;
   }
 
   if (file?.type !== "file" || file.encoding !== "base64" || typeof file.content !== "string")
-    throw new Error(`Cannot read ${configPath} from ${trustedBranch}`);
+    throw new Error(`Cannot read ${WORKFLOW_CONFIG_FILE} from ${trustedBranch}`);
 
   try {
     const content = file.content.replace(/\r?\n/g, "");
@@ -73,6 +71,6 @@ export async function repositoryDevelopmentConfig(config, api, { trustedConfig =
       development: true,
     };
   } catch (cause) {
-    throw new Error(`Invalid trusted ${configPath} on ${trustedBranch}`, { cause });
+    throw new Error(`Invalid trusted ${WORKFLOW_CONFIG_FILE} on ${trustedBranch}`, { cause });
   }
 }

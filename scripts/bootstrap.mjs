@@ -23,6 +23,23 @@ import { SetupState } from "./lib/setup-state.mjs";
 import { configureRepositoryRules } from "./lib/ruleset-setup.mjs";
 import { isEntrypoint } from "./lib/entrypoint.mjs";
 import { bundledRuntime } from "./lib/runtime-resources.mjs";
+import {
+  AUTOMATION_ENABLED_VALUES,
+  CLI_OPTIONS,
+  DEFAULT_CODEOWNERS,
+  EXIT_CODES,
+  PROJECT_SETUP_STATES,
+  REPOSITORY_FILES,
+  REPOSITORY_VARIABLES,
+  RULESET_ENFORCEMENT_STATES,
+  SETUP_ERROR_CODES,
+  SETUP_STATE_KEYS,
+  WORKFLOW_CONFIG_FILE,
+} from "./lib/constants.mjs";
+import { projectBinding, projectBindingRepository } from "./lib/naming.mjs";
+
+/** Placeholder shown in the plan for values the operator has not supplied. */
+const UNCONFIGURED = "UNCONFIGURED";
 
 /**
  * Runs the bootstrap CLI workflow.
@@ -33,34 +50,34 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
   const { values } = parseArgs({
     args,
     options: {
-      repo: { type: "string" },
-      "project-owner": { type: "string" },
-      "project-number": { type: "string" },
-      maintainers: { type: "string" },
-      "writer-login": { type: "string" },
-      "reviewer-login": { type: "string" },
-      "writer-bot-user-id": { type: "string" },
-      "reviewer-app-id": { type: "string" },
-      "reviewer-bot-user-id": { type: "string" },
-      "setup-root": { type: "string" },
-      "release-app-id": { type: "string" },
-      "status-app-id": { type: "string" },
-      apply: { type: "boolean", default: false },
-      "acknowledge-unenforced-rules": { type: "boolean" },
+      [CLI_OPTIONS.REPO]: { type: "string" },
+      [SETUP_STATE_KEYS.PROJECT_OWNER]: { type: "string" },
+      [SETUP_STATE_KEYS.PROJECT_NUMBER]: { type: "string" },
+      [CLI_OPTIONS.MAINTAINERS]: { type: "string" },
+      [SETUP_STATE_KEYS.WRITER_LOGIN]: { type: "string" },
+      [SETUP_STATE_KEYS.REVIEWER_LOGIN]: { type: "string" },
+      [CLI_OPTIONS.WRITER_BOT_USER_ID]: { type: "string" },
+      [CLI_OPTIONS.REVIEWER_APP_ID]: { type: "string" },
+      [CLI_OPTIONS.REVIEWER_BOT_USER_ID]: { type: "string" },
+      [CLI_OPTIONS.SETUP_ROOT]: { type: "string" },
+      [SETUP_STATE_KEYS.RELEASE_APP_ID]: { type: "string" },
+      [CLI_OPTIONS.STATUS_APP_ID]: { type: "string" },
+      [CLI_OPTIONS.APPLY]: { type: "boolean", default: false },
+      [CLI_OPTIONS.ACKNOWLEDGE_UNENFORCED_RULES]: { type: "boolean" },
     },
   });
-  const config = JSON.parse(await readFile("workflow.config.json", "utf8"));
-  const repo = values.repo || config.controllerRepository;
-  let projectOwner = values["project-owner"] || repo?.split("/")[0];
-  const maintainers = (values.maintainers || "")
+  const config = JSON.parse(await readFile(WORKFLOW_CONFIG_FILE, "utf8"));
+  const repo = values[CLI_OPTIONS.REPO] || config.controllerRepository;
+  let projectOwner = values[SETUP_STATE_KEYS.PROJECT_OWNER] || repo?.split("/")[0];
+  const maintainers = (values[CLI_OPTIONS.MAINTAINERS] || "")
     .split(",")
     .map((name) => name.trim().replace(/^@/, ""))
     .filter(Boolean);
   const plan = {
-    repository: repo || "UNCONFIGURED",
-    projectOwner: projectOwner || "UNCONFIGURED",
-    project: values["project-number"]
-      ? `Bind project ${values["project-number"]}`
+    repository: repo || UNCONFIGURED,
+    projectOwner: projectOwner || UNCONFIGURED,
+    project: values[SETUP_STATE_KEYS.PROJECT_NUMBER]
+      ? `Bind project ${values[SETUP_STATE_KEYS.PROJECT_NUMBER]}`
       : "Create a project with a default Kanban view",
     statuses: config.statuses,
     maxInProgress: config.maxInProgress,
@@ -68,8 +85,8 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
     engine: config.engine,
     authentication: config.authentication,
     maintainers,
-    writer: values["writer-login"] || "UNCONFIGURED",
-    reviewer: values["reviewer-login"] || "UNCONFIGURED",
+    writer: values[SETUP_STATE_KEYS.WRITER_LOGIN] || UNCONFIGURED,
+    reviewer: values[SETUP_STATE_KEYS.REVIEWER_LOGIN] || UNCONFIGURED,
     askSetupRules,
     repositorySettings,
     rulesets: [
@@ -79,10 +96,10 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
     releaseEnvironment:
       "Selected human maintainers approve releases; the requesting human may approve",
     automationEnabled: false,
-    acknowledgeUnenforcedRules: Boolean(values["acknowledge-unenforced-rules"]),
+    acknowledgeUnenforcedRules: Boolean(values[CLI_OPTIONS.ACKNOWLEDGE_UNENFORCED_RULES]),
   };
 
-  if (!values.apply) {
+  if (!values[CLI_OPTIONS.APPLY]) {
     console.log(JSON.stringify(plan, null, 2));
     console.log(
       "Plan only. Supply all identities and use --apply to configure a derived repository.",
@@ -91,37 +108,45 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
     try {
       if (!/^[\w.-]+\/[\w.-]+$/.test(repo || "") || !/^[\w-]+$/.test(projectOwner || ""))
         throw new Error("Provide --repo owner/repo and a valid --project-owner");
-      if (!maintainers.length || !values["writer-login"] || !values["reviewer-login"])
+      if (
+        !maintainers.length ||
+        !values[SETUP_STATE_KEYS.WRITER_LOGIN] ||
+        !values[SETUP_STATE_KEYS.REVIEWER_LOGIN]
+      )
         throw new Error("Maintainers, writer login, and reviewer login are required");
       if (
-        sameLogin(values["writer-login"], values["reviewer-login"]) ||
+        sameLogin(values[SETUP_STATE_KEYS.WRITER_LOGIN], values[SETUP_STATE_KEYS.REVIEWER_LOGIN]) ||
         maintainers.some(
           (name) =>
-            sameLogin(name, values["writer-login"]) || sameLogin(name, values["reviewer-login"]),
+            sameLogin(name, values[SETUP_STATE_KEYS.WRITER_LOGIN]) ||
+            sameLogin(name, values[SETUP_STATE_KEYS.REVIEWER_LOGIN]),
         )
       )
         throw new Error(
           "Human operators, implementation identity, and reviewer identity must be separate",
         );
-      if (values["project-number"] && !/^[1-9]\d*$/.test(values["project-number"]))
+      if (
+        values[SETUP_STATE_KEYS.PROJECT_NUMBER] &&
+        !/^[1-9]\d*$/.test(values[SETUP_STATE_KEYS.PROJECT_NUMBER])
+      )
         throw new Error("Invalid project number");
-      const suppliedStatusAppId = values["status-app-id"];
+      const suppliedStatusAppId = values[CLI_OPTIONS.STATUS_APP_ID];
       if (suppliedStatusAppId !== undefined && !identityNumber(suppliedStatusAppId))
         throw new Error("Status App ID must be a positive safe integer");
       const hasNumericOptions = [
-        "writer-bot-user-id",
-        "reviewer-app-id",
-        "reviewer-bot-user-id",
+        CLI_OPTIONS.WRITER_BOT_USER_ID,
+        CLI_OPTIONS.REVIEWER_APP_ID,
+        CLI_OPTIONS.REVIEWER_BOT_USER_ID,
       ].some((name) => values[name] !== undefined);
       const suppliedBindings = hasNumericOptions
         ? publishingBindings({
             writer: {
               id: identityNumber(suppliedStatusAppId),
-              botUserId: identityNumber(values["writer-bot-user-id"]),
+              botUserId: identityNumber(values[CLI_OPTIONS.WRITER_BOT_USER_ID]),
             },
             reviewer: {
-              id: identityNumber(values["reviewer-app-id"]),
-              botUserId: identityNumber(values["reviewer-bot-user-id"]),
+              id: identityNumber(values[CLI_OPTIONS.REVIEWER_APP_ID]),
+              botUserId: identityNumber(values[CLI_OPTIONS.REVIEWER_BOT_USER_ID]),
             },
           })
         : null;
@@ -156,7 +181,7 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
         const partial = bindingNames.some((name) => !publishedVariables.has(name));
         const { state } =
           partial && suppliedBindings
-            ? await SetupState.read(repo, values["setup-root"])
+            ? await SetupState.read(repo, values[CLI_OPTIONS.SETUP_ROOT])
             : { state: {} };
         assertSetupPublishingBindings(publishedVariables, state);
         if (partial)
@@ -195,35 +220,56 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
         !actors.some((actor) => sameLogin(actor.login, operator.login))
       )
         throw new Error("Bootstrap must authenticate as a configured human operator");
-      if (variable("PROJECT_OWNER")) {
+      if (variable(REPOSITORY_VARIABLES.PROJECT_OWNER)) {
         if (
-          values["project-owner"] &&
-          !sameLogin(values["project-owner"], variable("PROJECT_OWNER"))
+          values[SETUP_STATE_KEYS.PROJECT_OWNER] &&
+          !sameLogin(
+            values[SETUP_STATE_KEYS.PROJECT_OWNER],
+            variable(REPOSITORY_VARIABLES.PROJECT_OWNER),
+          )
         )
           throw new Error("Project owner conflicts with the recorded Project binding");
-        projectOwner = variable("PROJECT_OWNER");
+        projectOwner = variable(REPOSITORY_VARIABLES.PROJECT_OWNER);
       }
-      const recordedNumber = variable("PROJECT_NUMBER");
+      const recordedNumber = variable(REPOSITORY_VARIABLES.PROJECT_NUMBER);
       if (recordedNumber && !/^[1-9]\d*$/.test(recordedNumber))
         throw new Error("Recorded Project number is invalid");
-      if (recordedNumber && values["project-number"] && recordedNumber !== values["project-number"])
+      if (
+        recordedNumber &&
+        values[SETUP_STATE_KEYS.PROJECT_NUMBER] &&
+        recordedNumber !== values[SETUP_STATE_KEYS.PROJECT_NUMBER]
+      )
         throw new Error("Project number conflicts with the recorded Project binding");
-      const projectNumber = values["project-number"] || recordedNumber;
-      const recordedId = variable("PROJECT_ID");
-      if (!recordedId && !projectNumber && variable("PROJECT_SETUP_STATUS") === "creating")
+      const projectNumber = values[SETUP_STATE_KEYS.PROJECT_NUMBER] || recordedNumber;
+      const recordedId = variable(REPOSITORY_VARIABLES.PROJECT_ID);
+      if (
+        !recordedId &&
+        !projectNumber &&
+        variable(REPOSITORY_VARIABLES.PROJECT_SETUP_STATUS) === PROJECT_SETUP_STATES.CREATING
+      )
         throw new Error(
           "Project creation was interrupted. Inspect GitHub and provide the existing --project-number before retrying",
         );
       if (
-        currentVariables.some((item) => item.name === "AUTOMATION_ENABLED" && item.value === "true")
+        currentVariables.some(
+          (item) =>
+            item.name === REPOSITORY_VARIABLES.AUTOMATION_ENABLED &&
+            item.value === AUTOMATION_ENABLED_VALUES.TRUE,
+        )
       )
         throw new Error("Disable automation before reconfiguring a live repository");
-      if (!currentVariables.some((item) => item.name === "AUTOMATION_ENABLED")) {
+      if (!currentVariables.some((item) => item.name === REPOSITORY_VARIABLES.AUTOMATION_ENABLED)) {
         await api.request(`repos/${repo}/actions/variables`, {
           method: "POST",
-          body: { name: "AUTOMATION_ENABLED", value: "false" },
+          body: {
+            name: REPOSITORY_VARIABLES.AUTOMATION_ENABLED,
+            value: AUTOMATION_ENABLED_VALUES.FALSE,
+          },
         });
-        currentVariables.push({ name: "AUTOMATION_ENABLED", value: "false" });
+        currentVariables.push({
+          name: REPOSITORY_VARIABLES.AUTOMATION_ENABLED,
+          value: AUTOMATION_ENABLED_VALUES.FALSE,
+        });
       }
       const owner = await api.request(`users/${projectOwner}`);
       let project;
@@ -248,7 +294,7 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
         project = result.node;
         if (!project?.id || !project.number) throw new Error("Recorded Project is inaccessible");
       } else {
-        await setVariable("PROJECT_SETUP_STATUS", "creating");
+        await setVariable(REPOSITORY_VARIABLES.PROJECT_SETUP_STATUS, PROJECT_SETUP_STATES.CREATING);
         const result = await projectApi.graphql(
           `mutation($owner: ID!, $title: String!) {
         createProjectV2(input: { ownerId: $owner, title: $title }) { projectV2 { id number url shortDescription } }
@@ -265,23 +311,23 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
         throw new Error("GitHub returned an invalid Project identity");
       if (recordedId && project.id !== recordedId)
         throw new Error("Project identity conflicts with the recorded Project binding");
-      const binding = `[agent-controller:${repo}]`;
-      const previousBinding = project.shortDescription?.match(/\[agent-controller:([^\]]+)\]/)?.[1];
+      const binding = projectBinding(repo);
+      const previousBinding = projectBindingRepository(project.shortDescription);
       if (previousBinding && !sameLogin(previousBinding, repo))
         throw new Error("Project is already bound to another orchestrator repository");
       // Save the returned identity before further configuration; never create a duplicate on retry.
-      await setVariable("PROJECT_ID", project.id);
-      await setVariable("PROJECT_NUMBER", project.number);
-      await setVariable("PROJECT_OWNER", projectOwner);
+      await setVariable(REPOSITORY_VARIABLES.PROJECT_ID, project.id);
+      await setVariable(REPOSITORY_VARIABLES.PROJECT_NUMBER, project.number);
+      await setVariable(REPOSITORY_VARIABLES.PROJECT_OWNER, projectOwner);
       if (newlyCreated) {
-        await setVariable("PROJECT_CREATED_ID", project.id);
-        await setVariable("PROJECT_SETUP_STATUS", "created");
+        await setVariable(REPOSITORY_VARIABLES.PROJECT_CREATED_ID, project.id);
+        await setVariable(REPOSITORY_VARIABLES.PROJECT_SETUP_STATUS, PROJECT_SETUP_STATES.CREATED);
       }
       const initializeProject =
         newlyCreated ||
         (recordedId === project.id &&
-          variable("PROJECT_CREATED_ID") === project.id &&
-          variable("PROJECT_SETUP_STATUS") === "created");
+          variable(REPOSITORY_VARIABLES.PROJECT_CREATED_ID) === project.id &&
+          variable(REPOSITORY_VARIABLES.PROJECT_SETUP_STATUS) === PROJECT_SETUP_STATES.CREATED);
       const description = previousBinding
         ? project.shortDescription
         : [project.shortDescription, binding].filter(Boolean).join(" ");
@@ -343,26 +389,42 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
         `mutation($project: ID!, $repository: ID!) { linkProjectV2ToRepository(input: { projectId: $project, repositoryId: $repository }) { repository { id } } }`,
         { project: project.id, repository: repository.node_id },
       );
-      await setVariable("PROJECT_SETUP_STATUS", "initialized");
+      await setVariable(
+        REPOSITORY_VARIABLES.PROJECT_SETUP_STATUS,
+        PROJECT_SETUP_STATES.INITIALIZED,
+      );
       await api.request(`repos/${repo}`, { method: "PATCH", body: repositorySettings });
       const recordedWriter = variable(publishingRoles.writer.app);
       if (recordedWriter && suppliedStatusAppId && recordedWriter !== suppliedStatusAppId)
         throw new Error("Status App ID differs from the recorded writer identity");
       const statusAppId =
         identityNumber(suppliedStatusAppId ?? recordedWriter) ??
-        (values["writer-login"].endsWith("[bot]")
-          ? (await api.request(`apps/${values["writer-login"].replace(/\[bot\]$/, "")}`)).id
+        (values[SETUP_STATE_KEYS.WRITER_LOGIN].endsWith("[bot]")
+          ? (
+              await api.request(
+                `apps/${values[SETUP_STATE_KEYS.WRITER_LOGIN].replace(/\[bot\]$/, "")}`,
+              )
+            ).id
           : null);
-      const releaseAppId = values["release-app-id"] ?? variable("RELEASE_APP_ID");
+      const releaseAppId =
+        values[SETUP_STATE_KEYS.RELEASE_APP_ID] ?? variable(REPOSITORY_VARIABLES.RELEASE_APP_ID);
       if (releaseAppId) {
         const reviewerAppId =
           identityNumber(
             suppliedBindings?.REVIEW_APP_ID ?? variable(publishingRoles.reviewer.app),
-          ) ?? (await api.request(`apps/${values["reviewer-login"].replace(/\[bot\]$/, "")}`)).id;
+          ) ??
+          (
+            await api.request(
+              `apps/${values[SETUP_STATE_KEYS.REVIEWER_LOGIN].replace(/\[bot\]$/, "")}`,
+            )
+          ).id;
         if ([statusAppId, reviewerAppId].includes(Number(releaseAppId)))
           throw new Error("Release App must be separate from implementation and review Apps");
       }
-      await setVariable("RULESET_ENFORCEMENT", "pending");
+      await setVariable(
+        REPOSITORY_VARIABLES.RULESET_ENFORCEMENT,
+        RULESET_ENFORCEMENT_STATES.PENDING,
+      );
       const { enforcement } = await configureRepositoryRules({
         api,
         repo,
@@ -371,19 +433,19 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
           statusAppId,
           releaseAppId,
           actionsAppId,
-          values["setup-root"] ? configurationValidationCheckName : undefined,
+          values[CLI_OPTIONS.SETUP_ROOT] ? configurationValidationCheckName : undefined,
         ),
         phase: "stage",
-        preserveActiveBranchRules: Boolean(values["setup-root"]),
-        acknowledgeUnenforced: Boolean(values["acknowledge-unenforced-rules"]),
-        ...(values["setup-root"]
+        preserveActiveBranchRules: Boolean(values[CLI_OPTIONS.SETUP_ROOT]),
+        acknowledgeUnenforced: Boolean(values[CLI_OPTIONS.ACKNOWLEDGE_UNENFORCED_RULES]),
+        ...(values[CLI_OPTIONS.SETUP_ROOT]
           ? {
               prompt: () => askSetupRules(),
               log: rulesetSetupLog,
             }
           : {}),
       });
-      await setVariable("RULESET_ENFORCEMENT", enforcement);
+      await setVariable(REPOSITORY_VARIABLES.RULESET_ENFORCEMENT, enforcement);
       for (const [name, color] of [
         [config.labels.automated, "0E8A16"],
         [config.labels.admitted, "1D76DB"],
@@ -394,7 +456,7 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
         if (!labels.some((label) => label.name === name))
           await api.request(`repos/${repo}/labels`, { method: "POST", body: { name, color } });
       }
-      if (values["release-app-id"]) {
+      if (values[SETUP_STATE_KEYS.RELEASE_APP_ID]) {
         await api.request(`repos/${repo}/environments/release`, {
           method: "PUT",
           body: {
@@ -408,27 +470,29 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
         });
       }
       const variables = {
-        ...(values["release-app-id"] ? { RELEASE_APP_ID: values["release-app-id"] } : {}),
-        PROJECT_ID: project.id,
-        PROJECT_NUMBER: String(project.number),
-        PROJECT_OWNER: projectOwner,
+        ...(values[SETUP_STATE_KEYS.RELEASE_APP_ID]
+          ? { [REPOSITORY_VARIABLES.RELEASE_APP_ID]: values[SETUP_STATE_KEYS.RELEASE_APP_ID] }
+          : {}),
+        [REPOSITORY_VARIABLES.PROJECT_ID]: project.id,
+        [REPOSITORY_VARIABLES.PROJECT_NUMBER]: String(project.number),
+        [REPOSITORY_VARIABLES.PROJECT_OWNER]: projectOwner,
         ...(suppliedBindings && {
           ...suppliedBindings,
-          AUTOMATION_LOGIN: values["writer-login"],
-          REVIEW_LOGIN: values["reviewer-login"],
+          [REPOSITORY_VARIABLES.AUTOMATION_LOGIN]: values[SETUP_STATE_KEYS.WRITER_LOGIN],
+          [REPOSITORY_VARIABLES.REVIEW_LOGIN]: values[SETUP_STATE_KEYS.REVIEWER_LOGIN],
         }),
-        AUTOMATION_ENABLED: "false",
+        [REPOSITORY_VARIABLES.AUTOMATION_ENABLED]: AUTOMATION_ENABLED_VALUES.FALSE,
       };
       for (const [name, value] of Object.entries(variables)) await setVariable(name, value);
       config.controllerRepository = repo;
       config.humanOperators = actors.map((actor) => actor.login);
-      await writeFile("workflow.config.json", `${JSON.stringify(config, null, 2)}\n`);
-      const originalOwners = await readFile(".github/CODEOWNERS", "utf8").catch((error) => {
-        if (error.code === "ENOENT") return "# Human ownership is required for every change.\n";
+      await writeFile(WORKFLOW_CONFIG_FILE, `${JSON.stringify(config, null, 2)}\n`);
+      const originalOwners = await readFile(REPOSITORY_FILES.CODEOWNERS, "utf8").catch((error) => {
+        if (error.code === "ENOENT") return DEFAULT_CODEOWNERS;
         throw error;
       });
       await writeFile(
-        ".github/CODEOWNERS",
+        REPOSITORY_FILES.CODEOWNERS,
         preserveCodeowners(originalOwners, config.humanOperators),
       );
       console.log(
@@ -439,7 +503,10 @@ export async function bootstrapMain(args = process.argv.slice(2)) {
       console.error(
         "Setup can be partially applied. Inspect the repository and project before rerunning; automation has not been enabled.",
       );
-      process.exitCode = error.code === "RULESET_SETUP_PENDING" ? 2 : 1;
+      process.exitCode =
+        error.code === SETUP_ERROR_CODES.RULESET_SETUP_PENDING
+          ? EXIT_CODES.SETUP_PENDING
+          : EXIT_CODES.FAILURE;
     }
   }
 }

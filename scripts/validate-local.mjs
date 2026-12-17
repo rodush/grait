@@ -5,6 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs, stripVTControlCharacters } from "node:util";
 
+/** Command-line options that only `validate-local` accepts. */
+const VALIDATE_OPTIONS = Object.freeze({ PACK: "pack" });
+
 const requiredChecks = ["check", "bundle:check", "format:check", "lint:md"];
 const diagnosticLineLimit = 280;
 const environmentFailure =
@@ -117,10 +120,11 @@ async function runCheck(name, args, directory, env) {
  * @returns {Promise<void>} Resolves after all selected checks report a result.
  */
 async function main() {
-  const { values } = parseArgs({ options: { pack: { type: "boolean" } } });
+  const { values } = parseArgs({ options: { [VALIDATE_OPTIONS.PACK]: { type: "boolean" } } });
   const directory = await mkdtemp(join(tmpdir(), "grait-validation-"));
   const checks = requiredChecks.map((name) => [name, ["run", name]]);
-  if (values.pack) checks.push(["pack", ["pack", "--dry-run", "--ignore-scripts"]]);
+  if (values[VALIDATE_OPTIONS.PACK])
+    checks.push([VALIDATE_OPTIONS.PACK, ["pack", "--dry-run", "--ignore-scripts"]]);
 
   const cache = join(directory, "npm-cache");
   const npmLogs = join(directory, "npm-logs");

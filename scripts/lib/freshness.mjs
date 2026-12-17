@@ -2,41 +2,59 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { withoutCredentials } from "./setup-process.mjs";
 import { bundledRuntime, runtimeDirectory } from "./runtime-resources.mjs";
-
-export const STATE_CHANGING_COMMANDS = new Set([
-  "orchestrator ready",
-  "orchestrator rescope",
-  "orchestrator claim",
-  "orchestrator worktree",
-  "orchestrator worker",
-  "orchestrator verify",
-  "orchestrator handoff",
-  "orchestrator next",
-  "orchestrator resume-review",
-  "orchestrator review",
-  "orchestrator ready-pr",
-  "orchestrator sync",
-  "github push",
-  "github pr",
-]);
-export const READ_ONLY_COMMANDS = new Set(["orchestrator status", "github checks"]);
-export const INSTALLATION_FILE = ".grait/installation.json";
-export const SOURCE_REPOSITORY = "rodush/grait";
-export const SOURCE_DEFAULT_BRANCH = "main";
-
-const CONFIG_FILE = "workflow.config.json";
-const PACKAGE_NAME = "@rodush/grait";
-const GITHUB_URL = "https://github.com";
-const NO_CREDENTIAL_HELPERS = ["-c", "credential.helper="];
-const TOKEN_CREDENTIAL_HELPER = ["-c", "credential.helper=!gh auth git-credential"];
-const UNSHALLOW = "--unshallow";
+import {
+  CLI_COMMANDS,
+  GITHUB_COMMANDS,
+  INSTALLATION_FILE,
+  INSTALLER_WORKFLOW_PATH,
+  NO_CREDENTIAL_HELPERS,
+  ORCHESTRATOR_COMMANDS,
+  PACKAGE_NAME,
+  SOURCE_DEFAULT_BRANCH,
+  SOURCE_REPOSITORY,
+  TDD_STAGES,
+  TOKEN_CREDENTIAL_HELPER,
+  WORKFLOW_CONFIG_FILE,
+} from "./constants.mjs";
+import { gitPackageSpec, repositoryCloneUrl } from "./naming.mjs";
 
 /**
- * Builds the HTTPS clone URL of a GitHub repository.
- * @param {string} repo - Repository full name.
- * @returns {string} Remote URL.
+ * Qualifies `grait orchestrator` tasks as freshness command names, such as `orchestrator claim`.
+ * @param {string[]} tasks - Orchestrator tasks.
+ * @returns {string[]} Qualified command names.
  */
-const repositoryUrl = (repo) => `${GITHUB_URL}/${repo}.git`;
+const orchestratorCommands = (tasks) => tasks.map((task) => `${CLI_COMMANDS.ORCHESTRATOR} ${task}`);
+
+/**
+ * Qualifies `grait github` tasks as freshness command names, such as `github push`.
+ * @param {string[]} tasks - GitHub tasks.
+ * @returns {string[]} Qualified command names.
+ */
+const githubCommands = (tasks) => tasks.map((task) => `${CLI_COMMANDS.GITHUB} ${task}`);
+
+export const STATE_CHANGING_COMMANDS = new Set([
+  ...orchestratorCommands([
+    ORCHESTRATOR_COMMANDS.READY,
+    ORCHESTRATOR_COMMANDS.RESCOPE,
+    ORCHESTRATOR_COMMANDS.CLAIM,
+    ORCHESTRATOR_COMMANDS.WORKTREE,
+    ORCHESTRATOR_COMMANDS.WORKER,
+    ORCHESTRATOR_COMMANDS.VERIFY,
+    ORCHESTRATOR_COMMANDS.HANDOFF,
+    ORCHESTRATOR_COMMANDS.NEXT,
+    ORCHESTRATOR_COMMANDS.RESUME_REVIEW,
+    ORCHESTRATOR_COMMANDS.REVIEW,
+    ORCHESTRATOR_COMMANDS.READY_PR,
+    ORCHESTRATOR_COMMANDS.SYNC,
+  ]),
+  ...githubCommands([GITHUB_COMMANDS.PUSH, GITHUB_COMMANDS.PR]),
+]);
+export const READ_ONLY_COMMANDS = new Set([
+  ...orchestratorCommands([ORCHESTRATOR_COMMANDS.STATUS]),
+  ...githubCommands([GITHUB_COMMANDS.CHECKS]),
+]);
+
+const UNSHALLOW = "--unshallow";
 
 const SOURCE_ORIGIN = new RegExp(
   `^(?:https://github\\.com/|(?:ssh://)?git@github\\.com[:/])${SOURCE_REPOSITORY}(?:\\.git)?/?$`,
@@ -163,7 +181,7 @@ async function fetchRepository({ root, git, repo, refspec, fetchOptions = [], to
     "fetch",
     "--no-tags",
     ...fetchOptions,
-    repositoryUrl(repo),
+    repositoryCloneUrl(repo),
     refspec,
   ];
   try {
@@ -204,7 +222,7 @@ export async function trustedDefaultBranchCli({ root, repo, defaultBranch, git }
  * @returns {string} Remedy text.
  */
 function defaultBranchRemedy({ repo, defaultBranch, checkedOut, behind }) {
-  const fetch = `git fetch ${repositoryUrl(repo)} ${defaultBranch}`;
+  const fetch = `git fetch ${repositoryCloneUrl(repo)} ${defaultBranch}`;
   const onDefault = checkedOut === defaultBranch;
   if (behind)
     return onDefault
@@ -225,7 +243,7 @@ export async function assertDefaultBranchCurrent({ root, repo, defaultBranch, gi
   const local = resolved.stdout.trim();
   if (resolved.code !== 0 || !FULL_SHA.test(local))
     throw new Error(
-      `Local ${defaultBranch} is missing; remote ${defaultBranch} of ${repo} is ${remote}. Create it first: git fetch ${repositoryUrl(repo)} ${defaultBranch}:${defaultBranch}`,
+      `Local ${defaultBranch} is missing; remote ${defaultBranch} of ${repo} is ${remote}. Create it first: git fetch ${repositoryCloneUrl(repo)} ${defaultBranch}:${defaultBranch}`,
     );
   if (local === remote) return;
   const behind = (await run(["merge-base", "--is-ancestor", local, remote], true)).code === 0;
@@ -251,14 +269,14 @@ export async function missingGreenMessage({
   git,
   pr,
   recordedHead,
-  phase = "review",
+  phase = TDD_STAGES.REVIEW,
   head,
   localHead = head,
 }) {
   const base = "Current-head Green evidence is required";
   if (!FULL_SHA.test(recordedHead || ""))
     return `${base}. No Green handoff is recorded; complete the tester and implementer handoffs`;
-  if (phase !== "review")
+  if (phase !== TDD_STAGES.REVIEW)
     return `${base}. The recorded handoff is unfinished (phase ${phase}); complete the tester and implementer handoffs`;
   if (recordedHead === head && localHead !== head)
     return `${base}. Local HEAD ${localHead} has unpublished commits after recorded Green ${recordedHead}, which is still the head of PR #${pr}; complete the tester and implementer handoffs for them`;
@@ -315,7 +333,7 @@ async function hasSourceOrigin(directory, git) {
 async function controllerRepository(root) {
   try {
     const { controllerRepository: repo } = JSON.parse(
-      await readFile(join(root, CONFIG_FILE), "utf8"),
+      await readFile(join(root, WORKFLOW_CONFIG_FILE), "utf8"),
     );
     return typeof repo === "string" ? repo.toLowerCase() : undefined;
   } catch {
@@ -349,11 +367,11 @@ async function sourceCheckout(root, git) {
 async function pinnedRemedy(root, pin) {
   let workflow = "";
   try {
-    workflow = await readFile(join(root, ".github/workflows/grait.yml"), "utf8");
+    workflow = await readFile(join(root, INSTALLER_WORKFLOW_PATH), "utf8");
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
-  const historical = `git+${repositoryUrl(SOURCE_REPOSITORY)}#${pin.revision}`;
+  const historical = `${gitPackageSpec(SOURCE_REPOSITORY)}#${pin.revision}`;
   const transport =
     pin.revision && workflow.includes(historical)
       ? `--allow-git=all --ignore-scripts --package=${historical}`

@@ -1,7 +1,7 @@
 import { matchesGlob } from "node:path";
 import { digest } from "./policy.mjs";
-
-export const TDD_ROLES = ["tester", "implementer"];
+import { ASSERTION_FAILURE_KIND, ROLES, TDD_ROLES, TDD_STAGES } from "./constants.mjs";
+import { issueBranch } from "./naming.mjs";
 
 /**
  * Validates a repository path pattern and extracts its fixed path prefix.
@@ -177,17 +177,17 @@ export function assertTddWriteScopes(config) {
 export function assertRoleChanges(files, role, config) {
   const tdd = validateTddConfig(config);
   const scopes =
-    role === "tester"
+    role === ROLES.TESTER
       ? config.allowedWritePaths
-      : role === "implementer"
+      : role === ROLES.IMPLEMENTER
         ? tdd.implementationPaths
         : null;
   if (!scopes) throw new Error("Unknown TDD role");
-  if (role === "tester" && !testPathPatterns(tdd).length)
+  if (role === ROLES.TESTER && !testPathPatterns(tdd).length)
     throw new Error(
       "Configure tdd.testPatterns (or tdd.testPaths) in workflow.config.json before changing tests",
     );
-  if (role === "implementer" && !scopes.length)
+  if (role === ROLES.IMPLEMENTER && !scopes.length)
     throw new Error(
       "Configure allowedWritePaths and tdd.implementationPaths in workflow.config.json before making implementation changes",
     );
@@ -201,7 +201,7 @@ export function assertRoleChanges(files, role, config) {
         config.protectedPaths.some((scope) =>
           matchesPath(path, scope.endsWith("/") ? scope + "**" : scope),
         ) ||
-        (role === "tester" ? !isTestPath(path, config) : isTestPath(path, config))
+        (role === ROLES.TESTER ? !isTestPath(path, config) : isTestPath(path, config))
       )
         throw new Error(`${role} cannot change ${path}`);
   }
@@ -222,7 +222,7 @@ export function createHandoff({ issue, branch, head, baseline, acceptanceDigest,
   if (
     !Number.isSafeInteger(issue) ||
     issue < 1 ||
-    branch !== `agent/issue-${issue}` ||
+    branch !== issueBranch(issue) ||
     !/^[a-f0-9]{40}$/.test(head) ||
     !/^[a-f0-9]{64}$/.test(acceptanceDigest)
   )
@@ -239,8 +239,8 @@ export function createHandoff({ issue, branch, head, baseline, acceptanceDigest,
     baseline,
     acceptanceDigest,
     cycle,
-    owner: "tester",
-    phase: "tests",
+    owner: ROLES.TESTER,
+    phase: TDD_STAGES.TESTS,
     evidence: [],
   };
 }
@@ -278,9 +278,9 @@ export function validateEvidence(
     new Set(identities).size !== identities.length
   )
     throw new Error(
-      `${phase === "green" ? "Green" : "Red"} evidence contains invalid or duplicate test identities`,
+      `${phase === TDD_STAGES.GREEN ? "Green" : "Red"} evidence contains invalid or duplicate test identities`,
     );
-  if (phase === "red") {
+  if (phase === TDD_STAGES.RED) {
     if (
       !Array.isArray(expectedFailures) ||
       !expectedFailures.length ||
@@ -289,13 +289,13 @@ export function validateEvidence(
       throw new Error("Tester must name the expected failing acceptance tests");
     const failures = report.failed.map((test) => test.id).sort();
     if (
-      report.failed.some((test) => test.kind !== "assertion") ||
+      report.failed.some((test) => test.kind !== ASSERTION_FAILURE_KIND) ||
       JSON.stringify(failures) !== JSON.stringify([...expectedFailures].sort())
     )
       throw new Error("Red requires exactly the expected assertion failures");
-  } else if (phase !== "green" || report.failed.length)
+  } else if (phase !== TDD_STAGES.GREEN || report.failed.length)
     throw new Error("Green requires all executed tests to pass");
-  if (phase === "green" && expectedFailures?.some((id) => !report.passed.includes(id)))
+  if (phase === TDD_STAGES.GREEN && expectedFailures?.some((id) => !report.passed.includes(id)))
     throw new Error("Green must execute and pass every accepted test");
   return digest(JSON.stringify(report));
 }
@@ -308,7 +308,7 @@ export function validateEvidence(
  * @returns {object} Implementer-owned handoff record.
  */
 export function handoffToImplementer(state, report, expectedFailures) {
-  if (state.owner !== "tester" || state.phase !== "tests")
+  if (state.owner !== ROLES.TESTER || state.phase !== TDD_STAGES.TESTS)
     throw new Error("Tester does not own this handoff");
   const evidence = validateEvidence(report, {
     issue: state.issue,
@@ -316,12 +316,12 @@ export function handoffToImplementer(state, report, expectedFailures) {
     head: state.head,
     baseline: state.baseline,
     expectedFailures,
-    phase: "red",
+    phase: TDD_STAGES.RED,
   });
   return {
     ...state,
-    owner: "implementer",
-    phase: "implementation",
+    owner: ROLES.IMPLEMENTER,
+    phase: TDD_STAGES.IMPLEMENTATION,
     redHead: state.head,
     ...(report.testFiles && { testFiles: report.testFiles }),
     evidence: [...state.evidence, evidence],
@@ -335,13 +335,13 @@ export function handoffToImplementer(state, report, expectedFailures) {
  * @returns {object} Tester-owned next-cycle handoff record.
  */
 export function returnToTester(state, reason) {
-  if (state.owner !== "implementer" || !reason?.trim())
+  if (state.owner !== ROLES.IMPLEMENTER || !reason?.trim())
     throw new Error("A test revision needs an implementer handback reason");
   if (state.cycle >= 10) throw new Error("TDD handoff limit exhausted; human resolution required");
   const next = {
     ...state,
-    owner: "tester",
-    phase: "tests",
+    owner: ROLES.TESTER,
+    phase: TDD_STAGES.TESTS,
     cycle: state.cycle + 1,
     reason,
     redHead: null,
@@ -357,17 +357,22 @@ export function returnToTester(state, reason) {
  * @returns {object} Review-ready handoff record.
  */
 export function completeImplementation(state, report) {
-  if (state.owner !== "implementer" || state.phase !== "implementation")
+  if (state.owner !== ROLES.IMPLEMENTER || state.phase !== TDD_STAGES.IMPLEMENTATION)
     throw new Error("Implementer does not own this handoff");
   const evidence = validateEvidence(report, {
     issue: state.issue,
     acceptanceDigest: state.acceptanceDigest,
     head: state.head,
     baseline: state.redHead,
-    phase: "green",
+    phase: TDD_STAGES.GREEN,
     expectedFailures: state.expectedFailures,
   });
-  return { ...state, owner: null, phase: "review", evidence: [...state.evidence, evidence] };
+  return {
+    ...state,
+    owner: null,
+    phase: TDD_STAGES.REVIEW,
+    evidence: [...state.evidence, evidence],
+  };
 }
 
 /**
