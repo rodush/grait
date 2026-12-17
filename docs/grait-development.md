@@ -58,7 +58,7 @@ npm run github -- --help
 
 <!-- cli-form: exception -->
 
-`npm run check` fails on an `npm run orchestrator` or `npm run github` command in `docs/` or `automation/` Markdown, `AGENTS.md`, or `CONTRIBUTING.md`, naming the file and line. Mark an intentional exception with `cli-form: exception` on the same line or the line before it, as an HTML comment in prose or a `#` comment in shell blocks.
+`npm run check` fails on an `npm run orchestrator` or `npm run github` command in `docs/` or `automation/` Markdown, `AGENTS.md`, `CONTRIBUTING.md`, or a generated role definition, naming the file and line. Mark an intentional exception with `cli-form: exception` on the same line or the line before it, as an HTML comment in prose or a `#` comment in shell blocks.
 
 ## Runtime and commands
 
