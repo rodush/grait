@@ -23,7 +23,7 @@ Before resuming work on a PR, read the current GitHub conversation, including ge
 
 Record answers, decisions, and any outstanding work in the reply so another agent can pick up from the PR after an interruption. For review fixes, reply in the original thread with the fix commit and validation evidence. Preserve earlier comments and stable finding IDs.
 
-The independent reviewer verifies the current head before an agent finding's thread is marked Resolved in GitHub through an authorized reviewer session. Record the verification evidence in that thread. A code push, an outdated comment, or a fixer saying “done” is not verification. Leave unresolved findings open and human-authored objections for the human author or maintainer to resolve. If authorized resolution is unavailable, leave it pending and report that limitation.
+The independent reviewer verifies each fix against the current head and records the verification evidence in the original thread. A code push, an outdated comment, or a fixer saying “done” is not verification. Publish thread replies with `grait github reply` as the writer or `grait orchestrator reply` as the reviewer. The human operator resolves all review threads; agents only reply, including in threads for their own findings.
 
 ## Formal decision and loop metadata
 
@@ -33,4 +33,4 @@ Include a fenced `workflow-review` JSON object in the review body, using the sch
 
 For an approach that must be rethought, set `rethink: true` and explain why incremental fixes are inadequate. Report conflicting instructions explicitly. Do not alternate between incompatible approaches merely to satisfy different reviews.
 
-After fixes, verify earlier findings and relevant regressions. Reuse IDs for unresolved findings; leave human review decisions intact. Never resolve a human's objection automatically.
+After fixes, verify earlier findings and relevant regressions. Reuse IDs for unresolved findings; leave human review decisions intact. The human operator resolves review threads.

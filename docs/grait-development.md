@@ -134,6 +134,29 @@ npm pack --dry-run --ignore-scripts
 
 Check that the two manifests and the executable report the chosen version. Review the packed file list and include the manifest changes in the PR. The existing publication workflow publishes the new version after a maintainer merges and validation passes on `main`.
 
+Every bump PR also adds the version's entry to the [changelog](changelog.md), which tells adopters what changes when they install or upgrade. Describe each change in a JSON notes file, which does not need to be committed:
+
+```json
+[
+  {
+    "audience": "adopter",
+    "summary": "`grait upgrade` now requires Node.js 26.",
+    "action": "Upgrade Node.js to 26 before upgrading GRAIT."
+  },
+  { "audience": "internal", "summary": "Split the upgrade planner into two modules." }
+]
+```
+
+Mark a note `adopter` when it changes CLI commands, flags or defaults, generated or installed files and workflows, validation checks, or installation or upgrade requirements. Summarize the observable effect of a fix, and call out breaking changes, migration steps and compatibility requirements. `action` is optional. Source-only refactors, tests and CI changes are `internal` and are left out of the entry. A bump with only internal notes gets an entry stating that no action is needed. Summaries and actions are single lines of Markdown, rendered verbatim.
+
+After bumping the version, render the entry from the checkout root, then review and commit `docs/changelog.md`:
+
+```sh
+node scripts/changelog.mjs /tmp/grait-notes.json
+```
+
+The script takes the version from `package.json` and writes nothing while that version equals the one on `main`. Rerunning it with corrected notes replaces that version's section. Publication and publish retries never write the changelog. `npm run check` fails when a bumped version has no non-empty entry, when a version has more than one entry, and when a PR without a bump adds an entry for a version that `main`'s changelog lacks. The reviewer checks the entry's accuracy against the diff.
+
 ### When to raise the minimum compatible CLI version
 
 `graitMinCliVersion` in `package.json` is the oldest packaged `grait` that may run workflow commands in `rodush/grait`. Choosing it is separate from choosing the SemVer bump. For each change, answer: can an older CLI safely keep working in this repository after this merges?
