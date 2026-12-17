@@ -22,6 +22,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const sourceRoot = fileURLToPath(new URL("..", import.meta.url));
 const sourceRepository = "rodush/grait";
+const adopterRepository = "acme/service";
 const excluded = new Set([".git", "node_modules", "dist", ".grait"]);
 
 function git(cwd, ...args) {
@@ -107,6 +108,21 @@ const changes = {
       "fixture precondition: the generated adapters changed",
     );
   },
+  async controllerRepository(directory) {
+    await editJson(join(directory, "workflow.config.json"), (value) => {
+      value.controllerRepository = adopterRepository;
+    });
+  },
+  async packageName(directory) {
+    for (const [file, rename] of [
+      ["package.json", (value) => void (value.name = "@acme/service")],
+      [
+        "package-lock.json",
+        (value) => void (value.name = value.packages[""].name = "@acme/service"),
+      ],
+    ])
+      await editJson(join(directory, file), rename);
+  },
   async docs(directory) {
     await mkdir(join(directory, "docs/project"), { recursive: true });
     await writeFile(join(directory, "docs/project/release-gate-note.md"), "# Note\n\nA chore.\n");
@@ -117,11 +133,25 @@ const changes = {
  * Builds the source history and a checkout of the candidate branch.
  * @param {object} t - Test context.
  * @param {object} options - Changes merged to main after the release, changes on the candidate,
- *   whether the candidate bumps the version, clone depth, and the owning repository.
+ *   whether the candidate bumps the version, clone depth, and the owning repository. `version`
+ *   sets the candidate version and `mainVersion` the version a merged bump gives main; both
+ *   receive the major of the current release. `branch` selects the checked-out
+ *   branch, `origin` overrides its remote URL, and `actionsRepository` sets GITHUB_REPOSITORY.
  */
 async function fixture(
   t,
-  { merged = [], candidate = [], bumped = false, shallow = false, repository = sourceRepository },
+  {
+    merged = [],
+    candidate = [],
+    bumped = false,
+    shallow = false,
+    repository = sourceRepository,
+    version: candidateVersion,
+    mainVersion,
+    branch = "candidate",
+    origin,
+    actionsRepository,
+  },
 ) {
   const directory = await mkdtemp(join(tmpdir(), "grait-release-gate-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -140,6 +170,7 @@ async function fixture(
   await appendFile(join(remote, ".git/info/exclude"), "\nnode_modules\n");
   await symlink(modules, join(remote, "node_modules"));
   const { version } = JSON.parse(await readFile(join(remote, "package.json"), "utf8"));
+  const major = Number(version.split(".")[0]);
   await setVersion(remote, "0.0.1");
   commitAll(remote, "Previous release");
   await setVersion(remote, version);
@@ -151,8 +182,14 @@ async function fixture(
   git(remote, "switch", "--quiet", "-c", "candidate");
   for (const name of candidate) await changes[name](remote);
   if (bumped) await bump(remote);
+  if (candidateVersion) await setVersion(remote, candidateVersion(major, version));
   commitAll(remote, "Candidate");
   git(remote, "switch", "--quiet", "main");
+  const mainTip = mainVersion?.(major, version) ?? version;
+  if (mainVersion) {
+    await setVersion(remote, mainTip);
+    commitAll(remote, "Next release");
+  }
 
   const root = join(directory, "checkout");
   const remoteUrl = pathToFileURL(remote).href;
@@ -162,12 +199,12 @@ async function fixture(
     "--quiet",
     ...(shallow ? ["--depth", "1"] : []),
     "--branch",
-    "candidate",
+    branch,
     remoteUrl,
     root,
   );
   configure(root);
-  git(root, "remote", "set-url", "origin", `https://github.com/${repository}.git`);
+  git(root, "remote", "set-url", "origin", origin ?? `https://github.com/${repository}.git`);
   await appendFile(join(root, ".git/info/exclude"), "\nnode_modules\n");
   await symlink(modules, join(root, "node_modules"));
   if (shallow) assert.equal(git(root, "rev-parse", "--is-shallow-repository"), "true");
@@ -195,6 +232,7 @@ exec "${realGit}" "$@"
       ([name]) => !/^(?:GITHUB_|GH_|PROJECT_TOKEN$|NODE_TEST_CONTEXT$|npm_)/i.test(name),
     ),
   );
+  if (actionsRepository) env.GITHUB_REPOSITORY = actionsRepository;
   Object.assign(env, {
     PATH: `${bin}${delimiter}${process.env.PATH}`,
     GIT_ALLOW_PROTOCOL: "file",
@@ -203,13 +241,28 @@ exec "${realGit}" "$@"
   // CI builds the local bundle before it runs the checks.
   run(root, process.execPath, ["scripts/bundle.mjs"], env);
   const result = spawnSync("npm", ["run", "check"], { cwd: root, env, encoding: "utf8" });
-  return { status: result.status, output: `${result.stdout}\n${result.stderr}`, version };
+  return { status: result.status, output: `${result.stdout}\n${result.stderr}`, version, mainTip };
 }
 
 function assertBumpRequired({ status, output, version }) {
   assert.notEqual(status, 0, "npm run check fails without a version bump");
   assert.match(output, /\bbump/i, "the failure asks for a version bump");
   assert.ok(output.includes(version), "the failure names the unbumped version");
+}
+
+function assertIncreaseRequired({ status, output, mainTip }) {
+  assert.notEqual(status, 0, "npm run check fails for a version not above the main version");
+  assert.match(output, /\bbump/i, "the failure asks for a version bump");
+  assert.ok(output.includes(mainTip), "the failure names the version at the main tip");
+}
+
+function assertStillGated({ status, output }) {
+  assert.notEqual(status, 0, "editing candidate files does not switch the release gate off");
+  assert.match(
+    output,
+    /\bbump|controllerRepository|package name|@rodush\/grait/i,
+    "the failure comes from the release gate",
+  );
 }
 
 function assertPassed({ status, output }) {
@@ -270,7 +323,100 @@ const cases = [
     { candidate: ["bundle"], bumped: true, shallow: true },
     assertPassed,
   ],
-  ["is scoped to rodush/grait", { candidate: ["skill"], repository: "acme/service" }, assertPassed],
+  [
+    "is scoped to rodush/grait",
+    { candidate: ["skill"], repository: adopterRepository },
+    assertPassed,
+  ],
+  [
+    "[version-must-increase] fails for a lower version main never had",
+    { candidate: ["skill"], version: () => "0.12.3" },
+    assertIncreaseRequired,
+  ],
+  [
+    "[version-must-increase] fails for a lower version main never had without other changes",
+    { version: () => "0.12.3" },
+    assertIncreaseRequired,
+  ],
+  [
+    "[version-must-increase] fails in a depth-1 checkout for a lower version main never had",
+    { candidate: ["skill"], version: () => "0.12.3", shallow: true },
+    assertIncreaseRequired,
+  ],
+  [
+    "[version-must-increase] fails for a prerelease of the version at the main tip",
+    { candidate: ["bundle"], version: (major, released) => `${released}-1` },
+    assertIncreaseRequired,
+  ],
+  [
+    "[version-must-increase] compares version parts numerically",
+    { candidate: ["skill"], version: () => "0.9.999" },
+    assertIncreaseRequired,
+  ],
+  [
+    "passes for a patch bump above the version on main",
+    {
+      candidate: ["skill"],
+      version: (major, released) => released.replace(/\d+$/, (patch) => Number(patch) + 1),
+    },
+    assertPassed,
+  ],
+  [
+    "passes for a minor bump above the version on main",
+    {
+      candidate: ["skill"],
+      version: (major, released) => `${major}.${Number(released.split(".")[1]) + 1}.0`,
+    },
+    assertPassed,
+  ],
+  [
+    "passes on the main tip after a bump merged",
+    { merged: ["skill"], mainVersion: (major) => `${major + 1}.0.0`, branch: "main" },
+    assertPassed,
+  ],
+  [
+    "passes on a depth-1 checkout of the main tip after a bump merged",
+    {
+      merged: ["skill"],
+      mainVersion: (major) => `${major + 1}.0.0`,
+      branch: "main",
+      shallow: true,
+    },
+    assertPassed,
+  ],
+  [
+    "[candidate-controlled-scope] stays on when the candidate changes controllerRepository",
+    { candidate: ["skill", "controllerRepository"] },
+    assertStillGated,
+  ],
+  [
+    "[candidate-controlled-scope] stays on when the candidate changes the package name",
+    { candidate: ["skill", "packageName"] },
+    assertStillGated,
+  ],
+  [
+    "[candidate-controlled-scope] stays on when Actions identifies rodush/grait",
+    {
+      candidate: ["skill", "controllerRepository"],
+      origin: "https://git.example.test/mirror.git",
+      actionsRepository: sourceRepository,
+    },
+    assertStillGated,
+  ],
+  [
+    "stays off in a repository created from the template before its setup runs",
+    { candidate: ["skill"], origin: `https://github.com/${adopterRepository}.git` },
+    assertPassed,
+  ],
+  [
+    "stays off when Actions identifies another repository",
+    {
+      candidate: ["skill"],
+      origin: `https://github.com/${adopterRepository}.git`,
+      actionsRepository: adopterRepository,
+    },
+    assertPassed,
+  ],
 ];
 
 for (const [name, options, verify] of cases)
