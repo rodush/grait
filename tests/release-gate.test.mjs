@@ -68,6 +68,15 @@ async function bump(directory) {
   await setVersion(directory, `${major + 1}.0.0`);
 }
 
+/** Gives a bumped candidate the changelog entry its version requires. */
+async function addChangelogEntry(directory) {
+  const { version } = JSON.parse(await readFile(join(directory, "package.json"), "utf8"));
+  await appendFile(
+    join(directory, "docs/changelog.md"),
+    `\n## ${version}\n\nThere are no adopter-facing changes. No action is needed.\n`,
+  );
+}
+
 function run(directory, program, args, env = process.env) {
   return execFileSync(program, args, { cwd: directory, env, encoding: "utf8", stdio: "pipe" });
 }
@@ -199,6 +208,7 @@ async function fixture(
   for (const name of candidate) await changes[name](remote);
   if (bumped) await bump(remote);
   if (candidateVersion) await setVersion(remote, candidateVersion(major, version));
+  if (bumped || candidateVersion) await addChangelogEntry(remote);
   commitAll(remote, "Candidate");
   git(remote, "switch", "--quiet", "main");
   const mainTip = mainVersion?.(major, version) ?? version;
