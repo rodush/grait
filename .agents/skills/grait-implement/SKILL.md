@@ -13,7 +13,7 @@ Implement the acceptance criteria within allowed production paths. Tester and im
 
 ## Completion and publication
 
-Complete the accepted scope, relevant documentation, and required validation before handing off delivery. Publish a normal PR by default through the writer identity after independent Green for the exact head or an accepted reasoned triage TDD exemption. Use `--draft` only when the user explicitly requests work in progress or early feedback; a draft does not replace completing the task. After completing a requested draft and its validation, have the orchestrator promote it with `npm run orchestrator -- ready-pr --pr N`. Report any blocker that prevents completion rather than silently publishing unfinished work. Humans approve and merge; agents never merge or release.
+Complete the accepted scope, relevant documentation, and required validation before handing off delivery. Publish a normal PR by default through the writer identity after independent Green for the exact head or an accepted reasoned triage TDD exemption. Use `--draft` only when the user explicitly requests work in progress or early feedback; a draft does not replace completing the task. After completing a requested draft and its validation, have the orchestrator promote it with `grait orchestrator ready-pr --pr N`. Report any blocker that prevents completion rather than silently publishing unfinished work. Humans approve and merge; agents never merge or release.
 
 ## TDD boundary
 

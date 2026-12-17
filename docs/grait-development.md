@@ -29,26 +29,35 @@ The installed GRAIT workflow uses one validation command after checkout and runt
 
 ## CLI entry points
 
-The orchestrator and GitHub publisher have two supported entry points to the same CLI. Choose by repository:
+The installed `grait` CLI is the single entry point for orchestrator and GitHub publisher commands, both in `rodush/grait` and in repositories that adopt GRAIT: `grait orchestrator <cmd>` and `grait github <cmd>`. Run commands that act on an issue branch, such as `verify`, `handoff`, `next`, `github push`, and `github pr`, from the issue worktree. Run queue and review commands from the coordinator checkout.
 
-- In a `rodush/grait` checkout, use `npm run orchestrator -- <cmd>` and `npm run github -- <cmd>`. These run the checkout's source scripts and work on a fresh clone without a global `grait`. <!-- cli-form: exception -->
-- In a repository that adopts GRAIT, use `grait orchestrator <cmd>` and `grait github <cmd>`. That workspace has no GRAIT source scripts.
+### Install or update `grait`
 
-Shared docs and skills write each step in one form and rely on this rule; translate between `npm run <cli> -- <cmd>` and `grait <cli> <cmd>` for your repository. Where a file intentionally names the other form, add the marker text `cli-form: exception` on that line or the line before it, as `<!-- … -->` in prose or a `#` comment in shell blocks. `npm run check` fails on an unmarked mix in `docs/` or `automation/` Markdown and names the file and line.
-
-### Credentialed commands in GRAIT self-development
-
-In an issue worktree, `npm run` executes the story branch's scripts, so a PR that changes the orchestrator or publisher would run its own unreviewed code with App credentials. Run the branch's scripts without credentials only to try out the change. Run every credentialed command from an up-to-date `main` checkout. This covers pushes, PR creation, review publication, thread replies, and ledger writes such as `verify`, `handoff`, `next`, `ready-pr`, and `sync`.
-
-Commands that act on the issue branch (`github push`, `github pr`, `orchestrator verify`, `handoff`, and `next`) need the issue worktree as the working directory. Run them with `node` and the `main` checkout's scripts:
+An adopting repository installs the release it pins; see [installation](installation.md#choose-and-run-a-pinned-cli). On a fresh clone of `rodush/grait` without a `grait`, install the version that `main` declares in its `package.json`. Name the version explicitly, because the npm `latest` tag can lag the newest release:
 
 ```sh
-git -C <up-to-date-main> pull --ff-only
-cd <issue-worktree> && node <up-to-date-main>/scripts/orchestrator.mjs verify --issue N --phase green
-cd <issue-worktree> && node <up-to-date-main>/scripts/github.mjs push --issue N
+git fetch origin main
+GRAIT_VERSION=$(git show origin/main:package.json | node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).version')
+npm install --global --ignore-scripts @rodush/grait@$GRAIT_VERSION
+grait --version
 ```
 
-`npm run` cannot replace this form because it changes the working directory to the package root that holds the scripts. From the issue worktree, the trusted scripts still check that the current branch is the claimed issue branch with a clean committed head. They also check the handoff owner in the ledger and the changed paths against the tester and implementer write scopes. The [freshness gate](operations.md#resume-review-after-a-push) refuses scripts from a checkout behind `main`. Commands without an issue branch, such as `status`, `claim`, `worktree`, `review`, `resume-review`, and `sync`, run from the coordinator's up-to-date `main` checkout in the usual form. Post PR thread replies through the writer identity using code from that checkout, not from the story branch.
+If `grait` is refused as stale, run the same commands again to update it; see the [freshness gate](operations.md#resume-review-after-a-push). If npm does not have that version yet, wait for its publication to finish or use [GitHub Packages](installation.md#install-from-github-packages).
+
+### Trying out branch code
+
+In a `rodush/grait` checkout, `npm run` executes the checked-out branch's scripts. In an issue worktree that is unreviewed code, so use this form only to try out a change, without credentials. Never use it for workflow steps such as claims, verification, pushes, PR creation, or review publication.
+
+```sh
+# cli-form: exception
+npm run orchestrator -- --help
+# cli-form: exception
+npm run github -- --help
+```
+
+<!-- cli-form: exception -->
+
+`npm run check` fails on an `npm run orchestrator` or `npm run github` command in `docs/` or `automation/` Markdown, `AGENTS.md`, or `CONTRIBUTING.md`, naming the file and line. Mark an intentional exception with `cli-form: exception` on the same line or the line before it, as an HTML comment in prose or a `#` comment in shell blocks.
 
 ## Runtime and commands
 

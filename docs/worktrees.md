@@ -28,7 +28,7 @@ The coordinator includes links to the relevant issue comments and PR threads in 
 
 ## Native harness execution
 
-All roles run on the user host. Native triage/review may use temporary independent worktrees. Tester and implementer instead use the existing shared issue worktree at its recorded head; a fresh default-branch worktree is not an implementation handoff. `npm run orchestrator -- worktree --issue N` prepares/reuses the branch; `npm run orchestrator -- worker --issue N --role test|implement|fix` launches an official native session there. The orchestrator may delegate natively with the same explicit absolute path and ownership contract.
+All roles run on the user host. Native triage/review may use temporary independent worktrees. Tester and implementer instead use the existing shared issue worktree at its recorded head; a fresh default-branch worktree is not an implementation handoff. `grait orchestrator worktree --issue N` prepares/reuses the branch; `grait orchestrator worker --issue N --role test|implement|fix` launches an official native session there. The orchestrator may delegate natively with the same explicit absolute path and ownership contract.
 
 Set `fork_turns: "none"` when Codex native delegation supports it. For tester, implementer, or fixer sessions in a harness without history controls, use the standalone worker command. The worker receives the accepted issue and criteria, checkout identity, role scope, and public TDD evidence for its role. The command includes short issue text as untrusted data in the prompt. For long issues, the prompt points to a private, digest-verifiable snapshot outside the worktree that the command removes when the session ends.
 

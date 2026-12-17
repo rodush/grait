@@ -1,59 +1,43 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
+const MISSING_FILE_CODE = "ENOENT";
+
 /** Directories, relative to the repository root, whose Markdown is shared GRAIT guidance. */
 export const CLI_FORM_SCANNED_DIRECTORIES = ["docs", "automation"];
-/** Text that excuses CLI form occurrences on its own line and the line that follows. */
+/** Shared guidance files at the repository root. */
+export const CLI_FORM_SCANNED_FILES = ["AGENTS.md", "CONTRIBUTING.md"];
+/** Text that excuses npm CLI commands on its own line and the line that follows. */
 export const CLI_FORM_EXCEPTION_MARKER = "cli-form: exception";
 
 const MARKDOWN_EXTENSION = ".md";
-const CLI_FORM_PATTERNS = {
-  npm: /npm run (?:orchestrator|github)\b/g,
-  // A preceding word character, slash, at sign, dot, or hyphen marks a slug, path, or name.
-  grait: /(?<![\w/@.-])grait (?:orchestrator|github)\b/g,
-};
-const CLI_FORM_LABELS = {
-  npm: "`npm run <cli> -- <cmd>`",
-  grait: "`grait <cli> <cmd>`",
-};
+const NPM_CLI_COMMAND_PATTERN = /npm run (?:orchestrator|github)\b/;
+const NPM_FORM = "npm";
+const LINE_SEPARATOR_PATTERN = /\r?\n/;
 
 /**
- * Lists the CLI form occurrences on one line in column order.
- * @param {string} line - Line text.
- * @returns {Array<{form: string, index: number}>} Occurrences with their forms.
- */
-function lineCliForms(line) {
-  return Object.entries(CLI_FORM_PATTERNS)
-    .flatMap(([form, pattern]) => [...line.matchAll(pattern)].map(({ index }) => ({ form, index })))
-    .sort((left, right) => left.index - right.index);
-}
-
-/**
- * Finds lines that use a different CLI entry-point form than the file's first unmarked one.
+ * Finds unmarked `npm run orchestrator` and `npm run github` commands. The installed `grait` CLI is
+ * the entry point for both, so the npm form needs an explicit exception marker.
  * @param {Array<{path: string, text: string}>} documents - Repository-relative paths and contents.
- * @returns {Array<{path: string, line: number, form: string, message: string}>} Findings sorted by
- *   path and then line; empty when every file uses one form or marks its exceptions.
+ * @returns {Array<{path: string, line: number, form: string, message: string}>} One finding per
+ *   offending line, sorted by path and then line.
  */
 export function findCliFormMixes(documents) {
   const findings = [];
   for (const { path, text } of documents) {
-    let fileForm;
-    let excusedLine = 0;
-    text.split(/\r?\n/).forEach((line, index) => {
-      const lineNumber = index + 1;
-      if (line.includes(CLI_FORM_EXCEPTION_MARKER)) excusedLine = lineNumber + 1;
-      else if (lineNumber !== excusedLine) {
-        const forms = lineCliForms(line).map(({ form }) => form);
-        fileForm ??= forms[0];
-        const offending = forms.find((form) => form !== fileForm);
-        if (offending)
-          findings.push({
-            path,
-            line: lineNumber,
-            form: offending,
-            message: `${path}:${lineNumber}: uses ${CLI_FORM_LABELS[offending]} but the file already uses ${CLI_FORM_LABELS[fileForm]}; use one form per file or mark the exception with "${CLI_FORM_EXCEPTION_MARKER}" (see docs/grait-development.md#cli-entry-points)`,
-          });
+    let previousLineMarked = false;
+    text.split(LINE_SEPARATOR_PATTERN).forEach((line, index) => {
+      const marked = line.includes(CLI_FORM_EXCEPTION_MARKER);
+      if (!marked && !previousLineMarked && NPM_CLI_COMMAND_PATTERN.test(line)) {
+        const lineNumber = index + 1;
+        findings.push({
+          path,
+          line: lineNumber,
+          form: NPM_FORM,
+          message: `${path}:${lineNumber}: use the installed \`grait\` CLI instead of \`npm run\`, or mark an intentional exception with "${CLI_FORM_EXCEPTION_MARKER}" (see docs/grait-development.md#cli-entry-points)`,
+        });
       }
+      previousLineMarked = marked;
     });
   }
   return findings.sort(
@@ -73,7 +57,7 @@ async function markdownFiles(root, directory) {
   try {
     entries = await readdir(join(root, directory), { withFileTypes: true });
   } catch (error) {
-    if (error.code === "ENOENT") return [];
+    if (error.code === MISSING_FILE_CODE) return [];
     throw error;
   }
   const result = [];
@@ -86,18 +70,34 @@ async function markdownFiles(root, directory) {
 }
 
 /**
- * Checks shared docs and automation Markdown for unexplained CLI entry-point form mixes.
+ * Reads a shared document, treating a missing file as absent.
+ * @param {string} root - Repository root.
+ * @param {string} path - Path relative to the root.
+ * @returns {Promise<Array<{path: string, text: string}>>} The document, or nothing when missing.
+ */
+async function readDocument(root, path) {
+  try {
+    return [{ path, text: await readFile(join(root, path), "utf8") }];
+  } catch (error) {
+    if (error.code === MISSING_FILE_CODE) return [];
+    throw error;
+  }
+}
+
+/**
+ * Checks shared docs, automation Markdown, and root guidance for unmarked npm CLI commands.
  * @param {string} root - Repository root.
  * @returns {Promise<Array<{path: string, line: number, form: string, message: string}>>} Findings.
  */
 export async function checkRepositoryCliForms(root) {
-  const paths = (
-    await Promise.all(
-      CLI_FORM_SCANNED_DIRECTORIES.map((directory) => markdownFiles(root, directory)),
-    )
-  ).flat();
-  const documents = await Promise.all(
-    paths.map(async (path) => ({ path, text: await readFile(join(root, path), "utf8") })),
-  );
-  return findCliFormMixes(documents);
+  const paths = [
+    ...CLI_FORM_SCANNED_FILES,
+    ...(
+      await Promise.all(
+        CLI_FORM_SCANNED_DIRECTORIES.map((directory) => markdownFiles(root, directory)),
+      )
+    ).flat(),
+  ];
+  const documents = await Promise.all(paths.map((path) => readDocument(root, path)));
+  return findCliFormMixes(documents.flat());
 }
