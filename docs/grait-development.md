@@ -9,6 +9,7 @@ On top of general [coding guidelines](./coding-guidelines.md), these are additio
 - Choose the newest stable version at least three days old, preserve `.npmrc` maturity settings, and never bypass the age gate.
 - Prefer template string literals when creating strings with variables inside, instead of concatenation of the string.
   Example: DO - `This string includes ${variable} from the nearest scope`, DO NOT - "This string includes" + variable + " from the nearest scope".
+- Define static values shared by GRAIT tooling modules in `scripts/lib/constants.mjs`, grouped by domain, such as the workflow configuration file name, repository artifact and workflow paths and harness skill and agent roots, source repository and package identifiers, npm registries, the GitHub URL, Git credential arguments, harnesses and their default, reasoning effort levels and defaults, publishing and workflow roles, worker roles, decision actions, review states, verdicts and the state each verdict records, GitHub pull request, check and commit status states, TDD stages, repository variables and their values (ruleset enforcement states, automation enabled values), Project setup states, setup directory names, the default CODEOWNERS text, top-level commands, internal runtime flags, shared CLI option names, setup error and exit codes, status checks, markers, configuration and installation schema versions, the execution mode, approved review-loop limits, write permission levels, installation provenance kinds, the assertion failure kind, and defaults. Build names, URLs and markers that several modules share (issue branches and directories, role names, skill paths, clone URLs, Git package specs, the Project binding marker and managed-policy markers) with the helpers in `scripts/lib/naming.mjs`. Build URLs and REST paths from these constants instead of embedding their values. Import them directly from `scripts/lib/constants.mjs` rather than repeating the literal; modules do not re-export or alias them. The shared GitHub client in `scripts/lib/github.mjs` owns the REST API URL and default request headers. Keep external tool flags (npm, Git, GitHub CLI), one-time messages and strings whose meaning is obvious from the surrounding code inline, even when duplicated. Declare other values reused within one module as named constants near the top of that module. Keep user-tunable settings in `workflow.config.json` and read them through the policy loader.
 - Generate valid JSDocs blocks (JavaScript, not TypeScript flavor!) for new or modified functions. Keep documentation accurate and up-to-date.
 
 ## Source repository write scope
@@ -92,6 +93,15 @@ The package allows the built CLI and license. npm also adds the manifest and REA
 ### Decide and prepare a package release
 
 Release a new package version in the same PR whenever a change affects the shipped CLI, its public behavior, or the artifacts it installs. Check which templates and policies the bundle ships or uses to generate installed files. Source-only work, such as tests or development guidance that leaves the distribution and installed artifacts unchanged, uses **No release needed** with a reason.
+
+The installed `grait` passes the [freshness gate](operations.md) in this repository while its version matches `main`, so the same version must mean the same GRAIT behavior. `npm run check`, which both required CI checks run, enforces this. It fetches `main` without credentials, finds the commit where `main` first had the candidate's package version, and fails when any of the following differs from that commit:
+
+- the built `dist/cli.mjs`, or the locked version of a package compiled into it
+- `automation/policy/shared.md`
+- `automation/skills/` or `automation/agents.json`
+- the generated harness adapters, including changes caused only by role profiles in `workflow.config.json`
+
+There is no opt-out. Behavior changes are usually minor bumps, and behavior-preserving changes such as refactors are at least a patch. Docs-only chores that change none of the above pass without a bump. A version that differs from the one on `main` must be higher in numeric major.minor.patch, so a lower version or a prerelease of the current version fails. The check applies to `rodush/grait`, identified by `GITHUB_REPOSITORY` in Actions and by the `origin` remote locally; without either, by `controllerRepository` and the package name. The check needs network access to `rodush/grait` or to an `origin` with the full `main` history.
 
 The primary contributor chooses the version and explains the bump in the PR’s **Package release** section. When a PR contains several changes, choose the bump for the most significant change.
 

@@ -1,16 +1,17 @@
 import { command, requireSubscription, withoutCredentials } from "../scripts/lib/setup-process.mjs";
 import { sameLogin } from "../scripts/lib/policy.mjs";
-import { installers, readInstallation } from "./installation-record.mjs";
+import { readInstallation } from "./installation-record.mjs";
 import { readArtifact } from "./artifact-stage.mjs";
 import { setupQuestion } from "../scripts/lib/bootstrap.mjs";
+import {
+  DEFAULT_HARNESS,
+  SETUP_STATE_VERSION,
+  SUPPORTED_HARNESSES,
+  WORKFLOW_CONFIG_FILE,
+} from "../scripts/lib/constants.mjs";
+import { isProjectNumber } from "../scripts/lib/project.mjs";
 
 const repoPattern = /^[\w.-]+\/[\w.-]+$/;
-/**
- * Checks whether a value is a valid GitHub Project number.
- * @param {string|undefined} number - Candidate Project number.
- * @returns {boolean} Whether the number is a positive supported integer.
- */
-const projectNumber = (number) => /^[1-9]\d*$/.test(number ?? "") && Number(number) <= 2147483647;
 /**
  * Checks whether a value is a valid GitHub login.
  * @param {*} login - Candidate GitHub login.
@@ -112,10 +113,10 @@ async function localDefaultBranch(root, repo, remotes) {
  * @returns {Promise<string>} The selected supported harness name.
  */
 async function chooseHarness() {
-  if (!process.stdin.isTTY) return "codex";
+  if (!process.stdin.isTTY) return DEFAULT_HARNESS;
   const available = (
     await Promise.all(
-      installers.map(async (harness) => {
+      SUPPORTED_HARNESSES.map(async (harness) => {
         const result = await command(harness, ["--version"], {
           allowFailure: true,
           timeoutMs: 10000,
@@ -129,7 +130,7 @@ async function chooseHarness() {
   const selected = (
     await setupQuestion("Choose a harness: 'codex', 'claude', or 'copilot': ")
   )?.trim();
-  if (!installers.includes(selected))
+  if (!SUPPORTED_HARNESSES.includes(selected))
     throw new Error("Choose an installed harness with --harness codex, claude, or copilot.");
   return selected;
 }
@@ -152,7 +153,7 @@ function parseMaintainers(input) {
 export async function initContext(input) {
   const { root } = input;
   const prior = (await readInstallation(root))?.record;
-  const config = JSON.parse((await readArtifact(root, "workflow.config.json")) ?? "{}");
+  const config = JSON.parse((await readArtifact(root, WORKFLOW_CONFIG_FILE)) ?? "{}");
   const remotes = await repositoryRemotes(root);
   const currentTarget = prior?.repository ?? config.controllerRepository;
   const recorded = input.recordedState;
@@ -160,7 +161,7 @@ export async function initContext(input) {
   if (!repoPattern.test(repo)) throw new Error("Provide --repo OWNER/REPOSITORY");
   if (currentTarget && !sameLogin(currentTarget, repo))
     throw new Error("This checkout is configured for another repository");
-  const state = recorded.repo ? recorded : { version: 1, repo, apps: {} };
+  const state = recorded.repo ? recorded : { version: SETUP_STATE_VERSION, repo, apps: {} };
   if (!sameLogin(state.repo, repo))
     throw new Error(
       "This checkout has private setup state for " +
@@ -174,7 +175,7 @@ export async function initContext(input) {
     input.harness ??
     prior?.harness ??
     config.engine ??
-    (installers.includes(saved?.harness) ? saved.harness : await chooseHarness());
+    (SUPPORTED_HARNESSES.includes(saved?.harness) ? saved.harness : await chooseHarness());
   const configuredMaintainers = config.humanOperators ?? [];
   if (!Array.isArray(configuredMaintainers) || !configuredMaintainers.every(githubLogin))
     throw new Error("Configured maintainers must be GitHub user logins");
@@ -190,7 +191,7 @@ export async function initContext(input) {
   const number =
     input.projectNumber ??
     (binding.number ? String(binding.number) : undefined) ??
-    (projectNumber(saved?.projectNumber) ? saved.projectNumber : undefined);
+    (isProjectNumber(saved?.projectNumber) ? saved.projectNumber : undefined);
   const project = input.project ?? prior?.project ?? saved?.project;
   return {
     ...input,

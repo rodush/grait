@@ -1,15 +1,11 @@
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import {
-  ciTarball,
-  fullSha,
-  githubPackages,
-  packageName,
-  publicNpm,
-  registryVersion,
-  repository,
-} from "./lib/package-distribution.mjs";
+import { ciTarball, fullSha, registryVersion } from "./lib/package-distribution.mjs";
 import { command } from "./lib/setup-process.mjs";
+import { NPM_REGISTRIES, PACKAGE_NAME, SOURCE_REPOSITORY } from "./lib/constants.mjs";
+
+/** Command-line options that only `publish-package` accepts. */
+const PUBLISH_OPTIONS = Object.freeze({ REGISTRY: "registry", TARBALL: "tarball" });
 
 /** Read the package metadata committed at an exact revision. */
 async function manifestAt(revision) {
@@ -72,7 +68,7 @@ async function publishTarball(tarball, revision, version, registry) {
   const { stdout } = await command("tar", ["-xOf", path, "package/package.json"]);
   const packed = JSON.parse(stdout);
   if (
-    packed.name !== packageName ||
+    packed.name !== PACKAGE_NAME ||
     packed.version !== version ||
     packed.graitSourceRevision !== revision ||
     packed.graitDistribution !== ciTarball ||
@@ -89,11 +85,11 @@ async function publishTarball(tarball, revision, version, registry) {
       `--registry=${registry}`,
       "--ignore-scripts",
       `--tag=release-${version}`,
-      ...(registry === publicNpm ? ["--access=public", "--provenance"] : []),
+      ...(registry === NPM_REGISTRIES.PUBLIC ? ["--access=public", "--provenance"] : []),
     ],
     { allowFailure: true },
   );
-  const spec = `${packageName}@${version}`;
+  const spec = `${PACKAGE_NAME}@${version}`;
   if (result.code !== 0)
     throw new Error(`Could not publish ${spec} (${npmErrorCode(result) ?? result.code})`);
   console.log(`Published ${spec} from ${revision}`);
@@ -105,19 +101,22 @@ async function publishTarball(tarball, revision, version, registry) {
  */
 async function publish() {
   const { values } = parseArgs({
-    options: { registry: { type: "string", default: githubPackages }, tarball: { type: "string" } },
+    options: {
+      [PUBLISH_OPTIONS.REGISTRY]: { type: "string", default: NPM_REGISTRIES.GITHUB_PACKAGES },
+      [PUBLISH_OPTIONS.TARBALL]: { type: "string" },
+    },
   });
-  const { registry } = values;
-  if (registry !== githubPackages && registry !== publicNpm)
+  const { [PUBLISH_OPTIONS.REGISTRY]: registry } = values;
+  if (registry !== NPM_REGISTRIES.GITHUB_PACKAGES && registry !== NPM_REGISTRIES.PUBLIC)
     throw new Error("Unrecognized GRAIT publication registry");
   const { GITHUB_REPOSITORY, GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_SHA, NODE_AUTH_TOKEN } =
     process.env;
   if (
-    GITHUB_REPOSITORY !== repository ||
+    GITHUB_REPOSITORY !== SOURCE_REPOSITORY ||
     GITHUB_EVENT_NAME !== "push" ||
     GITHUB_REF !== "refs/heads/main"
   )
-    throw new Error(`Publishing requires a push to main in ${repository}`);
+    throw new Error(`Publishing requires a push to main in ${SOURCE_REPOSITORY}`);
   const { stdout: head } = await command("git", ["rev-parse", "HEAD"]);
   if (!fullSha.test(GITHUB_SHA ?? "") || head.trim() !== GITHUB_SHA)
     throw new Error("Publish checkout does not match the validated GitHub commit");
@@ -125,7 +124,7 @@ async function publish() {
   const manifest = await manifestAt(GITHUB_SHA);
   const { name, version } = manifest;
   if (
-    name !== packageName ||
+    name !== PACKAGE_NAME ||
     typeof version !== "string" ||
     !registryVersion.test(version) ||
     manifest.private
@@ -139,13 +138,13 @@ async function publish() {
     console.log(`Skipping unchanged package version ${spec}`);
     return;
   }
-  if (registry === githubPackages && !NODE_AUTH_TOKEN?.trim())
+  if (registry === NPM_REGISTRIES.GITHUB_PACKAGES && !NODE_AUTH_TOKEN?.trim())
     throw new Error("GitHub Packages publishing requires NODE_AUTH_TOKEN");
   if (await versionPublished(spec, version, registry)) {
     console.log(`Skipping already published package version ${spec} on ${registry}`);
     return;
   }
-  await publishTarball(values.tarball, GITHUB_SHA, version, registry);
+  await publishTarball(values[PUBLISH_OPTIONS.TARBALL], GITHUB_SHA, version, registry);
 }
 
 try {

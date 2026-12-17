@@ -1,12 +1,13 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { REPOSITORY_FILES } from "./constants.mjs";
 
 const MISSING_FILE_CODE = "ENOENT";
 
 /** Directories, relative to the repository root, whose Markdown is shared GRAIT guidance. */
 export const CLI_FORM_SCANNED_DIRECTORIES = ["docs", "automation"];
 /** Shared guidance files at the repository root. */
-export const CLI_FORM_SCANNED_FILES = ["AGENTS.md", "CONTRIBUTING.md"];
+export const CLI_FORM_SCANNED_FILES = [REPOSITORY_FILES.AGENTS_INSTRUCTIONS, "CONTRIBUTING.md"];
 /** Text that excuses npm CLI commands on its own line and the line that follows. */
 export const CLI_FORM_EXCEPTION_MARKER = "cli-form: exception";
 

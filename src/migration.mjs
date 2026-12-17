@@ -13,8 +13,6 @@ import {
 import { renderInstallationPlan } from "./installation-plan.mjs";
 import {
   artifactOwnership,
-  installationPath,
-  installerWorkflow,
   readInstallation,
   validateInstallation,
   validateTarget,
@@ -33,10 +31,19 @@ import {
 } from "./legacy-template.mjs";
 import { generateProjectArtifacts } from "./project-policy.mjs";
 import { targetRoot } from "./runtime.mjs";
+import {
+  CLI_COMMANDS,
+  CLI_OPTIONS,
+  INSTALLATION_FILE,
+  INSTALLATION_SCHEMA_VERSION,
+  INSTALLER_WORKFLOW_PATH,
+  REPOSITORY_FILES,
+  WORKFLOW_CONFIG_FILE,
+} from "../scripts/lib/constants.mjs";
+import { hasPolicyMarker } from "../scripts/lib/naming.mjs";
 
-const configPath = "workflow.config.json";
-const ownersPath = ".github/CODEOWNERS";
-const workflowPath = `.github/workflows/${installerWorkflow}`;
+/** Command-line options that only `migrate` accepts. */
+const MIGRATE_OPTIONS = Object.freeze({ LEGACY_REVISION: "legacy-revision" });
 
 /**
  * Checks whether project scripts invoke the legacy tooling.
@@ -151,14 +158,14 @@ async function migrationPlan({
       );
     return { changes: [], retained: [], references: [] };
   }
-  if ((await readArtifact(root, configPath)) !== config)
+  if ((await readArtifact(root, WORKFLOW_CONFIG_FILE)) !== config)
     throw new Error("Workflow configuration changed during migration. Review the plan and retry");
 
   const project = {};
   const options = { harness, version, project, config: JSON.parse(config) };
   const generated = await generateProjectArtifacts(options);
   const indexed = await indexedFiles(root);
-  const before = { [configPath]: config, [installationPath]: null };
+  const before = { [WORKFLOW_CONFIG_FILE]: config, [INSTALLATION_FILE]: null };
   const existing = {};
   const replaced = [];
   for (const path of Object.keys(generated)) {
@@ -170,40 +177,40 @@ async function migrationPlan({
       indexed.get(path),
     );
     if (before[path] === null) continue;
-    if (path === ".codex/config.toml" || stock?.content !== before[path])
+    if (path === REPOSITORY_FILES.CODEX_CONFIG || stock?.content !== before[path])
       existing[path] = before[path];
     else replaced.push(path);
   }
 
-  before[ownersPath] = await readArtifact(root, ownersPath);
+  before[REPOSITORY_FILES.CODEOWNERS] = await readArtifact(root, REPOSITORY_FILES.CODEOWNERS);
   let owners =
-    before[ownersPath] ??
-    (await readArtifact(root, "CODEOWNERS")) ??
-    (await readArtifact(root, "docs/CODEOWNERS"));
+    before[REPOSITORY_FILES.CODEOWNERS] ??
+    (await readArtifact(root, REPOSITORY_FILES.ROOT_CODEOWNERS)) ??
+    (await readArtifact(root, REPOSITORY_FILES.DOCS_CODEOWNERS));
   if (owners === null) {
     if (!maintainers.length || maintainers.some((login) => !/^[a-z0-9-]+$/i.test(login)))
       throw new Error("Configure human CODEOWNERS before migrating this template");
     owners = preserveCodeowners("", maintainers);
   }
 
-  before[workflowPath] = await readArtifact(root, workflowPath);
+  before[INSTALLER_WORKFLOW_PATH] = await readArtifact(root, INSTALLER_WORKFLOW_PATH);
   const workflow = pinnedValidationWorkflow(revision, registryVersion);
-  if (before[workflowPath] !== null && before[workflowPath] !== workflow)
+  if (before[INSTALLER_WORKFLOW_PATH] !== null && before[INSTALLER_WORKFLOW_PATH] !== workflow)
     throw new Error("The existing .github/workflows/grait.yml conflicts with the pinned workflow");
 
   const policy = await generateProjectArtifacts({ ...options, existing });
   for (const [path, content] of Object.entries(existing)) {
-    if (/grait:policy:(?:start|end)/.test(content) && policy[path] !== content)
+    if (hasPolicyMarker(content) && policy[path] !== content)
       throw new Error(`Existing managed policy cannot be verified for migration: ${path}`);
   }
   const artifacts = {
     ...policy,
-    [configPath]: config,
-    [ownersPath]: owners,
-    [workflowPath]: workflow,
+    [WORKFLOW_CONFIG_FILE]: config,
+    [REPOSITORY_FILES.CODEOWNERS]: owners,
+    [INSTALLER_WORKFLOW_PATH]: workflow,
   };
   const record = {
-    schemaVersion: 1,
+    schemaVersion: INSTALLATION_SCHEMA_VERSION,
     version,
     revision,
     repository: repo,
@@ -213,7 +220,7 @@ async function migrationPlan({
       Object.entries(artifacts).map(([path, content]) => [path, artifactOwnership(path, content)]),
     ),
   };
-  artifacts[installationPath] = `${JSON.stringify(record, null, 2)}\n`;
+  artifacts[INSTALLATION_FILE] = `${JSON.stringify(record, null, 2)}\n`;
 
   const retained = [];
   const removable = new Map();
@@ -245,11 +252,14 @@ async function migrationPlan({
   const findReferences = async (paths, superseded) => {
     // The workflow config also lists paths for policy and permissions. Only its
     // actual runner commands make a legacy file an execution dependency.
-    const references = await retainedLegacyReferences(root, paths, [configPath, ...superseded]);
+    const references = await retainedLegacyReferences(root, paths, [
+      WORKFLOW_CONFIG_FILE,
+      ...superseded,
+    ]);
     if (
       runnerArgs.some((arg) => typeof arg === "string" && paths.some((path) => arg.includes(path)))
     )
-      references.push(configPath);
+      references.push(WORKFLOW_CONFIG_FILE);
     return references;
   };
   const candidates = [...removable.keys()];
@@ -360,7 +370,7 @@ async function applyMigration({ root, revision, legacyRevision, store, plan }) {
     });
     assertSameChanges(plan.changes, staged.changes);
     const transaction = {
-      operation: "migrate",
+      operation: CLI_COMMANDS.MIGRATE,
       directory,
       id: staged.id,
       revision,
@@ -387,30 +397,31 @@ export async function runMigration({ args, cwd, version }) {
   const { values } = parseArgs({
     args,
     options: {
-      help: { type: "boolean", short: "h" },
-      plan: { type: "boolean" },
-      yes: { type: "boolean" },
-      "show-diff": { type: "boolean" },
-      revision: { type: "string" },
-      "legacy-revision": { type: "string" },
+      [CLI_OPTIONS.HELP]: { type: "boolean", short: "h" },
+      [CLI_OPTIONS.PLAN]: { type: "boolean" },
+      [CLI_OPTIONS.YES]: { type: "boolean" },
+      [CLI_OPTIONS.SHOW_DIFF]: { type: "boolean" },
+      [CLI_OPTIONS.REVISION]: { type: "string" },
+      [MIGRATE_OPTIONS.LEGACY_REVISION]: { type: "string" },
     },
   });
-  if (values.help) {
+  if (values[CLI_OPTIONS.HELP]) {
     console.log(
       "grait migrate [--plan|--yes] [--show-diff] --revision GIT_PIN --legacy-revision TEMPLATE_SHA\nPreview migration of a configured template repository. Run the prebuilt package for GIT_PIN and use the full SHA of the original GRAIT template commit. Plans show a summary by default. Add --show-diff to include the full artifact patch when previewing or applying. Review the plan, then rerun without --plan or use --yes to apply it.",
     );
     return 0;
   }
-  if (values.plan && values.yes) throw new Error("Choose either --plan or --yes");
-  const legacyRevision = validateLegacyRevision(values["legacy-revision"]);
-  const provenance = await resolveInstallProvenance(values.revision, {
+  if (values[CLI_OPTIONS.PLAN] && values[CLI_OPTIONS.YES])
+    throw new Error("Choose either --plan or --yes");
+  const legacyRevision = validateLegacyRevision(values[MIGRATE_OPTIONS.LEGACY_REVISION]);
+  const provenance = await resolveInstallProvenance(values[CLI_OPTIONS.REVISION], {
     requireInstalled: true,
   });
   const { revision } = provenance;
   const root = await realpath(await targetRoot(cwd));
-  const config = await readArtifact(root, configPath);
+  const config = await readArtifact(root, WORKFLOW_CONFIG_FILE);
   if (config === null)
-    throw new Error("A configured template repository needs workflow.config.json");
+    throw new Error(`A configured template repository needs ${WORKFLOW_CONFIG_FILE}`);
   const {
     controllerRepository: repo,
     engine: harness,
@@ -421,9 +432,9 @@ export async function runMigration({ args, cwd, version }) {
 
   const store = await installerStore({ root, repo });
   const transaction = store.state.artifactTransaction;
-  if (transaction && transaction.operation !== "migrate")
+  if (transaction && transaction.operation !== CLI_COMMANDS.MIGRATE)
     throw new Error(
-      `An artifact operation is interrupted. Finish grait ${transaction.operation ?? "init"} before migrating`,
+      `An artifact operation is interrupted. Finish grait ${transaction.operation ?? CLI_COMMANDS.INIT} before migrating`,
     );
   if (
     transaction &&
@@ -433,7 +444,7 @@ export async function runMigration({ args, cwd, version }) {
       "Retry the interrupted migration with its original package and template Git pins",
     );
 
-  if (transaction && values.plan) {
+  if (transaction && values[CLI_OPTIONS.PLAN]) {
     console.log(
       "An interrupted migration needs recovery. A confirmed retry will recover its journal before previewing the remaining changes.",
     );
@@ -454,19 +465,19 @@ export async function runMigration({ args, cwd, version }) {
   };
   const preview = transaction ? null : await migrationPlan(inputs);
   const display = {
-    operation: "migrate",
+    operation: CLI_COMMANDS.MIGRATE,
     version,
     revision,
     legacyRevision,
-    showDiff: values["show-diff"],
+    showDiff: values[CLI_OPTIONS.SHOW_DIFF],
   };
   if (preview) printPlan(preview, display);
-  if (values.plan || (preview && !preview.changes.length)) return 0;
+  if (values[CLI_OPTIONS.PLAN] || (preview && !preview.changes.length)) return 0;
   await confirm(
     transaction
       ? "Recover the interrupted migration and preview the remaining changes?"
       : "Apply this migration plan?",
-    values.yes,
+    values[CLI_OPTIONS.YES],
   );
   await store.acquire();
   try {
@@ -478,7 +489,7 @@ export async function runMigration({ args, cwd, version }) {
     if (preview) assertSameChanges(preview.changes, plan.changes);
     else {
       printPlan(plan, display);
-      if (plan.changes.length) await confirm("Apply this migration plan?", values.yes);
+      if (plan.changes.length) await confirm("Apply this migration plan?", values[CLI_OPTIONS.YES]);
     }
     if (!plan.changes.length) return 0;
     await applyMigration({ root, revision, legacyRevision, store, plan });

@@ -1,3 +1,12 @@
+/** GitHub REST API endpoint used when `GITHUB_API_URL` is unset. */
+export const DEFAULT_API_URL = "https://api.github.com";
+
+/** Media type and pinned API version that every GitHub REST API request sends. */
+export const DEFAULT_HEADERS = Object.freeze({
+  Accept: "application/vnd.github+json",
+  "X-GitHub-Api-Version": "2026-03-10",
+});
+
 export class GitHub {
   /**
    * Creates an authenticated client for the configured GitHub API endpoint.
@@ -7,7 +16,7 @@ export class GitHub {
    */
   constructor(
     token,
-    { fetcher = fetch, apiUrl = process.env.GITHUB_API_URL || "https://api.github.com" } = {},
+    { fetcher = fetch, apiUrl = process.env.GITHUB_API_URL || DEFAULT_API_URL } = {},
   ) {
     if (!token) throw new Error("A GitHub token is required");
     this.token = token;
@@ -26,8 +35,7 @@ export class GitHub {
       method,
       headers: {
         Authorization: `Bearer ${this.token}`,
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2026-03-10",
+        ...DEFAULT_HEADERS,
         "Content-Type": "application/json",
       },
       body: body === undefined ? undefined : JSON.stringify(body),

@@ -20,6 +20,37 @@ import {
 import { gateCliFreshness, missingGreenMessage } from "./lib/freshness.mjs";
 import { reviewGit } from "./lib/review-recovery.mjs";
 import { assertApplicationRunner, selectTestFiles, verifyCommits } from "./lib/verification.mjs";
+import {
+  CLI_COMMANDS,
+  CLI_OPTIONS,
+  DECISION_ACTIONS,
+  HARNESS,
+  ORCHESTRATOR_COMMANDS,
+  ROLES,
+  SKILL_ROOTS,
+  TDD_STAGES,
+  TEST_FILES_PLACEHOLDER,
+  WORKER_ROLES,
+  WORKFLOW_ROLES,
+} from "./lib/constants.mjs";
+import {
+  issueDirectory,
+  repositoryCloneUrl,
+  roleName,
+  skillPath,
+  worktreesDirectory,
+} from "./lib/naming.mjs";
+
+/** Command-line options that only `orchestrator` accepts. */
+const ORCHESTRATOR_OPTIONS = Object.freeze({
+  ROLE: "role",
+  PHASE: "phase",
+  EXPECTED: "expected",
+  REASON: "reason",
+  SETUP_REVIEW: "setup-review",
+  CI: "ci",
+  RELEASE_ASSIGNMENT: "release-assignment",
+});
 
 /**
  * Resolves the canonical path for the requested skill.
@@ -27,13 +58,8 @@ import { assertApplicationRunner, selectTestFiles, verifyCommits } from "./lib/v
  * @param {string} role Workflow role.
  * @returns {string} Repository-relative skill file path.
  */
-function skillPath(engine, role) {
-  const directory = {
-    codex: ".agents/skills",
-    claude: ".claude/skills",
-    copilot: ".github/skills",
-  }[engine];
-  return `${directory}/grait-${role}/SKILL.md`;
+function roleSkillPath(engine, role) {
+  return skillPath(SKILL_ROOTS[engine], roleName(role));
 }
 
 /**
@@ -44,50 +70,39 @@ export async function orchestratorMain() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
-      help: { type: "boolean" },
-      issue: { type: "string" },
-      pr: { type: "string" },
-      file: { type: "string" },
-      role: { type: "string" },
-      phase: { type: "string" },
-      expected: { type: "string" },
-      reason: { type: "string" },
-      "setup-review": { type: "boolean" },
-      ci: { type: "boolean" },
-      "release-assignment": { type: "string" },
+      [CLI_OPTIONS.HELP]: { type: "boolean" },
+      [CLI_OPTIONS.ISSUE]: { type: "string" },
+      [CLI_OPTIONS.PR]: { type: "string" },
+      [CLI_OPTIONS.FILE]: { type: "string" },
+      [ORCHESTRATOR_OPTIONS.ROLE]: { type: "string" },
+      [ORCHESTRATOR_OPTIONS.PHASE]: { type: "string" },
+      [ORCHESTRATOR_OPTIONS.EXPECTED]: { type: "string" },
+      [ORCHESTRATOR_OPTIONS.REASON]: { type: "string" },
+      [ORCHESTRATOR_OPTIONS.SETUP_REVIEW]: { type: "boolean" },
+      [ORCHESTRATOR_OPTIONS.CI]: { type: "boolean" },
+      [ORCHESTRATOR_OPTIONS.RELEASE_ASSIGNMENT]: { type: "string" },
     },
   });
-  const task = positionals[0] || "start";
-  if (values.help) {
+  const task = positionals[0] || ORCHESTRATOR_COMMANDS.START;
+  if (values[CLI_OPTIONS.HELP]) {
     console.log(
       "Local GRAIT orchestrator\n\nstart                         Launch the native subscription-backed harness\nready --issue N --file JSON    Accept current triage against native blockers\nrescope --issue N --file JSON  Accept changed scope for an In Progress claim\nclaim --issue N                Reserve one of five Project story slots\nworktree --issue N             Prepare/reuse the claimed issue branch\nworker --issue N --role test|implement|fix  Launch a native session at that worktree\nverify --issue N --phase red|green [--expected FILE]  Verify committed snapshots and hand off\nhandoff --issue N --reason TEXT   Return test ownership for a correction\nnext --issue N --pr N [--ci]   Start a review-driven fix or recover from required CI failure\nready-pr --pr N                Mark the exact Green head ready for review\nresume-review --pr N [--release-assignment ID]  Refresh stale Green and reserve a review\nreview --pr N --file JSON      Publish exact-head review using the reviewer App\nsync --pr N                   Update Project status; Done requires a merged PR\nstatus                        Show the Project queue\n\nUse one orchestrator host per Project. See docs/operations.md.",
     );
     return;
   }
-  if (
-    ![
-      "start",
-      "ready",
-      "rescope",
-      "claim",
-      "worktree",
-      "worker",
-      "verify",
-      "handoff",
-      "next",
-      "ready-pr",
-      "review",
-      "resume-review",
-      "sync",
-      "status",
-    ].includes(task)
-  )
+  if (!Object.values(ORCHESTRATOR_COMMANDS).includes(task))
     throw new Error("Unknown orchestrator operation; use --help");
-  if (values.ci && (task !== "next" || !values.issue))
+  if (
+    values[ORCHESTRATOR_OPTIONS.CI] &&
+    (task !== ORCHESTRATOR_COMMANDS.NEXT || !values[CLI_OPTIONS.ISSUE])
+  )
     throw new Error("Use --ci only with next --issue N --pr N");
-  if (values["release-assignment"] !== undefined && task !== "resume-review")
+  if (
+    values[ORCHESTRATOR_OPTIONS.RELEASE_ASSIGNMENT] !== undefined &&
+    task !== ORCHESTRATOR_COMMANDS.RESUME_REVIEW
+  )
     throw new Error("Use --release-assignment only with resume-review --pr N");
-  if (task === "start") {
+  if (task === ORCHESTRATOR_COMMANDS.START) {
     const context = await localContext();
     try {
       new LocalOrchestrator(context);
@@ -97,7 +112,7 @@ export async function orchestratorMain() {
     const config = context.config;
     const env = {
       ...withoutCredentials(),
-      ...(config.engine === "copilot"
+      ...(config.engine === HARNESS.COPILOT
         ? { COPILOT_SUBAGENT_MAX_CONCURRENT: String(config.maxConcurrentWorkers) }
         : {}),
     };
@@ -105,41 +120,50 @@ export async function orchestratorMain() {
     await command(
       config.engine,
       harnessArguments(config.engine, {
-        role: "orchestrator",
-        profile: resolveRoleProfile(config, config.engine, "orchestrator"),
-        prompt: `Apply the grait-orchestrator skill at ${skillPath(config.engine, "orchestrator")}. Manage this repository's Project queue and delegate specialist sub-agents locally in assigned worktrees. Resume existing claims and prioritize Review. Select and claim eligible Ready stories independently while Project and worker capacity permit. Honor the claim command's admission checks. Use the native subscription login. Check pause state before each stage. Humans merge and release.`,
+        role: WORKFLOW_ROLES.ORCHESTRATOR,
+        profile: resolveRoleProfile(config, config.engine, WORKFLOW_ROLES.ORCHESTRATOR),
+        prompt: `Apply the grait-orchestrator skill at ${roleSkillPath(config.engine, WORKFLOW_ROLES.ORCHESTRATOR)}. Manage this repository's Project queue and delegate specialist sub-agents locally in assigned worktrees. Resume existing claims and prioritize Review. Select and claim eligible Ready stories independently while Project and worker capacity permit. Honor the claim command's admission checks. Use the native subscription login. Check pause state before each stage. Humans merge and release.`,
       }),
       { interactive: true, env },
     );
     return;
   }
-  const number = Number(values.issue || values.pr);
+  const number = Number(values[CLI_OPTIONS.ISSUE] || values[CLI_OPTIONS.PR]);
   if (
-    task !== "status" &&
-    (!/^[1-9]\d*$/.test(values.issue || values.pr || "") || !Number.isSafeInteger(number))
+    task !== ORCHESTRATOR_COMMANDS.STATUS &&
+    (!/^[1-9]\d*$/.test(values[CLI_OPTIONS.ISSUE] || values[CLI_OPTIONS.PR] || "") ||
+      !Number.isSafeInteger(number))
   )
     throw new Error("Provide a positive --issue or --pr number");
-  if (values["setup-review"] && task !== "review")
+  if (values[ORCHESTRATOR_OPTIONS.SETUP_REVIEW] && task !== ORCHESTRATOR_COMMANDS.REVIEW)
     throw new Error(
       "--setup-review only publishes an operator-authorized setup review; it cannot start agent work",
     );
-  if (task === "rescope" && (!values.issue || values.pr || !values.file))
+  if (
+    task === ORCHESTRATOR_COMMANDS.RESCOPE &&
+    (!values[CLI_OPTIONS.ISSUE] || values[CLI_OPTIONS.PR] || !values[CLI_OPTIONS.FILE])
+  )
     throw new Error("Use rescope --issue N --file with the current ready triage JSON");
-  if (task === "resume-review" && (!values.pr || values.issue))
+  if (
+    task === ORCHESTRATOR_COMMANDS.RESUME_REVIEW &&
+    (!values[CLI_OPTIONS.PR] || values[CLI_OPTIONS.ISSUE])
+  )
     throw new Error("Use resume-review --pr N");
-  await gateCliFreshness(`orchestrator ${task}`, { git: command });
+  await gateCliFreshness(`${CLI_COMMANDS.ORCHESTRATOR} ${task}`, { git: command });
   const review =
-    task === "review" && values.file ? JSON.parse(await readFile(values.file, "utf8")) : undefined;
+    task === ORCHESTRATOR_COMMANDS.REVIEW && values[CLI_OPTIONS.FILE]
+      ? JSON.parse(await readFile(values[CLI_OPTIONS.FILE], "utf8"))
+      : undefined;
   const context = await localContext({
-    trustedConfig: task === "resume-review" || review?.assignment !== undefined,
-    reviewer: task === "review",
-    setupReview: values["setup-review"],
+    trustedConfig: task === ORCHESTRATOR_COMMANDS.RESUME_REVIEW || review?.assignment !== undefined,
+    reviewer: task === ORCHESTRATOR_COMMANDS.REVIEW,
+    setupReview: values[ORCHESTRATOR_OPTIONS.SETUP_REVIEW],
   });
   let launch;
   try {
     const orchestrator = new LocalOrchestrator(context);
     let result;
-    if (task === "status") {
+    if (task === ORCHESTRATOR_COMMANDS.STATUS) {
       const recoveries = await orchestrator.reviewRecoveries();
       result = context.project.items.map((item) => {
         const repository = item.content?.repository?.nameWithOwner;
@@ -158,18 +182,36 @@ export async function orchestratorMain() {
           ...(reviewRecovery && { reviewRecovery }),
         };
       });
-    } else if (task === "resume-review") {
+    } else if (task === ORCHESTRATOR_COMMANDS.RESUME_REVIEW) {
       result =
-        values["release-assignment"] === undefined
+        values[ORCHESTRATOR_OPTIONS.RELEASE_ASSIGNMENT] === undefined
           ? await orchestrator.resumeReview(number)
-          : await orchestrator.releaseReview(number, values["release-assignment"]);
-    } else if (["ready", "rescope", "review"].includes(task)) {
-      if (!values.file) throw new Error("Provide --file with the triage assessment or review JSON");
+          : await orchestrator.releaseReview(
+              number,
+              values[ORCHESTRATOR_OPTIONS.RELEASE_ASSIGNMENT],
+            );
+    } else if (
+      [
+        ORCHESTRATOR_COMMANDS.READY,
+        ORCHESTRATOR_COMMANDS.RESCOPE,
+        ORCHESTRATOR_COMMANDS.REVIEW,
+      ].includes(task)
+    ) {
+      if (!values[CLI_OPTIONS.FILE])
+        throw new Error("Provide --file with the triage assessment or review JSON");
       result = await orchestrator[task](
         number,
-        task === "review" ? review : JSON.parse(await readFile(values.file, "utf8")),
+        task === ORCHESTRATOR_COMMANDS.REVIEW
+          ? review
+          : JSON.parse(await readFile(values[CLI_OPTIONS.FILE], "utf8")),
       );
-    } else if (["verify", "handoff", "next"].includes(task)) {
+    } else if (
+      [
+        ORCHESTRATOR_COMMANDS.VERIFY,
+        ORCHESTRATOR_COMMANDS.HANDOFF,
+        ORCHESTRATOR_COMMANDS.NEXT,
+      ].includes(task)
+    ) {
       await orchestrator.claim(number);
       const { state } = await orchestrator.ledger.load(number);
       const tdd = state.tdd;
@@ -189,13 +231,13 @@ export async function orchestratorMain() {
         .map((filename) => ({
           filename,
         }));
-      if (task === "next") {
-        const prNumber = Number(values.pr);
-        if (!/^[1-9]\d*$/.test(values.pr || "") || !Number.isSafeInteger(prNumber))
+      if (task === ORCHESTRATOR_COMMANDS.NEXT) {
+        const prNumber = Number(values[CLI_OPTIONS.PR]);
+        if (!/^[1-9]\d*$/.test(values[CLI_OPTIONS.PR] || "") || !Number.isSafeInteger(prNumber))
           throw new Error("Provide a positive --pr number for the correction");
         const pr = await context.api.request(`repos/${context.repo}/pulls/${prNumber}`);
         const fixContext = { prNumber, issue: number, branch, head };
-        if (values.ci) {
+        if (values[ORCHESTRATOR_OPTIONS.CI]) {
           if (!hasCurrentGreen(state, head) || state.fixPR)
             throw new Error("CI correction requires the previous Green handoff at this exact head");
           await orchestrator.authorizeCiFix(pr, fixContext);
@@ -209,7 +251,7 @@ export async function orchestratorMain() {
             const root = process.cwd();
             const prHead = pr.head.sha;
             // Ancestry of a remote-only PR head needs its commit locally.
-            if (state.tdd.phase === "review" && ![head, state.tdd.head].includes(prHead))
+            if (state.tdd.phase === TDD_STAGES.REVIEW && ![head, state.tdd.head].includes(prHead))
               await reviewGit(
                 { root, git: command, repo: context.repo, token: context.api.token },
                 [prHead],
@@ -256,13 +298,13 @@ export async function orchestratorMain() {
             reviewState.paused ||
             !hasCurrentGreen(state, head) ||
             state.fixPR ||
-            (!["fix", "rethink"].includes(decision.action) &&
+            (![DECISION_ACTIONS.FIX, DECISION_ACTIONS.RETHINK].includes(decision.action) &&
               !(await orchestrator.githubReviewAllowsFix(pr, fixContext, reviewState)))
           )
             throw new Error(
               "A new fix cycle needs an accepted current-head review and the previous Green handoff",
             );
-          if (decision.action === "rethink") {
+          if (decision.action === DECISION_ACTIONS.RETHINK) {
             const item = context.project.find(context.repo, number);
             if (
               item.status !== context.config.statuses.inProgress &&
@@ -283,32 +325,36 @@ export async function orchestratorMain() {
         state.fixPR = prNumber;
       } else {
         assertRoleChanges(paths, tdd.owner, context.config);
-        if (task === "handoff") {
-          state.tdd = returnToTester({ ...tdd, head }, values.reason);
+        if (task === ORCHESTRATOR_COMMANDS.HANDOFF) {
+          state.tdd = returnToTester({ ...tdd, head }, values[ORCHESTRATOR_OPTIONS.REASON]);
         } else {
           const phase =
-            tdd.owner === "tester" ? "red" : tdd.owner === "implementer" ? "green" : null;
-          if (!phase || values.phase !== phase)
+            tdd.owner === ROLES.TESTER
+              ? TDD_STAGES.RED
+              : tdd.owner === ROLES.IMPLEMENTER
+                ? TDD_STAGES.GREEN
+                : null;
+          if (!phase || values[ORCHESTRATOR_OPTIONS.PHASE] !== phase)
             throw new Error("Verification phase must match the current exclusive role owner");
-          if (phase === "red" && !values.expected)
+          if (phase === TDD_STAGES.RED && !values[ORCHESTRATOR_OPTIONS.EXPECTED])
             throw new Error(
               "Provide --expected with the JSON array of named assertion-failing acceptance test IDs",
             );
           const expectedFailures =
-            phase === "red"
-              ? JSON.parse(await readFile(values.expected, "utf8"))
+            phase === TDD_STAGES.RED
+              ? JSON.parse(await readFile(values[ORCHESTRATOR_OPTIONS.EXPECTED], "utf8"))
               : tdd.expectedFailures;
           const runner = context.config.tdd.runner;
-          const testFiles = runner.command.includes("{testFiles}")
+          const testFiles = runner.command.includes(TEST_FILES_PLACEHOLDER)
             ? await selectTestFiles({
                 root: process.cwd(),
                 baseline: tdd.baseline,
-                redHead: phase === "red" ? head : tdd.redHead,
+                redHead: phase === TDD_STAGES.RED ? head : tdd.redHead,
                 config: context.config,
               })
             : undefined;
           if (
-            phase === "green" &&
+            phase === TDD_STAGES.GREEN &&
             tdd.testFiles &&
             JSON.stringify(tdd.testFiles) !== JSON.stringify(testFiles)
           )
@@ -318,17 +364,17 @@ export async function orchestratorMain() {
             issue: number,
             acceptanceDigest: tdd.acceptanceDigest,
             head,
-            baseline: phase === "red" ? tdd.baseline : tdd.redHead,
+            baseline: phase === TDD_STAGES.RED ? tdd.baseline : tdd.redHead,
             phase,
             expectedFailures,
             runner,
             testFiles,
           });
           state.tdd =
-            phase === "red"
+            phase === TDD_STAGES.RED
               ? handoffToImplementer({ ...tdd, head, expectedFailures }, report, expectedFailures)
               : completeImplementation({ ...tdd, head }, report);
-          if (phase === "green" && state.fixPR) {
+          if (phase === TDD_STAGES.GREEN && state.fixPR) {
             const { state: reviewState } = await orchestrator.ledger.load(state.fixPR);
             reviewState.completedFixHeads ||= [];
             if (!reviewState.completedFixHeads.includes(head)) {
@@ -343,7 +389,7 @@ export async function orchestratorMain() {
       }
       await orchestrator.ledger.save(number);
       result ||= state.tdd;
-    } else if (task === "ready-pr") {
+    } else if (task === ORCHESTRATOR_COMMANDS.READY_PR) {
       const pr = await context.api.request(`repos/${context.repo}/pulls/${number}`);
       const match = (pr.body || "").match(/\bCloses #([1-9]\d*)\b/i);
       if (!match) throw new Error("PR must link its claimed issue with Closes #N");
@@ -357,11 +403,10 @@ export async function orchestratorMain() {
           { id: pr.node_id },
         );
       result = await orchestrator.sync(number);
-    } else if (["worktree", "worker"].includes(task)) {
-      const worker = task === "worker";
-      const role = values.role;
-      if (worker && !["test", "implement", "fix"].includes(role))
-        throw new Error("Choose test, implement, or fix");
+    } else if ([ORCHESTRATOR_COMMANDS.WORKTREE, ORCHESTRATOR_COMMANDS.WORKER].includes(task)) {
+      const worker = task === ORCHESTRATOR_COMMANDS.WORKER;
+      const role = values[ORCHESTRATOR_OPTIONS.ROLE];
+      if (worker && !WORKER_ROLES.includes(role)) throw new Error("Choose test, implement, or fix");
       const { claim, issue } = worker
         ? await orchestrator.claim(number, { includeIssue: true })
         : { claim: await orchestrator.claim(number) };
@@ -378,8 +423,8 @@ export async function orchestratorMain() {
       const path = join(
         dirname(common),
         "..",
-        `${context.repo.split("/")[1]}-worktrees`,
-        `issue-${number}`,
+        worktreesDirectory(context.repo),
+        issueDirectory(number),
       );
       const worktrees = (await command("git", ["worktree", "list", "--porcelain"])).stdout;
       const existing = worktrees
@@ -408,7 +453,7 @@ export async function orchestratorMain() {
           const repository = await context.api.request(`repos/${context.repo}`);
           await command(
             "git",
-            ["fetch", `https://github.com/${context.repo}.git`, repository.default_branch],
+            ["fetch", repositoryCloneUrl(context.repo), repository.default_branch],
             { env: withoutCredentials() },
           );
           await command("git", ["worktree", "add", "-b", claim.branch, path, "FETCH_HEAD"]);
@@ -457,7 +502,7 @@ export async function orchestratorMain() {
           config: context.config,
           issue,
           state,
-          skill: skillPath(context.config.engine, role),
+          skill: roleSkillPath(context.config.engine, role),
         };
       }
     } else result = await orchestrator[task](number);
@@ -468,11 +513,15 @@ export async function orchestratorMain() {
   if (launch) {
     await withWorkerHandoff(launch, async (prompt) => {
       await requireSubscription(context.config.engine);
-      const profile = resolveRoleProfile(context.config, context.config.engine, values.role);
+      const profile = resolveRoleProfile(
+        context.config,
+        context.config.engine,
+        values[ORCHESTRATOR_OPTIONS.ROLE],
+      );
       await assertWorkerCheckout(launch.assignment);
       const args = harnessArguments(context.config.engine, {
         prompt,
-        role: values.role,
+        role: values[ORCHESTRATOR_OPTIONS.ROLE],
         profile,
       });
       await command(context.config.engine, args, {
@@ -480,7 +529,7 @@ export async function orchestratorMain() {
         interactive: true,
         env: {
           ...withoutCredentials(),
-          ...(context.config.engine === "copilot"
+          ...(context.config.engine === HARNESS.COPILOT
             ? { COPILOT_SUBAGENT_MAX_CONCURRENT: String(context.config.maxConcurrentWorkers) }
             : {}),
         },

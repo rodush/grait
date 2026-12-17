@@ -14,7 +14,6 @@ import { assertDefaultBranchCurrent, missingGreenMessage } from "./freshness.mjs
 import {
   availableSlots,
   assertAcyclic,
-  defaultMaxReady,
   dependencyComplete,
   issueDigest,
   loopDecision,
@@ -25,6 +24,20 @@ import {
   validateReview,
   validateTriage,
 } from "./policy.mjs";
+import {
+  DECISION_ACTIONS,
+  DEFAULT_MAX_READY,
+  DEFAULT_REVIEW_BODY,
+  GITHUB_STATES,
+  ORCHESTRATOR_COMMANDS,
+  REVIEW_STATES,
+  REVIEW_VERDICT_STATES,
+  SETUP_DIRECTORIES,
+  STATUS_CHECKS,
+  TDD_STAGES,
+  WRITE_PERMISSIONS,
+} from "./constants.mjs";
+import { issueBranch, issueDirectory, worktreesDirectory } from "./naming.mjs";
 
 /**
  * Normalizes GitHub labels to an array of names.
@@ -53,12 +66,7 @@ const closingIssues = (pr) => [
  * @returns {boolean} Whether the value is a full commit SHA.
  */
 const exactHead = (head) => typeof head === "string" && /^[a-f0-9]{40}$/.test(head);
-/**
- * Builds the branch name for a claimed issue.
- * @param {number} issue - The issue number.
- * @returns {string} The issue branch name.
- */
-const issueBranch = (issue) => `agent/issue-${issue}`;
+
 /**
  * Normalizes dependency references for set comparison.
  * @param {string[]} refs - The repository issue references.
@@ -84,16 +92,18 @@ function effectiveReviewVerdicts(reviews, head) {
   const decisions = new Map();
   // GitHub lists reviews chronologically, so the last decisive review per reviewer wins.
   for (const review of reviews) {
-    if (["COMMENTED", "PENDING"].includes(review?.state)) continue;
+    if ([REVIEW_STATES.COMMENTED, REVIEW_STATES.PENDING].includes(review?.state)) continue;
     if (
-      !["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(review?.state) ||
+      ![REVIEW_STATES.APPROVED, REVIEW_STATES.CHANGES_REQUESTED, REVIEW_STATES.DISMISSED].includes(
+        review?.state,
+      ) ||
       !exactHead(review.commit_id)
     )
       return [];
     if (review.commit_id !== head) continue;
     const reviewer = review.user?.id;
     if (!Number.isSafeInteger(reviewer) || reviewer < 1) return [];
-    if (review.state === "DISMISSED") decisions.delete(reviewer);
+    if (review.state === REVIEW_STATES.DISMISSED) decisions.delete(reviewer);
     else decisions.set(reviewer, review.state);
   }
   return [...decisions.values()];
@@ -133,15 +143,15 @@ function matchesReviewBase(pr, { base, baseRef }, repo) {
  */
 function reviewStatusBody(decision) {
   return {
-    context: "Agent review",
+    context: STATUS_CHECKS.AGENT_REVIEW,
     state:
-      decision.action === "human-merge"
-        ? "success"
-        : decision.action === "pause"
-          ? "error"
-          : "failure",
+      decision.action === DECISION_ACTIONS.HUMAN_MERGE
+        ? GITHUB_STATES.SUCCESS
+        : decision.action === DECISION_ACTIONS.PAUSE
+          ? GITHUB_STATES.ERROR
+          : GITHUB_STATES.FAILURE,
     description:
-      decision.action === "human-merge"
+      decision.action === DECISION_ACTIONS.HUMAN_MERGE
         ? "Current revision approved; human merge required"
         : (decision.reason || "Review findings require corrections").slice(0, 140),
   };
@@ -211,7 +221,7 @@ function parseWorktrees(output) {
 export function hasCurrentGreen(state, head) {
   const { tdd } = state;
   return (
-    tdd?.phase === "review" &&
+    tdd?.phase === TDD_STAGES.REVIEW &&
     tdd.head === head &&
     (!state.scopeRecovered || tdd.acceptanceDigest === state.triagedDigest)
   );
@@ -422,8 +432,13 @@ export async function cleanupTaskArtifacts({
     if (!(await directoryExists(common)))
       throw new Error(`Git common directory is missing at ${common}`);
     // Match the placement used by the orchestrator's worktree and worker commands.
-    const target = join(dirname(common), "..", `${repo.split("/")[1]}-worktrees`, `issue-${issue}`);
-    const scratch = join(common, "grait-setup", "issue-scratch", `issue-${issue}`);
+    const target = join(dirname(common), "..", worktreesDirectory(repo), issueDirectory(issue));
+    const scratch = join(
+      common,
+      SETUP_DIRECTORIES.SETUP_ROOT,
+      SETUP_DIRECTORIES.ISSUE_SCRATCH,
+      issueDirectory(issue),
+    );
     const ref = `refs/heads/${branch}`;
     /**
      * Lists and parses the worktrees registered with Git.
@@ -586,7 +601,7 @@ export class LocalOrchestrator {
     if (!Number.isSafeInteger(number) || number < 1)
       throw new Error("A positive issue number is required");
     const issue = await this.api.request(`repos/${this.repo}/issues/${number}`);
-    if (issue.pull_request || issue.state?.toLowerCase() !== "open")
+    if (issue.pull_request || issue.state?.toLowerCase() !== GITHUB_STATES.OPEN)
       throw new Error("An open issue is required");
     await this.admit(issue, options);
     return issue;
@@ -629,7 +644,7 @@ export class LocalOrchestrator {
       const permission = await this.api.request(
         `repos/${this.repo}/collaborators/${encodeURIComponent(item.user.login)}/permission`,
       );
-      if (["admin", "maintain", "write"].includes(permission.permission)) return;
+      if (WRITE_PERMISSIONS.includes(permission.permission)) return;
     }
     throw new Error("An outside submission requires maintainer admission");
   }
@@ -778,7 +793,7 @@ export class LocalOrchestrator {
           item.content?.__typename !== "PullRequest" &&
           item.status === this.config.statuses.ready,
       ).length;
-      const maxReady = this.config.maxReady ?? defaultMaxReady;
+      const maxReady = this.config.maxReady ?? DEFAULT_MAX_READY;
       if (readyCount >= maxReady)
         throw new Error(`The Ready capacity is exhausted at ${maxReady} stories (maxReady)`);
     }
@@ -840,7 +855,7 @@ export class LocalOrchestrator {
 
     // Keep a usable test baseline even when the previous tester committed Red.
     const baseline = tdd
-      ? tdd.phase === "review"
+      ? tdd.phase === TDD_STAGES.REVIEW
         ? tdd.head
         : tdd.baseline
       : state.scopeRecoveryBaseline;
@@ -877,7 +892,7 @@ export class LocalOrchestrator {
     this.checkControlLabels(pr);
     const links = closingIssues(pr);
     if (
-      pr.state !== "open" ||
+      pr.state !== GITHUB_STATES.OPEN ||
       pr.draft !== true ||
       pr.head?.ref !== branch ||
       !sameLogin(pr.head.repo?.full_name, this.repo) ||
@@ -994,11 +1009,17 @@ export class LocalOrchestrator {
       const path = `repos/${pullRepository}/pulls/${pr.number}`;
       const reviews = await pullApi.list(`${path}/reviews`);
       const verdicts = effectiveReviewVerdicts(reviews, pr.headRefOid);
-      if (!verdicts.includes("APPROVED") || verdicts.includes("CHANGES_REQUESTED")) return false;
+      if (
+        !verdicts.includes(REVIEW_STATES.APPROVED) ||
+        verdicts.includes(REVIEW_STATES.CHANGES_REQUESTED)
+      )
+        return false;
       // Check for a push or state change while reading the paginated review evidence.
       const current = await pullApi.request(path);
       return (
-        current?.state === "open" && current.draft === false && current.head?.sha === pr.headRefOid
+        current?.state === GITHUB_STATES.OPEN &&
+        current.draft === false &&
+        current.head?.sha === pr.headRefOid
       );
     } catch {
       // Inaccessible or incomplete evidence conservatively keeps this story reserved.
@@ -1154,7 +1175,8 @@ export class LocalOrchestrator {
     return {
       head,
       ready: required.every(
-        ({ status, conclusion }) => status === "completed" && conclusion === "success",
+        ({ status, conclusion }) =>
+          status === GITHUB_STATES.COMPLETED && conclusion === GITHUB_STATES.SUCCESS,
       ),
       checks: [...latest.values()].map((run) => summarize(run.name, run.app?.id ?? null, run)),
       required,
@@ -1173,7 +1195,7 @@ export class LocalOrchestrator {
     this.checkControlLabels(pr);
     if (
       pr.number !== prNumber ||
-      pr.state !== "open" ||
+      pr.state !== GITHUB_STATES.OPEN ||
       pr.draft !== false ||
       pr.head?.sha !== head ||
       pr.head.ref !== branch ||
@@ -1207,7 +1229,7 @@ export class LocalOrchestrator {
     if (history.length >= this.config.maxReviewRounds)
       throw new Error("Ten review rounds exhausted");
     const decision = loopDecision(history, this.config);
-    if (decision.action === "pause") throw new Error(decision.reason);
+    if (decision.action === DECISION_ACTIONS.PAUSE) throw new Error(decision.reason);
     return history;
   }
 
@@ -1224,7 +1246,8 @@ export class LocalOrchestrator {
     this.correctionHistory(reviewState);
     const path = `repos/${this.repo}/pulls/${context.prNumber}`;
     const reviews = await this.api.list(`${path}/reviews`);
-    if (!effectiveReviewVerdicts(reviews, context.head).includes("CHANGES_REQUESTED")) return false;
+    if (!effectiveReviewVerdicts(reviews, context.head).includes(REVIEW_STATES.CHANGES_REQUESTED))
+      return false;
     const current = await this.api.request(path);
     if (current.head?.sha !== context.head)
       throw new Error("PR head changed while reading GitHub reviews; rerun for the current head");
@@ -1244,13 +1267,17 @@ export class LocalOrchestrator {
     const { prNumber, head } = context;
     const { state } = await this.ledger.load(prNumber);
     const history = this.correctionHistory(state);
-    if (history.at(-1)?.head === head && loopDecision(history, this.config).action === "rethink")
+    if (
+      history.at(-1)?.head === head &&
+      loopDecision(history, this.config).action === DECISION_ACTIONS.RETHINK
+    )
       throw new Error("Current review requires redesign; use the review-driven correction path");
 
     const checks = await this.checksForHead(head);
     if (
       !checks.required.some(
-        ({ status, conclusion }) => status === "completed" && conclusion === "failure",
+        ({ status, conclusion }) =>
+          status === GITHUB_STATES.COMPLETED && conclusion === GITHUB_STATES.FAILURE,
       )
     )
       throw new Error(
@@ -1279,10 +1306,10 @@ export class LocalOrchestrator {
       const issue = content.number;
       const { state } = await this.ledger.load(issue);
       const exempt = hasReviewExemption(state);
-      if (!state.claim || (state.tdd?.phase !== "review" && !exempt)) continue;
+      if (!state.claim || (state.tdd?.phase !== TDD_STAGES.REVIEW && !exempt)) continue;
       const matching = pulls.filter(
         (pr) =>
-          pr.state === "open" &&
+          pr.state === GITHUB_STATES.OPEN &&
           pr.draft === false &&
           exactHead(pr.head?.sha) &&
           pr.head.ref === state.claim.branch &&
@@ -1322,7 +1349,7 @@ export class LocalOrchestrator {
           ? "complete-status"
           : reviewState.reviewAssignment
             ? "already-assigned"
-            : "resume-review",
+            : ORCHESTRATOR_COMMANDS.RESUME_REVIEW,
         ...(reviewState.reviewAssignment && { assignment: reviewState.reviewAssignment }),
       });
     }
@@ -1421,7 +1448,8 @@ export class LocalOrchestrator {
         );
       const checks = await this.checksForHead(head);
       await recheck();
-      if (!checks.ready) return { action: "wait-ci", pr: number, head, checks: checks.required };
+      if (!checks.ready)
+        return { action: DECISION_ACTIONS.WAIT_CI, pr: number, head, checks: checks.required };
       return this.finishRecoveredReview(number, reviewState, { retry: true, trustedBase });
     }
     const history = this.correctionHistory(reviewState);
@@ -1493,7 +1521,8 @@ export class LocalOrchestrator {
 
     const checks = await this.checksForHead(head);
     await recheck();
-    if (!checks.ready) return { action: "wait-ci", pr: number, head, checks: checks.required };
+    if (!checks.ready)
+      return { action: DECISION_ACTIONS.WAIT_CI, pr: number, head, checks: checks.required };
     const round = history.length + 1;
     const id = randomUUID();
     reviewState.reviewAssignment = { id, head, round, ...trustedBase };
@@ -1509,9 +1538,9 @@ export class LocalOrchestrator {
     }
     if (!latestChecks.ready) {
       await this.releaseReview(number, id);
-      return { action: "wait-ci", pr: number, head, checks: latestChecks.required };
+      return { action: DECISION_ACTIONS.WAIT_CI, pr: number, head, checks: latestChecks.required };
     }
-    return { action: "review", pr: number, issue, head, round, assignment: id };
+    return { action: DECISION_ACTIONS.REVIEW, pr: number, issue, head, round, assignment: id };
   }
 
   /**
@@ -1560,7 +1589,7 @@ export class LocalOrchestrator {
     if (
       pr.head?.sha !== head ||
       !matchesReviewBase(pr, trustedBase, this.repo) ||
-      pr.state !== "open" ||
+      pr.state !== GITHUB_STATES.OPEN ||
       pr.draft
     )
       return { action: "head-changed", head: pr.head?.sha, reviewedHead: head };
@@ -1587,7 +1616,7 @@ export class LocalOrchestrator {
     const pr = await this.api.request(path);
     await this.admit(pr);
     if (
-      pr.state !== "open" ||
+      pr.state !== GITHUB_STATES.OPEN ||
       pr.draft ||
       pr.head?.sha !== data.head ||
       data.pr !== number ||
@@ -1625,9 +1654,7 @@ export class LocalOrchestrator {
       data,
       {
         commit_id: data.head,
-        state: { APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED" }[
-          data.verdict
-        ],
+        state: REVIEW_VERDICT_STATES[data.verdict],
       },
       { number, head: data.head, round: data.round },
     );
@@ -1711,7 +1738,7 @@ export class LocalOrchestrator {
     delete metadata.comments;
     delete metadata.body;
     delete metadata.assignment;
-    const body = `${data.body || "Agent review"}\n\n\`\`\`workflow-review\n${JSON.stringify(metadata)}\n\`\`\``;
+    const body = `${data.body || DEFAULT_REVIEW_BODY}\n\n\`\`\`workflow-review\n${JSON.stringify(metadata)}\n\`\`\``;
     if (Buffer.byteLength(body) > 50000) throw new Error("Review report is too large");
     if (!assignment) {
       const { default_branch: defaultBranch } = await this.api.request(`repos/${this.repo}`);
@@ -1730,7 +1757,7 @@ export class LocalOrchestrator {
           `Required CI checks must complete successfully for this PR head; run grait github checks --pr ${number}`,
         );
       const current = await this.api.request(path);
-      if (current.head?.sha !== data.head || current.state !== "open" || current.draft)
+      if (current.head?.sha !== data.head || current.state !== GITHUB_STATES.OPEN || current.draft)
         throw new Error("PR changed while checking required CI; reevaluate the current PR head");
     }
     state.pendingReview = { head: data.head, round: data.round };
@@ -1781,7 +1808,7 @@ export class LocalOrchestrator {
     delete state.pendingReview;
     if (assignment) delete state.reviewAssignment;
     const decision = loopDecision(history, this.config);
-    if (decision.action === "pause") {
+    if (decision.action === DECISION_ACTIONS.PAUSE) {
       state.paused = true;
       state.reason = decision.reason;
     }
@@ -1808,7 +1835,7 @@ export class LocalOrchestrator {
       issues.length === 1 &&
       linkedIssue &&
       !linkedIssue.pull_request &&
-      linkedIssue.state !== "closed"
+      linkedIssue.state !== GITHUB_STATES.CLOSED
     ) {
       await this.publishHumanAttention(linkedIssue, {
         blocker: decision.reason,
@@ -1889,7 +1916,7 @@ export class LocalOrchestrator {
       await this.ledger.save(issueNumber);
       const cleanup = await this.cleanupCompletedIssue(issueNumber, item, pr, state);
       return { issue: issueNumber, status: item.status, cleanup };
-    } else if (pr.state === "closed") {
+    } else if (pr.state === GITHUB_STATES.CLOSED) {
       return { action: "needs-triage", issue: issueNumber };
     } else {
       await this.admit(pr);
@@ -1943,7 +1970,7 @@ export class LocalOrchestrator {
         tdd.branch !== claim.branch ||
         !claim.digest ||
         tdd.acceptanceDigest !== claim.digest ||
-        tdd.phase !== "review" ||
+        tdd.phase !== TDD_STAGES.REVIEW ||
         tdd.head !== head)
     )
       return blocked(`Merged PR does not match the accepted head for issue #${issue}`);

@@ -1,17 +1,24 @@
-export const workflowRoles = ["orchestrator", "triage", "test", "implement", "review", "fix"];
+import {
+  DEFAULT_REASONING,
+  DEFAULT_REVIEW_REASONING,
+  HARNESS,
+  ROLES,
+  SHARED_REASONING_EFFORTS,
+  WORKFLOW_ROLES,
+} from "./constants.mjs";
+export const workflowRoles = Object.values(WORKFLOW_ROLES);
 
-const sharedEfforts = ["low", "medium", "high", "xhigh", "max"];
 const nativeEfforts = {
-  codex: ["none", "minimal", ...sharedEfforts, "ultra"],
-  claude: sharedEfforts,
-  copilot: sharedEfforts,
+  codex: ["none", "minimal", ...SHARED_REASONING_EFFORTS, "ultra"],
+  claude: SHARED_REASONING_EFFORTS,
+  copilot: SHARED_REASONING_EFFORTS,
 };
 const nativeEffortKeys = {
   codex: "model_reasoning_effort",
   claude: "effort",
   copilot: "reasoningEffort",
 };
-const legacyRoles = { test: "tester", implement: "implementer", fix: "implementer" };
+const legacyRoles = { test: ROLES.TESTER, implement: ROLES.IMPLEMENTER, fix: ROLES.IMPLEMENTER };
 
 /**
  * Extracts configured agent profile entries.
@@ -43,12 +50,12 @@ export function validateRoleProfiles(profiles) {
       for (const [field, value] of profileEntries(settings, path)) {
         if (field === "model") {
           const modelPattern =
-            engine === "claude" ? /^[\w][\w./:-]*(?:\[1m\])?$/ : /^[\w][\w./:-]*$/;
+            engine === HARNESS.CLAUDE ? /^[\w][\w./:-]*(?:\[1m\])?$/ : /^[\w][\w./:-]*$/;
           if (
             value !== null &&
             (typeof value !== "string" ||
               !modelPattern.test(value) ||
-              (engine === "copilot" && value.includes("/")))
+              (engine === HARNESS.COPILOT && value.includes("/")))
           )
             throw new Error(`Invalid native model at ${path}.model`);
         } else if (field === "reasoning") {
@@ -75,11 +82,11 @@ export function resolveRoleProfile(config, engine, role) {
   const selected = config.engine === engine;
   const override = selected ? config.roleProfiles?.[engine]?.[role] : undefined;
   const legacy = selected ? config.tdd?.profiles?.[legacyRoles[role]] : undefined;
-  const orchestratorEffort = config.orchestrator?.reasoning ?? "medium";
+  const orchestratorEffort = config.orchestrator?.reasoning ?? DEFAULT_REASONING;
   const defaultEffort =
-    role === "review"
-      ? "high"
-      : role === "orchestrator" || engine !== "codex"
+    role === WORKFLOW_ROLES.REVIEW
+      ? DEFAULT_REVIEW_REASONING
+      : role === WORKFLOW_ROLES.ORCHESTRATOR || engine !== HARNESS.CODEX
         ? orchestratorEffort
         : undefined;
   return {

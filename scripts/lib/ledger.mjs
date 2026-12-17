@@ -1,6 +1,5 @@
+import { STATE_MARKER } from "./constants.mjs";
 import { parseBlock } from "./policy.mjs";
-
-export const STATE_MARKER = "<!-- workflow-state:v1 -->";
 
 /**
  * Formats the operator blocker and required action for the ledger comment.

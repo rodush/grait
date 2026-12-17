@@ -1,15 +1,26 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { readInstallationPin, runningCli, INSTALLATION_FILE } from "./freshness.mjs";
+import { readInstallationPin, runningCli } from "./freshness.mjs";
 import { command } from "./setup-process.mjs";
+import { INSTALLATION_FILE, NPM_REGISTRIES, PACKAGE_NAME } from "./constants.mjs";
 
 export const UPDATE_NOTICE_OPT_OUT = "GRAIT_NO_UPDATE_NOTIFIER";
-export const UPDATE_NOTICE_REGISTRY_URL = "https://registry.npmjs.org/@rodush%2fgrait";
+
+/**
+ * Builds the npm registry metadata URL, encoding every path separator as the registry expects.
+ * @param {string} packageName - Package name, optionally scoped.
+ * @returns {string} Registry document URL.
+ */
+export function registryDocumentUrl(packageName) {
+  return `${NPM_REGISTRIES.PUBLIC}/${packageName.replaceAll("/", "%2f")}`;
+}
+
+/** Registry metadata URL of the published package. */
+export const UPDATE_NOTICE_REGISTRY_URL = registryDocumentUrl(PACKAGE_NAME);
 export const UPDATE_NOTICE_TTL_MS = 24 * 60 * 60 * 1000;
 export const UPDATE_NOTICE_TIMEOUT_MS = 1000;
 
-const PACKAGE_NAME = "@rodush/grait";
 const OPT_OUT_VALUE = "1";
 const CI_VARIABLE = "CI";
 const CACHE_HOME_VARIABLE = "XDG_CACHE_HOME";

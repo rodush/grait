@@ -1,21 +1,28 @@
 import { digest, sameLogin, validateConfig } from "../scripts/lib/policy.mjs";
 import { readArtifact } from "./artifact-stage.mjs";
 import { managedRoleFrontmatter } from "./role-frontmatter.mjs";
+import {
+  HARNESS_CHOICES,
+  INSTALLATION_FILE,
+  INSTALLATION_SCHEMA_VERSION,
+  INSTALLER_WORKFLOW_PATH,
+  REPOSITORY_FILES,
+  SUPPORTED_HARNESSES,
+  WORKFLOW_CONFIG_FILE,
+} from "../scripts/lib/constants.mjs";
+import { COMMENT_POLICY_BLOCK, MARKDOWN_POLICY_BLOCK } from "../scripts/lib/naming.mjs";
 
-export const installationPath = ".grait/installation.json";
-export const installerWorkflow = "grait.yml";
-export const installers = ["codex", "claude", "copilot"];
-export const projectOwnedPaths = new Set(["workflow.config.json", ".github/CODEOWNERS"]);
+export const projectOwnedPaths = new Set([WORKFLOW_CONFIG_FILE, REPOSITORY_FILES.CODEOWNERS]);
 
 const revisionPattern = /^[a-f0-9]{40}$/;
 const versionPattern = /^\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/;
 const repoPattern = /^[\w.-]+\/[\w.-]+$/;
 const hashPattern = /^[a-f0-9]{64}$/;
 const mandatoryArtifacts = [
-  "AGENTS.md",
-  "workflow.config.json",
-  ".github/CODEOWNERS",
-  `.github/workflows/${installerWorkflow}`,
+  REPOSITORY_FILES.AGENTS_INSTRUCTIONS,
+  WORKFLOW_CONFIG_FILE,
+  REPOSITORY_FILES.CODEOWNERS,
+  INSTALLER_WORKFLOW_PATH,
 ];
 
 /**
@@ -42,7 +49,7 @@ export function validateRevision(revision) {
 export function validateTarget({ repository, harness, version }) {
   if (typeof repository !== "string" || !repoPattern.test(repository))
     throw new Error("Provide --repo OWNER/REPOSITORY");
-  if (!installers.includes(harness)) throw new Error("Choose codex, claude, or copilot");
+  if (!SUPPORTED_HARNESSES.includes(harness)) throw new Error(`Choose ${HARNESS_CHOICES}`);
   if (typeof version !== "string" || !versionPattern.test(version))
     throw new Error("Invalid installed GRAIT package version");
 }
@@ -53,12 +60,8 @@ export function validateTarget({ repository, harness, version }) {
  * @returns {string} The managed policy section, or the original text when no section exists.
  */
 function managedText(content) {
-  const markdown = content.match(
-    /<!-- grait:policy:start version=[^\r\n<>]+ -->\r?\n[\s\S]*?<!-- grait:policy:end -->/,
-  );
-  const comments = content.match(
-    /^# grait:policy:start version=[^\r\n]+\r?\n[\s\S]*?^# grait:policy:end$/m,
-  );
+  const markdown = content.match(MARKDOWN_POLICY_BLOCK);
+  const comments = content.match(COMMENT_POLICY_BLOCK);
   return markdown?.[0] || comments?.[0] || content;
 }
 
@@ -85,11 +88,11 @@ export function artifactOwnership(path, content) {
  * @returns {Promise<{record: object, content: string}|null>} Validated installation record and source text, or null when absent.
  */
 export async function readInstallation(root) {
-  const content = await readArtifact(root, installationPath);
+  const content = await readArtifact(root, INSTALLATION_FILE);
   if (content === null) return null;
   const record = JSON.parse(content);
   if (
-    record?.schemaVersion !== 1 ||
+    record?.schemaVersion !== INSTALLATION_SCHEMA_VERSION ||
     !record.artifacts ||
     typeof record.artifacts !== "object" ||
     Array.isArray(record.artifacts) ||
@@ -101,7 +104,7 @@ export async function readInstallation(root) {
   for (const [path, ownership] of Object.entries(record.artifacts)) {
     if (
       !path ||
-      path === installationPath ||
+      path === INSTALLATION_FILE ||
       path.startsWith("/") ||
       /^[a-z]:/i.test(path) ||
       path.includes("\\") ||
@@ -151,11 +154,11 @@ export async function validateInstallation(root) {
     ),
   );
   verifyOwnership(record, artifacts);
-  const config = validateConfig(JSON.parse(artifacts["workflow.config.json"]));
+  const config = validateConfig(JSON.parse(artifacts[WORKFLOW_CONFIG_FILE]));
   if (
     !sameLogin(config.controllerRepository, record.repository) ||
     config.engine !== record.harness
   )
     throw new Error("Installation metadata and workflow configuration disagree");
-  return { record, config, artifacts: { ...artifacts, [installationPath]: content } };
+  return { record, config, artifacts: { ...artifacts, [INSTALLATION_FILE]: content } };
 }

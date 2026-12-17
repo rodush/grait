@@ -8,8 +8,25 @@ import {
   resolveRoleProfile,
   validateRoleProfiles,
 } from "../scripts/lib/role-profiles.mjs";
+import {
+  AGENT_ROOTS,
+  HARNESS,
+  HARNESS_CHOICES,
+  REPOSITORY_FILES,
+  SKILL_ROOTS,
+  SUPPORTED_HARNESSES,
+} from "../scripts/lib/constants.mjs";
+import {
+  COMMENT_POLICY_BLOCK,
+  MARKDOWN_POLICY_BLOCK,
+  POLICY_MARKER_PREFIX,
+  POLICY_MARKERS,
+  policyMarkerCount,
+  roleName,
+  skillPath,
+} from "../scripts/lib/naming.mjs";
 
-const policyUrl = packageResource("automation/policy/shared.md");
+const policyUrl = packageResource(REPOSITORY_FILES.SHARED_POLICY);
 const roles = {
   orchestrator: {
     description: "Coordinate the Project queue and local specialist handoffs.",
@@ -72,18 +89,16 @@ function validateVersion(version) {
  * @returns {string} Artifact content with updated policy markers and text.
  */
 function updateManaged(original, body, version, { comment = false, prepend = false } = {}) {
-  const start = comment ? "# grait:policy:start version=" : "<!-- grait:policy:start version=";
-  const end = comment ? "# grait:policy:end" : "<!-- grait:policy:end -->";
+  const start = comment ? POLICY_MARKERS.COMMENT_START : POLICY_MARKERS.MARKDOWN_START;
+  const end = comment ? POLICY_MARKERS.COMMENT_END : POLICY_MARKERS.MARKDOWN_END;
   const opening = comment ? `${start}${version}` : `${start}${version} -->`;
   const managed = `${opening}\n${body.trim()}\n${end}`;
   // Every recognized marker must belong to exactly one complete, ordered section.
-  const markerCount = (original.match(/grait:policy:(?:start|end)/g) || []).length;
+  const markerCount = policyMarkerCount(original);
   if (!markerCount && prepend && original) return `${managed}\n\n${original}`;
   if (!markerCount)
     return `${original}${original && !original.endsWith("\n") ? "\n" : ""}${original ? "\n" : ""}${managed}\n`;
-  const pattern = comment
-    ? /^# grait:policy:start version=[^\r\n]+\r?\n[\s\S]*?^# grait:policy:end$/m
-    : /<!-- grait:policy:start version=[^\r\n<>]+ -->\r?\n[\s\S]*?<!-- grait:policy:end -->/;
+  const pattern = comment ? COMMENT_POLICY_BLOCK : MARKDOWN_POLICY_BLOCK;
   const match = original.match(pattern);
   if (markerCount !== 2 || !match)
     throw new Error("Malformed or duplicate GRAIT managed policy boundaries");
@@ -100,13 +115,7 @@ function updateManaged(original, body, version, { comment = false, prepend = fal
  * @returns {string} Markdown instructions for the role.
  */
 function roleBody(role, instructions) {
-  return (
-    "# GRAIT " +
-    role +
-    "\n\nRead `AGENTS.md` and the project's own stack and command reference. " +
-    instructions +
-    "\n\nUse the packaged `grait orchestrator` and `grait github` commands from the target repository. This role grants no additional permissions."
-  );
+  return `# GRAIT ${role}\n\nRead \`${REPOSITORY_FILES.AGENTS_INSTRUCTIONS}\` and the project's own stack and command reference. ${instructions}\n\nUse the packaged \`grait orchestrator\` and \`grait github\` commands from the target repository. This role grants no additional permissions.`;
 }
 
 /**
@@ -138,8 +147,8 @@ export async function generateProjectArtifacts({
   existing = {},
   config,
 }) {
-  if (!["codex", "claude", "copilot"].includes(harness))
-    throw new Error("Choose a supported harness: codex, claude, or copilot");
+  if (!SUPPORTED_HARNESSES.includes(harness))
+    throw new Error(`Choose a supported harness: ${HARNESS_CHOICES}`);
   validateVersion(version);
   validateRoleProfiles(config?.roleProfiles);
   if (!project || typeof project !== "object" || Array.isArray(project))
@@ -151,7 +160,7 @@ export async function generateProjectArtifacts({
   for (const key of ["name", "context"])
     if (project[key] !== undefined && typeof project[key] !== "string")
       throw new Error("Project name and context must be text");
-  if ([project.name, project.context].some((text) => text?.includes("grait:policy:")))
+  if ([project.name, project.context].some((text) => text?.includes(POLICY_MARKER_PREFIX)))
     throw new Error("Project context cannot contain managed policy boundaries");
   const policy = (
     typeof GRAIT_SHARED_POLICY === "string"
@@ -176,45 +185,37 @@ export async function generateProjectArtifacts({
   const context = [project.name ? `# ${project.name}` : "# Project instructions", project.context]
     .filter(Boolean)
     .join("\n\n");
-  emit("AGENTS.md", `${context}\n\n${policy}`);
-  const harnessInstructions =
-    "Read `AGENTS.md` for shared engineering policy and the project's stack and exact commands. Use `grait orchestrator` for local queue coordination and `grait github` for scoped publishing. Apply the selected GRAIT role instructions. Humans approve, merge, and release.";
-  if (harness === "codex") {
+  emit(REPOSITORY_FILES.AGENTS_INSTRUCTIONS, `${context}\n\n${policy}`);
+  const harnessInstructions = `Read \`${REPOSITORY_FILES.AGENTS_INSTRUCTIONS}\` for shared engineering policy and the project's stack and exact commands. Use \`grait orchestrator\` for local queue coordination and \`grait github\` for scoped publishing. Apply the selected GRAIT role instructions. Humans approve, merge, and release.`;
+  if (harness === HARNESS.CODEX) {
     emit(
-      ".codex/config.toml",
-      "# GRAIT role instructions are installed in .codex/agents and .agents/skills.\n# Read AGENTS.md; run grait orchestrator and grait github from this repository.\n# Existing model, permissions, and other user settings remain authoritative.",
+      REPOSITORY_FILES.CODEX_CONFIG,
+      `# GRAIT role instructions are installed in ${AGENT_ROOTS[HARNESS.CODEX]} and ${SKILL_ROOTS[HARNESS.CODEX]}.\n# Read ${REPOSITORY_FILES.AGENTS_INSTRUCTIONS}; run grait orchestrator and grait github from this repository.\n# Existing model, permissions, and other user settings remain authoritative.`,
       { comment: true },
     );
   } else {
     emit(
-      harness === "claude" ? "CLAUDE.md" : ".github/copilot-instructions.md",
+      harness === HARNESS.CLAUDE
+        ? REPOSITORY_FILES.CLAUDE_INSTRUCTIONS
+        : REPOSITORY_FILES.COPILOT_INSTRUCTIONS,
       harnessInstructions,
     );
   }
   for (const [role, definition] of Object.entries(roles)) {
-    const name = `grait-${role}`;
+    const name = roleName(role);
     const body = roleBody(role, definition.instructions);
     const fields = config
       ? nativeRoleFields(harness, resolveRoleProfile(config, harness, role))
       : {};
-    const skillRoot =
-      harness === "codex"
-        ? ".agents/skills"
-        : harness === "claude"
-          ? ".claude/skills"
-          : ".github/skills";
-    emit(`${skillRoot}/${name}/SKILL.md`, body, {
+    emit(skillPath(SKILL_ROOTS[harness], name), body, {
       initial: frontmatter(name, definition.description),
     });
-    if (harness === "codex") {
+    if (harness === HARNESS.CODEX) {
       // Standalone role files keep project-level model and permission settings intact.
       const instructions = `${body}\n\n${harnessInstructions}`;
-      const rolePath = `.codex/agents/${name}.toml`;
+      const rolePath = `${AGENT_ROOTS[HARNESS.CODEX]}/${name}.toml`;
       const original = existing[rolePath] || "";
-      const unmanaged = original.replace(
-        /^# grait:policy:start version=[^\r\n]+\r?\n[\s\S]*?^# grait:policy:end$/m,
-        "",
-      );
+      const unmanaged = original.replace(COMMENT_POLICY_BLOCK, "");
       const nativeSettings = Object.keys(fields).length ? parseToml(unmanaged) : undefined;
       // User-owned role metadata and instructions stay in their original fragment.
       const userRole = nativeSettings
@@ -238,7 +239,9 @@ export async function generateProjectArtifacts({
       });
     } else {
       const path =
-        harness === "claude" ? `.claude/agents/${name}.md` : `.github/agents/${name}.agent.md`;
+        harness === HARNESS.CLAUDE
+          ? `${AGENT_ROOTS[HARNESS.CLAUDE]}/${name}.md`
+          : `${AGENT_ROOTS[HARNESS.COPILOT]}/${name}.agent.md`;
       emit(path, body, { initial: frontmatter(name, definition.description) });
       artifacts[path] = applyRoleFrontmatter(artifacts[path], fields);
     }

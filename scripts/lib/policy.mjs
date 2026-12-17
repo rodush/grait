@@ -1,6 +1,26 @@
 import { validateTddConfig, validateTddExemption } from "./tdd.mjs";
 import { createHash } from "node:crypto";
 import { validateRoleProfiles } from "./role-profiles.mjs";
+import {
+  APPROVED_LIMITS,
+  DECISION_ACTIONS,
+  DEFAULT_MAX_CONCURRENT_WORKERS,
+  EXECUTION_MODE,
+  GITHUB_STATES,
+  HARNESS,
+  REASONING_EFFORTS,
+  REVIEW_VERDICT_STATES,
+  REVIEW_VERDICTS,
+  SUPPORTED_HARNESSES,
+  WORKFLOW_CONFIG_SCHEMA_VERSION,
+} from "./constants.mjs";
+
+const ORCHESTRATOR_REASONING_LEVELS = [
+  REASONING_EFFORTS.LOW,
+  REASONING_EFFORTS.MEDIUM,
+  REASONING_EFFORTS.HIGH,
+];
+const REQUIRED_STATUS_COUNT = 5;
 
 /**
  * Computes a stable digest for the supplied workflow data.
@@ -45,8 +65,6 @@ export function parseBlock(body, name) {
   return JSON.parse(matches[0][1]);
 }
 
-export const defaultMaxReady = 5;
-
 /**
  * Loads the required CI check names and publisher IDs.
  * @param {object} config Workflow configuration.
@@ -80,7 +98,10 @@ export function requiredChecks(config) {
  */
 export function validateConfig(config) {
   requiredChecks(config);
-  if (config.schemaVersion !== 2 || config.execution !== "local")
+  if (
+    config.schemaVersion !== WORKFLOW_CONFIG_SCHEMA_VERSION ||
+    config.execution !== EXECUTION_MODE
+  )
     throw new Error(
       "Use schema version 2 with local harness execution; follow docs/installation.md to migrate",
     );
@@ -91,15 +112,15 @@ export function validateConfig(config) {
     throw new Error("Distinct admission and control labels are required");
   if (
     !Array.isArray(config.supportedEngines) ||
-    config.supportedEngines.length !== 3 ||
-    !["codex", "claude", "copilot"].every((engine) => config.supportedEngines.includes(engine)) ||
+    config.supportedEngines.length !== SUPPORTED_HARNESSES.length ||
+    !SUPPORTED_HARNESSES.every((engine) => config.supportedEngines.includes(engine)) ||
     !config.supportedEngines.includes(config.engine)
   )
     throw new Error("Choose the Codex, Claude Code, or GitHub Copilot CLI local harness");
   if (
     !Number.isInteger(config.maxConcurrentWorkers) ||
     config.maxConcurrentWorkers < 1 ||
-    config.maxConcurrentWorkers > 5
+    config.maxConcurrentWorkers > DEFAULT_MAX_CONCURRENT_WORKERS
   )
     throw new Error("Configure one to five concurrent local workers");
   if (
@@ -107,16 +128,16 @@ export function validateConfig(config) {
     (!Number.isSafeInteger(config.maxReady) || config.maxReady < 1)
   )
     throw new Error("Configure maxReady as a positive safe integer");
-  if (!["low", "medium", "high"].includes(config.orchestrator?.reasoning))
+  if (!ORCHESTRATOR_REASONING_LEVELS.includes(config.orchestrator?.reasoning))
     throw new Error("Configure the orchestrator reasoning level");
   if (
-    config.maxInProgress !== 5 ||
-    config.maxReviewRounds !== 10 ||
-    config.maxRepeatedBlockingReviews !== 3
+    config.maxInProgress !== APPROVED_LIMITS.MAX_IN_PROGRESS ||
+    config.maxReviewRounds !== APPROVED_LIMITS.MAX_REVIEW_ROUNDS ||
+    config.maxRepeatedBlockingReviews !== APPROVED_LIMITS.MAX_REPEATED_BLOCKING_REVIEWS
   ) {
     throw new Error("Workflow limits must match the approved five-story, ten-round policy");
   }
-  if (new Set(Object.values(config.statuses)).size !== 5)
+  if (new Set(Object.values(config.statuses)).size !== REQUIRED_STATUS_COUNT)
     throw new Error("Exactly five distinct statuses are required");
   if (
     !Array.isArray(config.allowedWritePaths) ||
@@ -146,7 +167,7 @@ export function validateConfig(config) {
   if (config.tdd) {
     validateTddConfig(config);
     if (
-      config.engine === "copilot" &&
+      config.engine === HARNESS.COPILOT &&
       Object.values(config.tdd.profiles).some((profile) => profile.model?.includes("/"))
     )
       throw new Error(
@@ -237,15 +258,9 @@ export function validateReview(data, review, { number, head, round }) {
   ) {
     throw new Error("Review metadata does not match the requested PR revision and round");
   }
-  if (!["APPROVE", "REQUEST_CHANGES", "COMMENT"].includes(data.verdict))
+  if (!Object.values(REVIEW_VERDICTS).includes(data.verdict))
     throw new Error("Invalid review verdict");
-  const expectedState =
-    data.verdict === "APPROVE"
-      ? "APPROVED"
-      : data.verdict === "REQUEST_CHANGES"
-        ? "CHANGES_REQUESTED"
-        : "COMMENTED";
-  if (review.state !== expectedState)
+  if (review.state !== REVIEW_VERDICT_STATES[data.verdict])
     throw new Error("Review verdict differs from GitHub's recorded decision");
   if (
     !Array.isArray(data.blockers) ||
@@ -256,10 +271,13 @@ export function validateReview(data, review, { number, head, round }) {
     throw new Error("Duplicate blocker IDs");
   if (typeof data.rethink !== "boolean" || typeof data.conflicts !== "boolean")
     throw new Error("Review must state rethink and conflicts explicitly");
-  if (data.verdict === "APPROVE" && (data.blockers.length || data.rethink || data.conflicts))
+  if (
+    data.verdict === REVIEW_VERDICTS.APPROVE &&
+    (data.blockers.length || data.rethink || data.conflicts)
+  )
     throw new Error("Approval cannot contain blocking findings");
   if (
-    data.verdict === "REQUEST_CHANGES" &&
+    data.verdict === REVIEW_VERDICTS.REQUEST_CHANGES &&
     !data.blockers.length &&
     !data.rethink &&
     !data.conflicts
@@ -296,20 +314,26 @@ export function patchDigest(files) {
  */
 export function loopDecision(history, config) {
   const current = history.at(-1);
-  if (!current) return { action: "review" };
+  if (!current) return { action: DECISION_ACTIONS.REVIEW };
   if (current.conflicts)
-    return { action: "pause", reason: "Conflicting reviewer instructions require human judgment" };
-  if (history.length >= config.maxReviewRounds && current.verdict !== "APPROVE")
-    return { action: "pause", reason: "Ten review rounds exhausted" };
-  if (current.verdict === "APPROVE") return { action: "human-merge" };
-  if (current.verdict === "COMMENT" && !current.blockers.length && !current.rethink)
-    return { action: "pause", reason: "Reviewer needs human input or additional evidence" };
+    return {
+      action: DECISION_ACTIONS.PAUSE,
+      reason: "Conflicting reviewer instructions require human judgment",
+    };
+  if (history.length >= config.maxReviewRounds && current.verdict !== REVIEW_VERDICTS.APPROVE)
+    return { action: DECISION_ACTIONS.PAUSE, reason: "Ten review rounds exhausted" };
+  if (current.verdict === REVIEW_VERDICTS.APPROVE) return { action: DECISION_ACTIONS.HUMAN_MERGE };
+  if (current.verdict === REVIEW_VERDICTS.COMMENT && !current.blockers.length && !current.rethink)
+    return {
+      action: DECISION_ACTIONS.PAUSE,
+      reason: "Reviewer needs human input or additional evidence",
+    };
   if (
     history.at(-2)?.patch !== current.patch &&
     history.slice(0, -2).some((entry) => entry.patch === current.patch)
   )
     return {
-      action: "pause",
+      action: DECISION_ACTIONS.PAUSE,
       reason: "A previous code state recurred; automatic changes would oscillate",
     };
   const recent = history.slice(-config.maxRepeatedBlockingReviews);
@@ -318,9 +342,12 @@ export function loopDecision(history, config) {
     current.fixAttempts - recent[0].fixAttempts >= 2 &&
     current.blockers.some((id) => recent.every((entry) => entry.blockers.includes(id)))
   ) {
-    return { action: "pause", reason: "The same blocking finding survived two fix attempts" };
+    return {
+      action: DECISION_ACTIONS.PAUSE,
+      reason: "The same blocking finding survived two fix attempts",
+    };
   }
-  return { action: current.rethink ? "rethink" : "fix" };
+  return { action: current.rethink ? DECISION_ACTIONS.RETHINK : DECISION_ACTIONS.FIX };
 }
 
 /**
@@ -369,8 +396,9 @@ export function availableSlots(items, config, reviewReservations = [], replacing
  */
 export function dependencyComplete(issue) {
   return (
-    issue.state?.toLowerCase() === "closed" &&
-    (issue.state_reason === "completed" || issue.stateReason === "COMPLETED")
+    issue.state?.toLowerCase() === GITHUB_STATES.CLOSED &&
+    (issue.state_reason === GITHUB_STATES.COMPLETED ||
+      issue.stateReason === GITHUB_STATES.COMPLETED.toUpperCase())
   );
 }
 

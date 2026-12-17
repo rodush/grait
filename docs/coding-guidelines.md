@@ -10,8 +10,9 @@ These rules apply across programming languages. Add stack-specific rules beside 
 - Keep unrelated refactors out of functional changes, unless refactoring is needed to simplify current codebase, or to account for new functionality. Preserve public behavior unless the issue authorizes changing it.
 - Handle invalid input, empty states, resource lifetimes, concurrency, and failure paths deliberately.
 - Avoid duplicates in the files. Refactor code if needed to extract repeated static configuration variables or helper functions.
-- Avoid using "magic constants" (hardcoded digits and strings) inside functions and files, unless it's truly local and scoped to the context.
-- Static configuration needs to live in the global configuration module and referenced from the needing modules and functions.
+- Avoid using "magic constants" (hardcoded digits and strings) inside function bodies. Exempt import specifiers, encodings such as `"utf8"`, and self-explanatory one-off arguments.
+- Define static values shared across modules once in the project-wide constants module and import them where needed. User-tunable settings belong in configuration files, read through their loader.
+- Declare values used in only one module once as named constants near the top of that module, not inline in function bodies.
 
 ## Agent workspace isolation
 

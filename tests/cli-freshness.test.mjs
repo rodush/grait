@@ -822,7 +822,11 @@ test("a packaged CLI older than the source default branch refuses state-changing
       (error) => {
         assert.ok(error.message.includes(sourceVersion), `${commandName}: running version`);
         assert.match(error.message, /99\.0\.0/, `${commandName}: required version`);
-        assert.match(error.message, /npm run (orchestrator|github) --/, commandName);
+        assert.ok(
+          error.message.includes("npm install --global --ignore-scripts @rodush/grait@99.0.0"),
+          `${commandName}: update command`,
+        );
+        assert.doesNotMatch(error.message, /npm run (orchestrator|github)/, commandName);
         return true;
       },
       commandName,

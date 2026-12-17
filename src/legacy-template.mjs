@@ -3,20 +3,29 @@ import { lstat, readFile, realpath, rm } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { command, withoutCredentials } from "../scripts/lib/setup-process.mjs";
 import { privateStagingDirectory } from "./installer-services.mjs";
+import {
+  CLI_COMMANDS,
+  NO_CREDENTIAL_HELPERS,
+  PACKAGE_ENTRY,
+  REPOSITORY_FILES,
+  SOURCE_REPOSITORY,
+} from "../scripts/lib/constants.mjs";
+import { repositoryCloneUrl } from "../scripts/lib/naming.mjs";
+import { FULL_SHA_PATTERN } from "../scripts/lib/package-distribution.mjs";
 
-const templateRemote = "https://github.com/rodush/grait.git";
+const templateRemote = repositoryCloneUrl(SOURCE_REPOSITORY);
 const role = "(?:fix|implement|orchestrator|review|test|triage)";
 const rolePath = new RegExp(
   `^(?:(?:automation|\\.agents|\\.claude|\\.github)/skills/grait-${role}/SKILL\\.md|\\.claude/agents/grait-${role}\\.md|\\.codex/agents/grait-${role}\\.toml|\\.github/agents/grait-${role}\\.agent\\.md)$`,
 );
 const legacyScripts = new Set([
-  "activate",
-  "bootstrap",
+  CLI_COMMANDS.ACTIVATE,
+  CLI_COMMANDS.BOOTSTRAP,
   "bundle",
   "check",
-  "github",
+  CLI_COMMANDS.GITHUB,
   "harnesses",
-  "orchestrator",
+  CLI_COMMANDS.ORCHESTRATOR,
   "setup",
   "adapters/node-suite",
   "adapters/node-test-reporter",
@@ -40,14 +49,14 @@ const legacyScripts = new Set([
   "lib/tdd",
   "lib/verification",
 ]);
-export const legacyValidationWorkflow = ".github/workflows/ci.yml";
+export const legacyValidationWorkflow = `${REPOSITORY_FILES.WORKFLOWS_DIRECTORY}/${REPOSITORY_FILES.CI_WORKFLOW}`;
 const legacyFiles = new Set([
   legacyValidationWorkflow,
-  "automation/agents.json",
-  "automation/policy/shared.md",
-  "config/codex.toml",
+  REPOSITORY_FILES.AGENT_DEFINITIONS,
+  REPOSITORY_FILES.SHARED_POLICY,
+  REPOSITORY_FILES.CODEX_TEMPLATE,
   "dist/artifact-stage.mjs",
-  "dist/cli.mjs",
+  PACKAGE_ENTRY,
   "dist/project-policy.mjs",
   ...[...legacyScripts].map((name) => `scripts/${name}.mjs`),
 ]);
@@ -67,7 +76,7 @@ export function isLegacyScaffold(path) {
  * @returns {string} Lowercase commit SHA.
  */
 export function validateLegacyRevision(revision) {
-  if (!/^[a-f0-9]{40}$/i.test(revision ?? ""))
+  if (!new RegExp(`^${FULL_SHA_PATTERN}$`, "i").test(revision ?? ""))
     throw new Error("Provide a full GRAIT template commit SHA with --legacy-revision");
   return revision.toLowerCase();
 }
@@ -127,8 +136,7 @@ export async function loadLegacyTemplate(root, revision) {
   try {
     await git(["init", "--bare", "--object-format=sha1", "--template="]);
     await git([
-      "-c",
-      "credential.helper=",
+      ...NO_CREDENTIAL_HELPERS,
       "-c",
       "http.extraHeader=",
       "fetch",
@@ -143,7 +151,7 @@ export async function loadLegacyTemplate(root, revision) {
     if (fetched.trim() !== revision)
       throw new Error("The fetched GRAIT template commit does not match --legacy-revision");
     const { stdout } = await git(["ls-tree", "-r", "-z", "--full-tree", revision]);
-    const files = parseEntries(stdout, /^(100(?:644|755)) blob ([a-f0-9]{40})$/);
+    const files = parseEntries(stdout, new RegExp(`^(100(?:644|755)) blob (${FULL_SHA_PATTERN})$`));
     const manifest = files.get("package.json");
     const manifestContents =
       manifest && files.has(legacyValidationWorkflow)
@@ -165,7 +173,7 @@ export async function indexedFiles(root) {
     cwd: root,
     env: gitEnvironment(),
   });
-  return parseEntries(stdout, /^(100(?:644|755)) ([a-f0-9]{40}) 0$/);
+  return parseEntries(stdout, new RegExp(`^(100(?:644|755)) (${FULL_SHA_PATTERN}) 0$`));
 }
 
 /**

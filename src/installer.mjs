@@ -1,6 +1,6 @@
 import { realpath } from "node:fs/promises";
 import { configurationValidationCheckName, preserveCodeowners } from "../scripts/lib/bootstrap.mjs";
-import { defaultMaxReady, sameLogin, validateConfig } from "../scripts/lib/policy.mjs";
+import { sameLogin, validateConfig } from "../scripts/lib/policy.mjs";
 import { readArtifact } from "./artifact-stage.mjs";
 import {
   applyArtifactTransaction,
@@ -10,8 +10,6 @@ import {
 } from "./artifact-transaction.mjs";
 import {
   artifactOwnership,
-  installationPath,
-  installerWorkflow,
   readInstallation,
   validateTarget,
   verifyOwnership,
@@ -19,12 +17,30 @@ import {
 import { installerStore, provision } from "./installer-services.mjs";
 import { assertIntegrationBranch } from "./init-context.mjs";
 import { generateProjectArtifacts } from "./project-policy.mjs";
-import { resolveInstallProvenance } from "./installation-revision.mjs";
-import { ciTarball, publicNpm } from "../scripts/lib/package-distribution.mjs";
+import { canonicalPackage, resolveInstallProvenance } from "./installation-revision.mjs";
+import { ciTarball } from "../scripts/lib/package-distribution.mjs";
+import { isProjectNumber } from "../scripts/lib/project.mjs";
+import {
+  APPROVED_LIMITS,
+  CLI_COMMANDS,
+  DEFAULT_CODEOWNERS,
+  DEFAULT_HARNESS,
+  DEFAULT_MAX_CONCURRENT_WORKERS,
+  DEFAULT_MAX_READY,
+  DEFAULT_REASONING,
+  EXECUTION_MODE,
+  INSTALLATION_FILE,
+  INSTALLATION_SCHEMA_VERSION,
+  INSTALLER_WORKFLOW_PATH,
+  NPM_REGISTRIES,
+  PACKAGE_NAME,
+  PACKAGE_SCOPE,
+  REPOSITORY_FILES,
+  SUPPORTED_HARNESSES,
+  WORKFLOW_CONFIG_FILE,
+  WORKFLOW_CONFIG_SCHEMA_VERSION,
+} from "../scripts/lib/constants.mjs";
 
-const configPath = "workflow.config.json";
-const ownersPath = ".github/CODEOWNERS";
-const workflowPath = `.github/workflows/${installerWorkflow}`;
 /**
  * Serializes a value as indented JSON with a final newline.
  * @param {*} value - Value to serialize.
@@ -38,10 +54,10 @@ const serialize = (value) => `${JSON.stringify(value, null, 2)}\n`;
  */
 function defaultConfig() {
   return {
-    schemaVersion: 2,
-    engine: "codex",
+    schemaVersion: WORKFLOW_CONFIG_SCHEMA_VERSION,
+    engine: DEFAULT_HARNESS,
     authentication: "app",
-    supportedEngines: ["codex", "claude", "copilot"],
+    supportedEngines: [...SUPPORTED_HARNESSES],
     statuses: {
       backlog: "Backlog",
       ready: "Ready",
@@ -49,10 +65,10 @@ function defaultConfig() {
       review: "Review",
       done: "Done",
     },
-    maxReady: defaultMaxReady,
-    maxInProgress: 5,
-    maxReviewRounds: 10,
-    maxRepeatedBlockingReviews: 3,
+    maxReady: DEFAULT_MAX_READY,
+    maxInProgress: APPROVED_LIMITS.MAX_IN_PROGRESS,
+    maxReviewRounds: APPROVED_LIMITS.MAX_REVIEW_ROUNDS,
+    maxRepeatedBlockingReviews: APPROVED_LIMITS.MAX_REPEATED_BLOCKING_REVIEWS,
     humanOperators: [],
     allowedWritePaths: [],
     protectedPaths: [
@@ -61,9 +77,9 @@ function defaultConfig() {
       ".codex/",
       ".claude/",
       ".grait/",
-      "AGENTS.md",
-      "CLAUDE.md",
-      configPath,
+      REPOSITORY_FILES.AGENTS_INSTRUCTIONS,
+      REPOSITORY_FILES.CLAUDE_INSTRUCTIONS,
+      WORKFLOW_CONFIG_FILE,
     ],
     labels: {
       automated: "agent:managed",
@@ -76,9 +92,9 @@ function defaultConfig() {
       profiles: { tester: { model: null }, implementer: { model: null } },
       testPatterns: [],
     },
-    execution: "local",
-    maxConcurrentWorkers: 5,
-    orchestrator: { reasoning: "medium" },
+    execution: EXECUTION_MODE,
+    maxConcurrentWorkers: DEFAULT_MAX_CONCURRENT_WORKERS,
+    orchestrator: { reasoning: DEFAULT_REASONING },
   };
 }
 
@@ -90,8 +106,8 @@ function defaultConfig() {
  */
 export function pinnedValidationWorkflow(revision, version) {
   const validate = version
-    ? `npm exec --yes --ignore-scripts --registry=${publicNpm} --@rodush:registry=${publicNpm} --package='@rodush/grait@${version}' -- grait validate --revision ${revision}`
-    : `npm exec --yes --allow-git=root --ignore-scripts --package='git+https://github.com/rodush/grait.git#${revision}' -- grait validate`;
+    ? `npm exec --yes --ignore-scripts --registry=${NPM_REGISTRIES.PUBLIC} --${PACKAGE_SCOPE}:registry=${NPM_REGISTRIES.PUBLIC} --package='${PACKAGE_NAME}@${version}' -- grait validate --revision ${revision}`
+    : `npm exec --yes --allow-git=root --ignore-scripts --package='${canonicalPackage}#${revision}' -- grait validate`;
   return `name: GRAIT validation
 on:
   push:
@@ -123,10 +139,10 @@ async function installationInputs(input) {
   const root = await realpath(input.root);
   const installation = await readInstallation(root);
   const prior = installation?.record;
-  const configContent = await readArtifact(root, configPath);
+  const configContent = await readArtifact(root, WORKFLOW_CONFIG_FILE);
   const existingConfig = configContent === null ? {} : JSON.parse(configContent);
   const repo = input.repo ?? prior?.repository ?? existingConfig.controllerRepository;
-  const harness = input.harness ?? prior?.harness ?? existingConfig.engine ?? "codex";
+  const harness = input.harness ?? prior?.harness ?? existingConfig.engine ?? DEFAULT_HARNESS;
   const version = input.version;
   const revision = input.verifiedRevision;
   validateTarget({ repository: repo, harness, version });
@@ -154,10 +170,7 @@ async function installationInputs(input) {
     throw new Error("Edit the project-owned humanOperators configuration before repeating init");
   if (input.projectOwner !== undefined && !/^[\w-]+$/.test(input.projectOwner))
     throw new Error("Invalid Project owner");
-  if (
-    input.projectNumber !== undefined &&
-    (!/^[1-9]\d*$/.test(input.projectNumber) || Number(input.projectNumber) > 2147483647)
-  )
+  if (input.projectNumber !== undefined && !isProjectNumber(input.projectNumber))
     throw new Error("Invalid Project number");
   const config = validateConfig({
     ...defaultConfig(),
@@ -178,8 +191,8 @@ async function installationInputs(input) {
     prior,
     project: input.project || prior?.project || {},
     initial: {
-      [configPath]: configContent,
-      [installationPath]: installation?.content ?? null,
+      [WORKFLOW_CONFIG_FILE]: configContent,
+      [INSTALLATION_FILE]: installation?.content ?? null,
     },
   };
 }
@@ -194,23 +207,23 @@ async function prepareArtifacts(options) {
   const before = { ...options.initial };
   const paths = new Set([
     ...Object.keys(generated),
-    ownersPath,
-    workflowPath,
+    REPOSITORY_FILES.CODEOWNERS,
+    INSTALLER_WORKFLOW_PATH,
     ...Object.keys(options.prior?.artifacts ?? {}),
   ]);
   for (const path of paths) {
     if (!Object.hasOwn(before, path)) before[path] = await readArtifact(options.root, path);
   }
   if (options.prior) verifyOwnership(options.prior, before);
-  const currentWorkflow = before[workflowPath];
+  const currentWorkflow = before[INSTALLER_WORKFLOW_PATH];
   const generatedWorkflow = pinnedValidationWorkflow(options.revision, options.registryVersion);
   if (currentWorkflow !== null && currentWorkflow !== generatedWorkflow)
     throw new Error("The existing grait.yml conflicts with the pinned installation workflow");
   const owners =
-    before[ownersPath] ??
-    (await readArtifact(options.root, "CODEOWNERS")) ??
-    (await readArtifact(options.root, "docs/CODEOWNERS")) ??
-    "# Human ownership is required for every change.\n";
+    before[REPOSITORY_FILES.CODEOWNERS] ??
+    (await readArtifact(options.root, REPOSITORY_FILES.ROOT_CODEOWNERS)) ??
+    (await readArtifact(options.root, REPOSITORY_FILES.DOCS_CODEOWNERS)) ??
+    DEFAULT_CODEOWNERS;
   const existing = Object.fromEntries(
     Object.keys(generated)
       .filter((path) => before[path] !== null)
@@ -231,12 +244,12 @@ async function prepareArtifacts(options) {
 function planFor(options, prepared, config, codeowners) {
   const artifacts = {
     ...prepared.policy,
-    [configPath]: serialize(config),
-    [ownersPath]: codeowners,
-    [workflowPath]: prepared.generatedWorkflow,
+    [WORKFLOW_CONFIG_FILE]: serialize(config),
+    [REPOSITORY_FILES.CODEOWNERS]: codeowners,
+    [INSTALLER_WORKFLOW_PATH]: prepared.generatedWorkflow,
   };
   const record = {
-    schemaVersion: 1,
+    schemaVersion: INSTALLATION_SCHEMA_VERSION,
     version: options.version,
     revision: options.revision,
     repository: options.repo,
@@ -246,7 +259,7 @@ function planFor(options, prepared, config, codeowners) {
       Object.entries(artifacts).map(([path, content]) => [path, artifactOwnership(path, content)]),
     ),
   };
-  artifacts[installationPath] = serialize(record);
+  artifacts[INSTALLATION_FILE] = serialize(record);
   const changes = Object.keys(artifacts)
     .sort()
     .filter((path) => prepared.before[path] !== artifacts[path])
@@ -279,7 +292,7 @@ export async function planInstallation(input) {
   const root = await realpath(input.root);
   const { repo } = input;
   const store = await installerStore({ root, repo });
-  const transaction = pendingArtifactTransaction(store, "init");
+  const transaction = pendingArtifactTransaction(store, CLI_COMMANDS.INIT);
   if (transaction) {
     if (transaction.revision !== input.verifiedRevision)
       throw new Error("Retry the interrupted installation with --revision " + transaction.revision);
@@ -305,7 +318,7 @@ export async function installWorkflow(input) {
   const provenance = await resolveInstallProvenance(input.revision, { requireInstalled: true });
   const { revision } = provenance;
   const store = await installerStore({ root, repo });
-  const transaction = pendingArtifactTransaction(store, "init");
+  const transaction = pendingArtifactTransaction(store, CLI_COMMANDS.INIT);
   if (Boolean(transaction) !== Boolean(input.pendingRecovery))
     throw new Error("Installation recovery state changed since preview. Retry the same command.");
   if (transaction?.revision && transaction.revision !== revision)
@@ -347,7 +360,7 @@ export async function installWorkflow(input) {
       root,
       store,
       revision,
-      operation: "init",
+      operation: CLI_COMMANDS.INIT,
       artifacts: result.artifacts,
       changes: result.changes,
       onPlan: input.onPlan,
