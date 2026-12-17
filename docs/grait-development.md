@@ -80,6 +80,7 @@ Run commands from the tooling package directory, which is the repository root in
 | `npm ci`                   | Install locked tooling dependencies                                          |
 | `npm run check`            | Check configuration, workflow policy, documentation links, and harness drift |
 | `npm test`                 | Run GRAIT automation tests under `tests/*.test.mjs`                          |
+| `npm run test:coverage`    | Run the same tests and report coverage of `scripts/`                         |
 | `npm run format:check`     | Check repository formatting                                                  |
 | `npm run lint:md`          | Check Markdown                                                               |
 | `npm run harness:generate` | Regenerate native adapters after canonical source changes                    |
@@ -90,6 +91,32 @@ Run commands from the tooling package directory, which is the repository root in
 Edit canonical sources first. Regenerate adapters after changing `automation/skills/`, `automation/agents.json`, or role profiles; edit `config/codex.toml` rather than its installed `.codex/config.toml` copy. Configure worker capacity through `maxConcurrentWorkers` in `workflow.config.json`; generation applies that value to the installed Codex agent limit. Run the relevant checks above and report the commands actually run and any missing validation. Follow [the coding guidelines](coding-guidelines.md) for testing expectations.
 
 After `npm ci` and `npm run bundle`, use `npm run validate:local` for repository checks. Add `-- --pack` when the package contents or distribution change. This also runs `npm pack --dry-run --ignore-scripts`. For direct invocation from the source directory, run `node scripts/validate-local.mjs` with the same optional `--pack` flag. Each check reports its result and a private log path. The diagnostics directory also holds a writable npm cache and npm logs. Remove the directory when finished with those logs. Focused test verification and full CI run separately as required by the workflow.
+
+## Test coverage
+
+`npm run test:coverage` runs the same test files as `npm test`, with the same isolation and concurrency, and prints Node's built-in coverage report for `scripts/`: line, branch, and function percentages per file and in the `all files` row. It adds no dependencies and enforces no threshold, though a failing test fails the command. CI runs it in a separate step on pull requests, after the required checks in the parallel group.
+
+Read the numbers with these limits in mind:
+
+- Node processes spawned by the tests are included when they inherit `NODE_V8_COVERAGE` and load files from this checkout's `scripts/`. Scripts copied into a temporary directory are not.
+- Execution of the bundled `dist/cli.mjs` is not attributed to `scripts/`, so behavior exercised only through the bundle counts as uncovered or is missing from the report.
+- A file under `scripts/` that no test loads is absent from the report and from the totals. Deleting the only tests that load a poorly covered file can therefore raise the totals.
+
+### Compare a branch against its base
+
+Run the command on the branch and on its merge base, with the same Node.js version. Some tests execute the bundle, so build it with `npm run bundle` in each checkout first. From a clean branch checkout:
+
+```sh
+GRAIT_BASE=$(mktemp -d)
+git worktree add --detach "$GRAIT_BASE/tree" "$(git merge-base origin/main HEAD)"
+npm run bundle && npm run test:coverage
+(cd "$GRAIT_BASE/tree" && npm ci && npm run bundle && npm run test:coverage)
+git worktree remove --force "$GRAIT_BASE/tree"
+```
+
+If the base predates the `test:coverage` script, copy that script into the base checkout's `package.json` first.
+
+Compare the `all files` rows, then compare which files are listed. For each file under `scripts/` that exists on both commits but is listed only for the base, the branch has lost all measured coverage of that file: report it as dropping to 0% instead of relying on the branch total. Percentages are also weighted by the loaded files, so check the per-file rows for the code the change touches.
 
 ## Package distribution
 
