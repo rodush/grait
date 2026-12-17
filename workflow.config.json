@@ -162,8 +162,14 @@
     },
     "testPatterns": ["tests/**", "**/test_*.py", "**/*.spec.py", "**/*.test.*"],
     "runner": {
-      "install": ["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
-      "command": ["node", "{nodeAdapter}", "{testFiles}"],
+      "install": ["sh", "-c", "npm ci --ignore-scripts --no-audit --no-fund && npm run bundle"],
+      "command": [
+        "node",
+        "--test",
+        "--test-reporter",
+        "./scripts/adapters/node-test-reporter.mjs",
+        "{testFiles}"
+      ],
       "filePatterns": ["tests/*.test.mjs"]
     }
   },
