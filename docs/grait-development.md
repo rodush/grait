@@ -90,6 +90,8 @@ Run commands from the tooling package directory, which is the repository root in
 
 Edit canonical sources first. Regenerate adapters after changing `automation/skills/`, `automation/agents.json`, or role profiles; edit `config/codex.toml` rather than its installed `.codex/config.toml` copy. Configure worker capacity through `maxConcurrentWorkers` in `workflow.config.json`; generation applies that value to the installed Codex agent limit. Run the relevant checks above and report the commands actually run and any missing validation. Follow [the coding guidelines](coding-guidelines.md) for testing expectations.
 
+GRAIT's own [TDD](tdd.md) verification runs `tdd.runner` from `workflow.config.json`: the install step builds the bundle, then Node's test runner with GRAIT's JSON reporter runs the changed test files. The verifier caps one runner command at 600 seconds. A selection of all test files took about 376 seconds on 4 cores with Node 24.22.1 (measured on `fb88551`), so a change touching nearly every test file leaves limited margin. Split such a change or speed up the suite first.
+
 After `npm ci` and `npm run bundle`, use `npm run validate:local` for repository checks. Add `-- --pack` when the package contents or distribution change. This also runs `npm pack --dry-run --ignore-scripts`. For direct invocation from the source directory, run `node scripts/validate-local.mjs` with the same optional `--pack` flag. Each check reports its result and a private log path. The diagnostics directory also holds a writable npm cache and npm logs. Remove the directory when finished with those logs. Focused test verification and full CI run separately as required by the workflow.
 
 ## Test coverage
