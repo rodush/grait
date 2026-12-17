@@ -1,8 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { harnessArguments } from "../scripts/lib/harness-runtime.mjs";
-
-const value = (args, flag) => args[args.indexOf(flag) + 1];
+import { value } from "./helpers/harness-runtime.mjs";
 
 test("Copilot launch selects the native role effort explicit built-in model and interactive prompt", () => {
   const prompt = "Coordinate the accepted local issue";

@@ -1,48 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  access,
-  mkdtemp,
-  mkdir,
-  readFile,
-  readdir,
-  rm,
-  symlink,
-  writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-
-const moduleUrl = new URL("../src/artifact-stage.mjs", import.meta.url);
-
-async function api() {
-  assert.equal(
-    await access(moduleUrl).then(
-      () => true,
-      () => false,
-    ),
-    true,
-    "The public staged-artifact API must exist",
-  );
-  return import(moduleUrl.href);
-}
-
-async function workspace(t) {
-  const directory = await mkdtemp(join(tmpdir(), "grait-artifact-acceptance-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const root = join(directory, "project");
-  const stateDirectory = join(directory, "private");
-  await mkdir(root);
-  return { root, stateDirectory, directory };
-}
-
-async function contents(root, path) {
-  return readFile(join(root, path), "utf8").catch((error) => {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  });
-}
+import { moduleUrl, api, workspace, contents } from "./helpers/artifact-stage.mjs";
 
 test("artifact staging previews additions changes and deletions without touching the project", async (t) => {
   const { stageArtifacts } = await api();

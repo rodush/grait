@@ -1,13 +1,43 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
-
-const repositoryRoot = fileURLToPath(new URL("..", import.meta.url));
-const scriptsDirectory = join(repositoryRoot, "scripts");
-const constantsModulePath = "scripts/lib/constants.mjs";
-const constantsModuleUrl = new URL(`../${constantsModulePath}`, import.meta.url);
+import {
+  repositoryRoot,
+  scriptsDirectory,
+  constantsModulePath,
+  loadConstantsModule,
+  assertPublicEqual,
+  groupValues,
+  listScriptModules,
+  stripComments,
+  escapeRegExp,
+  findInlinedLiterals,
+  readScriptModules,
+  readScriptModule,
+  countSubstringOutsideConstants,
+  countStandaloneLiteral,
+  literalParseArgsOptionKeys,
+  withoutGitArguments,
+  sourceDirectory,
+  readToolingModules,
+  withoutExternalCommandArguments,
+  countSubstring,
+  singleDefinitionProblems,
+  assertSingleDefinition,
+  literalsInModules,
+  exportedValues,
+  recordingFetcher,
+  citedLiterals,
+  assertExported,
+  assertConstantsDefineOnce,
+  substringsInModules,
+  toolingModulesMatching,
+  citedPatterns,
+  missingReferences,
+  planFreshInstallation,
+  functionSource,
+} from "./helpers/constants.mjs";
 
 const expectedGroups = {
   WORKFLOW_CONFIG_FILE: "workflow.config.json",
@@ -37,69 +67,6 @@ const expectedGroups = {
   GITHUB_URL: "https://github.com",
 };
 
-function publicFailure(message, operator, expected, observed) {
-  const error = new assert.AssertionError({ message, operator, expected, actual: observed });
-  error.publicObservation = { operator, expected, observed };
-  return error;
-}
-
-async function loadConstantsModule() {
-  try {
-    return await import(constantsModuleUrl.href);
-  } catch (error) {
-    if (error?.code !== "ERR_MODULE_NOT_FOUND") throw error;
-    throw publicFailure(
-      `${constantsModulePath} must exist`,
-      "exists",
-      "project-wide constants module",
-      "module not found",
-    );
-  }
-}
-
-function assertPublicEqual(observed, expected, message) {
-  if (observed !== expected)
-    throw publicFailure(message, "strictEqual", expected, observed ?? null);
-}
-
-function groupValues(group) {
-  return typeof group === "string" ? [group] : Object.values(group);
-}
-
-async function listScriptModules(directory = scriptsDirectory) {
-  const entries = await readdir(directory, { withFileTypes: true });
-  const modules = [];
-  for (const entry of entries) {
-    const path = join(directory, entry.name);
-    if (entry.isDirectory()) modules.push(...(await listScriptModules(path)));
-    else if (entry.name.endsWith(".mjs")) modules.push(path);
-  }
-  return modules;
-}
-
-function stripComments(source) {
-  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/.*$/gm, "$1");
-}
-
-function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-async function findInlinedLiterals(values) {
-  const offenders = [];
-  for (const path of await listScriptModules()) {
-    const repositoryPath = relative(repositoryRoot, path).replaceAll("\\", "/");
-    if (repositoryPath === constantsModulePath) continue;
-    const source = stripComments(await readFile(path, "utf8"));
-    for (const value of values) {
-      const literal = new RegExp(`(["'\`])${escapeRegExp(value)}\\1`, "g");
-      const count = source.match(literal)?.length ?? 0;
-      if (count) offenders.push({ value, count });
-    }
-  }
-  return offenders;
-}
-
 for (const [exportName, expected] of Object.entries(expectedGroups)) {
   const shape = typeof expected === "string" ? "string" : `{ ${Object.keys(expected).join(", ")} }`;
 
@@ -127,24 +94,15 @@ for (const [exportName, expected] of Object.entries(expectedGroups)) {
   });
 }
 
-test("TDD_ROLES is defined in the constants module and lib/tdd.mjs does not re-export it", async () => {
+test("TDD_ROLES is defined in the constants module", async () => {
   const constants = await loadConstantsModule();
   assert.ok(Array.isArray(constants.TDD_ROLES));
   assert.deepEqual(constants.TDD_ROLES, ["tester", "implementer"]);
-  const tdd = await import("../scripts/lib/tdd.mjs");
-  assertPublicEqual("TDD_ROLES" in tdd, false, "lib/tdd.mjs re-exports TDD_ROLES");
 });
 
-test("lib/ledger.mjs does not re-export the constants module STATE_MARKER", async () => {
-  const ledger = await import("../scripts/lib/ledger.mjs");
-  assertPublicEqual("STATE_MARKER" in ledger, false, "lib/ledger.mjs re-exports STATE_MARKER");
-});
-
-test("DEFAULT_MAX_READY is 5 in the constants module and lib/policy.mjs exports no defaultMaxReady alias", async () => {
+test("DEFAULT_MAX_READY is 5 in the constants module and lib/policy.mjs declares no numeric copy", async () => {
   const constants = await loadConstantsModule();
   assertPublicEqual(constants.DEFAULT_MAX_READY, 5, "DEFAULT_MAX_READY value");
-  const policy = await import("../scripts/lib/policy.mjs");
-  assertPublicEqual("defaultMaxReady" in policy, false, "lib/policy.mjs exports defaultMaxReady");
   const policySource = stripComments(
     await readFile(join(scriptsDirectory, "lib", "policy.mjs"), "utf8"),
   );
@@ -154,35 +112,6 @@ test("DEFAULT_MAX_READY is 5 in the constants module and lib/policy.mjs exports 
     "lib/policy.mjs declares its own numeric defaultMaxReady",
   );
 });
-
-async function readScriptModules() {
-  const modules = [];
-  for (const path of await listScriptModules()) {
-    const repositoryPath = relative(repositoryRoot, path).replaceAll("\\", "/");
-    if (repositoryPath === constantsModulePath) continue;
-    modules.push({ repositoryPath, source: stripComments(await readFile(path, "utf8")) });
-  }
-  return modules;
-}
-
-async function readScriptModule(repositoryPath) {
-  return stripComments(await readFile(join(repositoryRoot, repositoryPath), "utf8"));
-}
-
-async function countSubstringOutsideConstants(pattern) {
-  let total = 0;
-  const modules = new Set();
-  for (const { repositoryPath, source } of await readScriptModules()) {
-    const count = source.match(pattern)?.length ?? 0;
-    if (count) modules.add(repositoryPath);
-    total += count;
-  }
-  return { total, modules: [...modules].join(", ") };
-}
-
-function countStandaloneLiteral(source, value) {
-  return source.match(new RegExp(`(["'\`])${escapeRegExp(value)}\\1`, "g"))?.length ?? 0;
-}
 
 test("constants module exports SUPPORTED_HARNESSES in canonical order and no engine or AI harness names", async () => {
   const constants = await loadConstantsModule();
@@ -278,45 +207,12 @@ for (const { module, value } of moduleLocalRepeats) {
   });
 }
 
-/**
- * Lists the parseArgs option keys that are written as identifiers or string literals.
- * @param {string} source Comment-stripped module source.
- * @returns {string[]} Literal option keys.
- */
-function literalParseArgsOptionKeys(source) {
-  const keys = [];
-  for (const call of source.matchAll(/parseArgs\(\{/g)) {
-    const optionsStart = source.indexOf("options:", call.index);
-    const open = source.indexOf("{", optionsStart);
-    let depth = 0;
-    let expectKey = false;
-    for (let index = open; index < source.length; index++) {
-      const character = source[index];
-      if (character === "{" || character === "[" || character === "(") {
-        depth++;
-        if (depth === 1) expectKey = true;
-        else if (depth === 2 && expectKey && character === "[") expectKey = false;
-        continue;
-      }
-      if (character === "}" || character === "]" || character === ")") {
-        depth--;
-        if (depth === 0) break;
-        continue;
-      }
-      if (depth !== 1) continue;
-      if (character === ",") expectKey = true;
-      else if (expectKey && !/\s/.test(character)) {
-        expectKey = false;
-        if (source.startsWith("...", index)) continue;
-        const key = /^(?:"[^"]*"|'[^']*'|[A-Za-z_$][\w$]*)(?=\s*:)/.exec(source.slice(index));
-        if (key) keys.push(key[0]);
-      }
-    }
-  }
-  return keys;
-}
-
-for (const module of ["scripts/bootstrap.mjs", "scripts/setup.mjs"]) {
+for (const module of [
+  "scripts/bootstrap.mjs",
+  "scripts/setup.mjs",
+  "scripts/orchestrator.mjs",
+  "scripts/github.mjs",
+]) {
   test(`${module} names every parseArgs option through a constant`, async () => {
     const keys = literalParseArgsOptionKeys(await readScriptModule(module));
     assertPublicEqual(
@@ -353,27 +249,6 @@ const commandGroups = {
   },
 };
 
-/**
- * Blanks the argument arrays passed to `command("git", [...])`, whose tokens are Git
- * subcommands rather than CLI task names.
- * @param {string} source Comment-stripped module source.
- * @returns {string} Source without Git argument arrays.
- */
-function withoutGitArguments(source) {
-  let result = source;
-  for (const call of source.matchAll(/command\(\s*(["'`])git\1\s*,\s*\[/g)) {
-    const open = call.index + call[0].length - 1;
-    let depth = 0;
-    let close = open;
-    for (; close < source.length; close++) {
-      if (source[close] === "[") depth++;
-      else if (source[close] === "]" && --depth === 0) break;
-    }
-    result = result.slice(0, open) + " ".repeat(close - open + 1) + result.slice(close + 1);
-  }
-  return result;
-}
-
 for (const [groupName, { module, commands }] of Object.entries(commandGroups)) {
   test(`constants module exports ${groupName} with every ${module} task name`, async () => {
     const constants = await loadConstantsModule();
@@ -390,118 +265,6 @@ for (const [groupName, { module, commands }] of Object.entries(commandGroups)) {
     );
     assertPublicEqual(offenders.length, 0, `${module} task name literals: ${offenders.join(", ")}`);
   });
-}
-
-for (const module of ["scripts/orchestrator.mjs", "scripts/github.mjs"]) {
-  test(`${module} names every parseArgs option through a constant`, async () => {
-    const keys = literalParseArgsOptionKeys(await readScriptModule(module));
-    assertPublicEqual(
-      keys.length,
-      0,
-      `${module} literal parseArgs option keys: ${keys.join(", ")}`,
-    );
-  });
-}
-
-const sourceDirectory = join(repositoryRoot, "src");
-
-/**
- * Reads every comment-stripped tooling module under `scripts/` and `src/`, separating the
- * constants module from the others.
- * @returns {Promise<{constants: string, others: {repositoryPath: string, source: string}[]}>}
- */
-async function readToolingModules() {
-  const paths = [...(await listScriptModules()), ...(await listScriptModules(sourceDirectory))];
-  let constants = "";
-  const others = [];
-  for (const path of paths) {
-    const repositoryPath = relative(repositoryRoot, path).replaceAll("\\", "/");
-    const source = stripComments(await readFile(path, "utf8"));
-    if (repositoryPath === constantsModulePath) constants = source;
-    else others.push({ repositoryPath, source });
-  }
-  return { constants, others };
-}
-
-/**
- * Blanks argument arrays passed to the Git and GitHub CLIs, whose tokens are external command
- * syntax rather than GRAIT names.
- * @param {string} source Comment-stripped module source.
- * @returns {string} Source without Git and GitHub CLI argument arrays.
- */
-function withoutExternalCommandArguments(source) {
-  let result = source;
-  const calls = /(?:(["'`])(?:git|gh)\1\s*,\s*|\bgit\(\s*)\[/g;
-  for (const call of source.matchAll(calls)) {
-    const open = call.index + call[0].length - 1;
-    let depth = 0;
-    let close = open;
-    for (; close < source.length; close++) {
-      if (source[close] === "[") depth++;
-      else if (source[close] === "]" && --depth === 0) break;
-    }
-    result = result.slice(0, open) + " ".repeat(close - open + 1) + result.slice(close + 1);
-  }
-  return result;
-}
-
-function countSubstring(source, value) {
-  return source.split(value).length - 1;
-}
-
-function countTemplateToken(source, value) {
-  const token = new RegExp(`(?<![\\w-])${escapeRegExp(value)}(?![\\w-])`, "g");
-  let count = 0;
-  for (const [template] of source.matchAll(/`(?:[^`\\]|\\.)*`/g))
-    count += template.match(token)?.length ?? 0;
-  return count;
-}
-
-const literalCounters = {
-  standalone: countStandaloneLiteral,
-  substring: countSubstring,
-  flag: (source, value) =>
-    countStandaloneLiteral(source, value) + countTemplateToken(source, value),
-};
-
-/**
- * Reports values the constants module does not define exactly once, or that another tooling
- * module repeats.
- * @param {string[]} values Shared static values.
- * @param {keyof literalCounters} kind How an occurrence is recognized.
- * @returns {Promise<string>} Comma-separated problems, empty when the values are defined once.
- */
-async function singleDefinitionProblems(values, kind) {
-  const count = literalCounters[kind];
-  const { constants, others } = await readToolingModules();
-  const problems = [];
-  for (const value of values) {
-    const defined = count(constants, value);
-    if (defined !== 1) problems.push(`${value} defined ${defined}x in constants`);
-    for (const { repositoryPath, source } of others)
-      if (count(source, value)) problems.push(`${value} in ${repositoryPath}`);
-  }
-  return problems.join(", ");
-}
-
-async function assertSingleDefinition(values, kind, label) {
-  assertPublicEqual(await singleDefinitionProblems(values, kind), "", `${label} not defined once`);
-}
-
-async function literalsInModules(modules, values, prepare = (source) => source) {
-  const offenders = [];
-  for (const module of modules) {
-    const source = prepare(await readScriptModule(module));
-    for (const value of values)
-      if (countStandaloneLiteral(source, value)) offenders.push(`${module}:${value}`);
-  }
-  return offenders.join(", ");
-}
-
-function exportedValues(constants) {
-  return Object.values(constants).flatMap((value) =>
-    value && typeof value === "object" ? [value, ...Object.values(value)] : [value],
-  );
 }
 
 const optionParsingModules = [
@@ -867,19 +630,6 @@ test("setup exit codes 2 and 130 are named constants rather than inline numbers"
 
 const githubApiValues = ["https://api.github.com", "application/vnd.github+json", "2026-03-10"];
 
-/**
- * Records the URL and headers of each request and answers with an empty JSON object.
- * @returns {{fetcher: Function, requests: {url: string, headers: object}[]}} Stub and log.
- */
-function recordingFetcher() {
-  const requests = [];
-  const fetcher = async (url, options) => {
-    requests.push({ url: String(url), headers: options?.headers ?? {} });
-    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
-  };
-  return { fetcher, requests };
-}
-
 test("the shared GitHub client owns the REST API URL, media type and version", async () => {
   const constants = await loadConstantsModule();
   const { constants: constantsSource, others } = await readToolingModules();
@@ -937,7 +687,7 @@ test("GitHub API requests keep their URL, media type and API version headers", a
 
 test("GitHub review states are defined once in the constants module", async () => {
   await assertSingleDefinition(
-    ["APPROVED", "CHANGES_REQUESTED", "COMMENTED"],
+    ["APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED"],
     "standalone",
     "review states",
   );
@@ -990,42 +740,6 @@ test("error messages are written inline at their use sites and the test file pla
   await assertSingleDefinition(["{testFiles}"], "standalone", "test file placeholder");
 });
 
-/**
- * Lists module-scoped literal occurrences of values at the cited review sites.
- * @param {Object.<string, string[]>} valuesByModule Banned standalone literals keyed by module.
- * @returns {Promise<string>} Comma-separated `module:value` offenders.
- */
-async function citedLiterals(valuesByModule) {
-  const offenders = [];
-  for (const [module, values] of Object.entries(valuesByModule))
-    offenders.push(await literalsInModules([module], values, withoutExternalCommandArguments));
-  return offenders.filter(Boolean).join(", ");
-}
-
-async function assertExported(values, label) {
-  const exported = exportedValues(await loadConstantsModule());
-  const missing = values.filter((value) => !exported.includes(value));
-  assertPublicEqual(missing.join(", "), "", `${label} missing from constants exports`);
-}
-
-async function assertConstantsDefineOnce(values, kind, label) {
-  const { constants } = await readToolingModules();
-  const problems = values
-    .map((value) => [value, literalCounters[kind](constants, value)])
-    .filter(([, count]) => count !== 1)
-    .map(([value, count]) => `${value} defined ${count}x`);
-  assertPublicEqual(problems.join(", "), "", `${label} not defined once in constants`);
-}
-
-async function substringsInModules(modules, values) {
-  const offenders = [];
-  for (const module of modules) {
-    const source = await readScriptModule(module);
-    for (const value of values) if (source.includes(value)) offenders.push(`${module}:${value}`);
-  }
-  return offenders.join(", ");
-}
-
 test("review-loop actions human-merge and wait-ci are defined once in the constants module", async () => {
   const constants = await loadConstantsModule();
   assertPublicEqual(
@@ -1035,10 +749,6 @@ test("review-loop actions human-merge and wait-ci are defined once in the consta
   );
   await assertExported(["wait-ci"], "wait-ci action");
   await assertSingleDefinition(["human-merge", "wait-ci"], "standalone", "review-loop actions");
-});
-
-test("the DISMISSED review state is defined once in the constants module", async () => {
-  await assertSingleDefinition(["DISMISSED"], "standalone", "DISMISSED review state");
 });
 
 test("constants module exports REVIEW_VERDICTS and defines each verdict once", async () => {
@@ -1204,79 +914,6 @@ test("init re-invocation names its command and options through CLI_COMMANDS and 
   );
   assertPublicEqual(offenders.join(", "), "", "src/installation-cli.mjs literal argv");
 });
-
-// Round-6 review corrections (findings 9, 12, 15, 16, 17, 19, 20, 21, 22).
-
-/**
- * Lists every tooling module, constants module included, whose source matches a pattern.
- * @param {RegExp|string} pattern Substring or regular expression.
- * @returns {Promise<string[]>} Repository paths of matching modules.
- */
-async function toolingModulesMatching(pattern) {
-  const { constants, others } = await readToolingModules();
-  const matches = (source) =>
-    typeof pattern === "string" ? source.includes(pattern) : pattern.test(source);
-  return [{ repositoryPath: constantsModulePath, source: constants }, ...others]
-    .filter(({ source }) => matches(source))
-    .map(({ repositoryPath }) => repositoryPath);
-}
-
-/**
- * Reports cited modules whose source matches any banned pattern.
- * @param {Object.<string, (RegExp|string)[]>} patternsByModule Banned patterns keyed by module.
- * @returns {Promise<string>} Comma-separated `module:pattern` offenders.
- */
-async function citedPatterns(patternsByModule) {
-  const offenders = [];
-  for (const [module, patterns] of Object.entries(patternsByModule)) {
-    const source = await readScriptModule(module);
-    for (const pattern of patterns)
-      if (typeof pattern === "string" ? source.includes(pattern) : pattern.test(source))
-        offenders.push(`${module}:${pattern}`);
-  }
-  return offenders.join(", ");
-}
-
-/**
- * Reports cited modules that do not reference a shared identifier.
- * @param {Object.<string, string[]>} namesByModule Required identifiers keyed by module.
- * @returns {Promise<string>} Comma-separated `module:name` omissions.
- */
-async function missingReferences(namesByModule) {
-  const missing = [];
-  for (const [module, names] of Object.entries(namesByModule)) {
-    const source = await readScriptModule(module);
-    for (const name of names)
-      if (!new RegExp(`\\b${escapeRegExp(name)}\\b`).test(source))
-        missing.push(`${module}:${name}`);
-  }
-  return missing.join(", ");
-}
-
-/**
- * Plans a fresh installation in a temporary Git repository.
- * @param {import("node:test").TestContext} t Test context owning the cleanup.
- * @param {object} [overrides={}] Installation input overrides.
- * @returns {Promise<object>} The installation plan.
- */
-async function planFreshInstallation(t, overrides = {}) {
-  const { mkdtemp, rm } = await import("node:fs/promises");
-  const { tmpdir } = await import("node:os");
-  const { execFileSync } = await import("node:child_process");
-  const { planInstallation } = await import("../src/installer.mjs");
-  const root = await mkdtemp(join(tmpdir(), "grait-constants-plan-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  execFileSync("git", ["init", "-q"], { cwd: root });
-  return planInstallation({
-    root,
-    repo: "acme/service",
-    harness: "codex",
-    maintainers: ["operator"],
-    verifiedRevision: "b2".repeat(20),
-    version: "0.2.0",
-    ...overrides,
-  });
-}
 
 test("REVIEW_VERDICT_STATES maps each verdict to its review state and is the only mapping", async () => {
   const constants = await loadConstantsModule();
@@ -1606,23 +1243,6 @@ test("the assertion test-failure kind is one shared constant", async () => {
   );
   assertPublicEqual(offenders, "", "inline assertion failure kind");
 });
-
-// Round-8 maintainer direction: keep external tool flags, one-time messages and context-obvious
-// strings inline, import shared values from the constants module directly, and handle one
-// vocabulary consistently.
-
-/**
- * Returns the source of a top-level function declaration, from its keyword to its closing brace.
- * @param {string} source Comment-stripped module source.
- * @param {string} name Function name.
- * @returns {string} Function source, or an empty string when the function is absent.
- */
-function functionSource(source, name) {
-  const start = source.search(new RegExp(`(?:async\\s+)?function\\s+${escapeRegExp(name)}\\(`));
-  if (start < 0) return "";
-  const end = source.indexOf("\n}", start);
-  return source.slice(start, end < 0 ? undefined : end + 2);
-}
 
 const aliasingExports = {
   "scripts/lib/ledger.mjs": ["STATE_MARKER"],

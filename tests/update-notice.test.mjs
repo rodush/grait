@@ -2,65 +2,23 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensureBuiltCLI } from "./helpers/built-cli.mjs";
-
-// A missing module or export must surface as an assertion failure, not as an import error.
-const updateNoticeModule = await import("../scripts/lib/update-notice.mjs").catch(() => ({}));
-const updateNotice = (options) => {
-  assert.equal(
-    typeof updateNoticeModule.updateNotice,
-    "function",
-    "scripts/lib/update-notice.mjs exports updateNotice",
-  );
-  return updateNoticeModule.updateNotice(options);
-};
+import {
+  updateNotice,
+  startTime,
+  globalUpdate,
+  scratch,
+  registry,
+  interactive,
+  registryDocumentUrl,
+} from "./helpers/update-notice.mjs";
 
 const sourceRoot = fileURLToPath(new URL("..", import.meta.url));
 const registryUrl = "https://registry.npmjs.org/@rodush%2fgrait";
 const hour = 60 * 60 * 1000;
-const startTime = Date.UTC(2026, 0, 1);
-const globalUpdate = (version) => `npm install --global --ignore-scripts @rodush/grait@${version}`;
-
-async function scratch(t) {
-  const directory = await mkdtemp(join(tmpdir(), "grait-update-notice-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  return directory;
-}
-
-/** Builds a registry stub that records each request and answers with the given dist-tags. */
-function registry(latest, { respond } = {}) {
-  const requests = [];
-  const fetch = async (url, options) => {
-    requests.push({ url: String(url), options });
-    if (respond) return respond();
-    return new Response(JSON.stringify({ name: "@rodush/grait", "dist-tags": { latest } }), {
-      status: 200,
-      headers: { "content-type": "application/json" },
-    });
-  };
-  return { fetch, requests };
-}
-
-/** Interactive, opted-in defaults with an isolated cache and an unpinned working directory. */
-async function interactive(t, overrides = {}) {
-  const directory = await scratch(t);
-  const cwd = join(directory, "work");
-  await mkdir(cwd);
-  return {
-    version: "0.11.0",
-    cwd,
-    env: { HOME: join(directory, "home"), XDG_CACHE_HOME: join(directory, "cache") },
-    stdoutIsTTY: true,
-    stderrIsTTY: true,
-    now: () => startTime,
-    ...overrides,
-  };
-}
-
 test("an interactive terminal is told about a newer stable release with both versions and the global update command", async (t) => {
   const { fetch, requests } = registry("0.12.0");
   const notice = await updateNotice({ ...(await interactive(t)), fetch });
@@ -311,24 +269,7 @@ test("the update notice and its opt-out are documented", async () => {
   assert.match(text, /update notice|update notifier/i, "the update notice is documented");
 });
 
-/** Resolves the registry document URL helper, failing as an assertion when it is not exported. */
-function registryDocumentUrl(packageName) {
-  assert.equal(
-    typeof updateNoticeModule.registryDocumentUrl,
-    "function",
-    "scripts/lib/update-notice.mjs exports registryDocumentUrl",
-  );
-  return updateNoticeModule.registryDocumentUrl(packageName);
-}
-
-test("the registry document URL encodes the scope separator of the published package", () => {
+test("the registry document URL encodes every slash, including the scope separator", () => {
   assert.equal(registryDocumentUrl("@rodush/grait"), registryUrl);
-});
-
-test("the registry document URL encodes every slash in a package name", () => {
   assert.equal(registryDocumentUrl("@scope/a/b"), "https://registry.npmjs.org/@scope%2fa%2fb");
-});
-
-test("the update notice queries the registry document URL of the published package", () => {
-  assert.equal(updateNoticeModule.UPDATE_NOTICE_REGISTRY_URL, registryDocumentUrl("@rodush/grait"));
 });

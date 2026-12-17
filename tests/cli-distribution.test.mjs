@@ -1,33 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { spawnSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { ensureBuiltCLI } from "./helpers/built-cli.mjs";
+import { env, run, temporary } from "./helpers/cli-distribution.mjs";
 
 await ensureBuiltCLI();
 
 const root = resolve(import.meta.dirname, "..");
 const manifest = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
-const env = { ...process.env, NPM_CONFIG_IGNORE_SCRIPTS: "true" };
 for (const key of Object.keys(env))
   if (/TOKEN|SECRET|PASSWORD|PRIVATE_KEY|API_KEY/i.test(key)) delete env[key];
-
-function run(command, args, cwd) {
-  const result = spawnSync(command, args, { cwd, env, encoding: "utf8", timeout: 60000 });
-  assert.ifError(result.error);
-  return result;
-}
-
-async function temporary(fn) {
-  const directory = await mkdtemp(join(tmpdir(), "grait-distribution-test-"));
-  try {
-    await fn(directory);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-}
 
 test("distribution declares a prebuilt executable without Git preparation hooks", async () => {
   assert.equal(manifest.bin?.grait, "dist/cli.mjs");

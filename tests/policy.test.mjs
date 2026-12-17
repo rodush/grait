@@ -14,19 +14,9 @@ import {
   validateConfig,
 } from "../scripts/lib/policy.mjs";
 import { repositoryRules } from "../scripts/lib/bootstrap.mjs";
+import { entry } from "./helpers/policy.mjs";
 
 const config = JSON.parse(readFileSync(new URL("../workflow.config.json", import.meta.url)));
-const entry = (number, extra = {}) => ({
-  fixAttempts: number,
-  head: `head${number}`,
-  patch: `patch${number}`,
-  blockers: [`finding${number}`],
-  verdict: "REQUEST_CHANGES",
-  rethink: false,
-  conflicts: false,
-  ...extra,
-});
-
 test("only In Progress consumes the five-story limit, including other repositories and opaque items", () => {
   const progress = Array.from({ length: 4 }, () => ({
     status: config.statuses.inProgress,

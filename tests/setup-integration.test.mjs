@@ -1,86 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
 import { issueDigest } from "../scripts/lib/policy.mjs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { bootstrapArguments, setupFixture } from "./helpers/setup-fixture.mjs";
-
-const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-const pem = privateKey.export({ type: "pkcs8", format: "pem" });
-const installedApps = Object.fromEntries(
-  ["writer", "reviewer"].map((role) => [
-    role,
-    {
-      name: `grait-${role}`,
-      slug: `grait-${role}`,
-      id: role === "writer" ? 100 : 200,
-      botUserId: role === "writer" ? 10001 : 20001,
-      clientId: `Iv1.${role}`,
-      pem,
-      phase: "installed",
-      installed: true,
-    },
-  ]),
-);
-const variables = [
-  { name: "AUTOMATION_ENABLED", value: "false" },
-  { name: "PROJECT_ID", value: "project-node" },
-  { name: "PROJECT_NUMBER", value: "12" },
-  { name: "PROJECT_OWNER", value: "acme" },
-  { name: "AUTOMATION_LOGIN", value: "grait-writer[bot]" },
-  { name: "REVIEW_LOGIN", value: "grait-reviewer[bot]" },
-  { name: "AUTOMATION_APP_ID", value: "100" },
-  { name: "AUTOMATION_BOT_USER_ID", value: "10001" },
-  { name: "REVIEW_APP_ID", value: "200" },
-  { name: "REVIEW_BOT_USER_ID", value: "20001" },
-];
-const rules = ["Required delivery gates", "Human merge authority", "Release tag protections"].map(
-  (name, index) => ({
-    id: index + 1,
-    name,
-    source: "acme/service",
-    enforcement: name.toLowerCase().includes("release") ? "active" : "disabled",
-  }),
-);
-
-async function fixture(t, overrides = {}) {
-  const f = await setupFixture({
-    configured: true,
-    localApps: installedApps,
-    variables,
-    rules,
-    ...overrides,
-  });
-  t.after(() => f.close());
-  return f;
-}
-
-function noCloudProvisioning(state) {
-  assert.equal(state.createdProjects, 0);
-  assert.ok(
-    !state.calls.some(
-      ({ path, method }) =>
-        path.includes("app-manifests") ||
-        path.includes("/actions/secrets") ||
-        path.includes("/environments/") ||
-        (/\/issues$/.test(path) && method === "POST"),
-    ),
-  );
-  assert.ok(
-    !state.commands.some(({ args }) => ["browse", "secret", "aw", "extension"].includes(args[0])),
-  );
-}
-
-function assertWriterStatusBinding(state) {
-  const gates = state.calls.find(({ body }) => body?.name === "Required delivery gates")?.body;
-  const checks = gates?.rules.find(({ type }) => type === "required_status_checks");
-  assert.equal(
-    checks?.parameters.required_status_checks.find(({ context }) => context === "Agent review")
-      ?.integration_id,
-    installedApps.writer.id,
-  );
-}
+import { bootstrapArguments } from "./helpers/setup-fixture.mjs";
+import {
+  pem,
+  installedApps,
+  variables,
+  rules,
+  fixture,
+  noCloudProvisioning,
+  assertWriterStatusBinding,
+  selectCopilot,
+  nativeValue,
+  publishingIdVariables,
+  assertPublishingIds,
+  assertCleanSetupGuidance,
+} from "./helpers/setup-integration.mjs";
 
 test("setup reuses local Apps and Project then publishes a validated writer-authored configuration PR", async (t) => {
   const f = await fixture(t, {
@@ -499,19 +436,6 @@ test("Copilot setup uses its native login and preserves local publishing identit
   assert.deepEqual(configured.supportedEngines, ["codex", "claude", "copilot"]);
 });
 
-async function selectCopilot(f, { implementationProfile = false } = {}) {
-  const configured = structuredClone(f.config);
-  configured.engine = "copilot";
-  configured.supportedEngines = ["codex", "claude", "copilot"];
-  if (implementationProfile)
-    configured.tdd.profiles.implementer = { model: "gpt-5", reasoning: "high" };
-  await writeFile(join(f.directory, "workflow.config.json"), JSON.stringify(configured));
-  f.git(["add", "workflow.config.json"]);
-  f.git(["commit", "-m", "test: select native Copilot harness"]);
-}
-
-const nativeValue = (args, flag) => args[args.indexOf(flag) + 1];
-
 test("the orchestrator starts a scrubbed local Copilot session with the orchestrator role", async (t) => {
   const f = await fixture(t, {
     localEnabled: true,
@@ -616,20 +540,12 @@ test("Copilot implementation launches in the accepted shared issue worktree with
   );
 });
 
-const publishingIdVariables = variables.filter(
-  ({ name }) => name.endsWith("_ID") && name !== "PROJECT_ID",
-);
 const withoutNumericBinding = variables.filter(
   ({ name }) => !publishingIdVariables.some(({ name: numeric }) => numeric === name),
 );
 const provisionedApps = Object.fromEntries(
   Object.entries(installedApps).map(([role, { botUserId, ...app }]) => [role, app]),
 );
-
-function assertPublishingIds(state) {
-  const remote = new Map(state.variables.map(({ name, value }) => [name, value]));
-  for (const { name, value } of publishingIdVariables) assert.equal(remote.get(name), value, name);
-}
 
 test("setup records verified numeric App and bot IDs for both publishing roles", async (t) => {
   const f = await fixture(t, {
@@ -692,11 +608,6 @@ test("activation rejects substituted App or bot IDs and equal bot identities", a
     assert.equal((await f.localState()).enabled, false);
   }
 });
-
-function assertCleanSetupGuidance(output) {
-  assert.match(output, /setup/i);
-  assert.doesNotMatch(output, /migrat/i);
-}
 
 test("activation directs operators to clean setup for missing numeric publishing bindings", async (t) => {
   for (const change of [

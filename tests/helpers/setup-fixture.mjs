@@ -22,6 +22,40 @@ const defaultStatuses = {
   done: "Done",
 };
 
+const COMMAND_LOG_SUFFIX = ".commands.jsonl";
+const WRITER_INSTALLATION_TOKEN = "synthetic-writer-installation";
+const GIT_INTERCEPT_COMMAND = "git-intercept";
+/** Credential variables that each recorded command reports when they are set. */
+const CREDENTIAL_NAMES = [
+  "GH_TOKEN",
+  "GITHUB_TOKEN",
+  "PROJECT_TOKEN",
+  "OPENAI_API_KEY",
+  "ANTHROPIC_API_KEY",
+  "COPILOT_GITHUB_TOKEN",
+  "COPILOT_PROVIDER_API_KEY",
+  "COPILOT_PROVIDER_BASE_URL",
+  "COPILOT_PROVIDERS_CONFIG",
+  "COPILOT_MODEL",
+  "COPILOT_OFFLINE",
+];
+
+/**
+ * Reads the append-only log of commands that the fake executables recorded.
+ * @param {string} statePath - Path of the fixture state file.
+ * @returns {Promise<object[]>} Recorded commands in call order.
+ */
+async function readCommandLog(statePath) {
+  const text = await readFile(`${statePath}${COMMAND_LOG_SUFFIX}`, "utf8").catch((error) => {
+    if (error.code === "ENOENT") return "";
+    throw error;
+  });
+  return text
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+}
+
 // Expand the Copilot profile fixture's explicit shorthand into the same
 // committed-head Red handoff shape produced by independent verification.
 function expandSyntheticRed(comment) {
@@ -121,7 +155,6 @@ export async function setupFixture(overrides = {}) {
     // Activated fixtures can publish reviews, which compare main with its remote.
     localDefaultBranchFetch: Boolean(overrides.localApps && overrides.localEnabled),
     calls: [],
-    commands: [],
     createdProjects: 0,
     ...overrides,
     rules: (overrides.rules || []).map((rule) => ({
@@ -131,11 +164,17 @@ export async function setupFixture(overrides = {}) {
     })),
     projectStatusNames: Object.values(config.statuses),
   };
+  const initialCommands = state.commands ?? [];
+  delete state.commands;
   await writeFile(statePath, JSON.stringify(state));
+  await writeFile(
+    `${statePath}${COMMAND_LOG_SUFFIX}`,
+    initialCommands.map((entry) => `${JSON.stringify(entry)}\n`).join(""),
+  );
   await writeFile(join(directory, "preload.mjs"), preload);
-  await writeFile(join(directory, "bin/gh"), commandStub, { mode: 0o755 });
-  for (const name of ["npm", "git", "codex", "claude", "copilot"])
+  for (const name of ["gh", "npm", "codex", "claude", "copilot", GIT_INTERCEPT_COMMAND])
     await writeFile(join(directory, "bin", name), commandStub, { mode: 0o755 });
+  await writeFile(join(directory, "bin/git"), gitStub, { mode: 0o755 });
   spawnSync("git", ["config", "user.name", "GRAIT Acceptance"], { cwd: directory });
   spawnSync("git", ["config", "user.email", "acceptance@example.invalid"], { cwd: directory });
   if (overrides.localApps) {
@@ -191,7 +230,10 @@ export async function setupFixture(overrides = {}) {
      * @returns {Promise<object>} Current fixture state.
      */
     async state() {
-      return JSON.parse(await readFile(statePath, "utf8"));
+      return {
+        ...JSON.parse(await readFile(statePath, "utf8")),
+        commands: await readCommandLog(statePath),
+      };
     },
     /**
      * Runs a setup script with the fixture environment.
@@ -239,7 +281,12 @@ export async function setupFixture(overrides = {}) {
      * @param {Object.<string, *>} changes - State fields to update.
      * @returns {Promise<void>} Resolves after the updated state is written.
      */
-    async update(changes) {
+    async update({ commands, ...changes }) {
+      if (commands)
+        await writeFile(
+          `${statePath}${COMMAND_LOG_SUFFIX}`,
+          commands.map((entry) => `${JSON.stringify(entry)}\n`).join(""),
+        );
       const current = JSON.parse(await readFile(statePath, "utf8"));
       const updated = { ...current, ...changes };
       if (changes.issueComments)
@@ -448,15 +495,14 @@ globalThis.fetch = async (url, options = {}) => {
 `;
 
 const commandStub = `#!/usr/bin/env node
-const { mkdirSync, readFileSync, writeFileSync } = require("node:fs");
+const { appendFileSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs");
 const { basename, dirname, join } = require("node:path");
 const { spawnSync } = require("node:child_process");
 const args = process.argv.slice(2);
 const statePath = process.env.GRAIT_SETUP_FIXTURE_STATE;
 const state = JSON.parse(readFileSync(statePath, "utf8"));
-const command = basename(process.argv[1]);
-state.commands.push({ command, args, cwd: process.cwd(), identity: process.env.GH_TOKEN === "synthetic-writer-installation" ? "writer" : "human", credentialNames: ["GH_TOKEN", "GITHUB_TOKEN", "PROJECT_TOKEN", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "COPILOT_GITHUB_TOKEN", "COPILOT_PROVIDER_API_KEY", "COPILOT_PROVIDER_BASE_URL", "COPILOT_PROVIDERS_CONFIG", "COPILOT_MODEL", "COPILOT_OFFLINE"].filter(name => process.env[name]) });
-writeFileSync(statePath, JSON.stringify(state));
+const command = basename(process.argv[1]) === "${GIT_INTERCEPT_COMMAND}" ? "git" : basename(process.argv[1]);
+appendFileSync(statePath + "${COMMAND_LOG_SUFFIX}", JSON.stringify({ command, args, cwd: process.cwd(), identity: process.env.GH_TOKEN === "${WRITER_INSTALLATION_TOKEN}" ? "writer" : "human", credentialNames: ${JSON.stringify(CREDENTIAL_NAMES)}.filter(name => process.env[name]) }) + "\\n");
 if (command === "git") {
   const remoteIndex = args.indexOf("https://github.com/acme/service.git");
   if (state.localDefaultBranchFetch && args.includes("fetch") && remoteIndex !== -1 && args.includes("main")) {
@@ -512,4 +558,38 @@ else if (args[0] === "extension" && args[1] === "list") process.stdout.write(JSO
 else if (args[0] === "secret" && args[1] === "list") process.stdout.write(JSON.stringify(state.secrets || []));
 else if (args[0] === "variable" && args[1] === "list") process.stdout.write(JSON.stringify(state.variables));
 else { process.stderr.write("Unexpected external command in local setup test\\n"); process.exit(2); }
+`;
+
+/**
+ * Fake Git. Calls the fixture intercepts (fetch, clone, push) go to the Node stub, which can
+ * refuse or redirect them; every other call is logged and handed to the real Git without
+ * starting a Node process.
+ */
+const gitStub = `#!/usr/bin/env bash
+for argument in "$@"; do
+  case "$argument" in
+    fetch|clone|push) exec "\${0%/*}/${GIT_INTERCEPT_COMMAND}" "$@" ;;
+  esac
+done
+escape() {
+  REPLY=\${1//\\\\/\\\\\\\\}
+  REPLY=\${REPLY//\\"/\\\\\\"}
+  REPLY=\${REPLY//$'\\n'/\\\\n}
+  REPLY=\${REPLY//$'\\t'/\\\\t}
+  REPLY=\${REPLY//$'\\r'/\\\\r}
+}
+quoted=""
+for argument in "$@"; do
+  escape "$argument"
+  quoted="$quoted\${quoted:+,}\\"$REPLY\\""
+done
+identity=human
+[ "$GH_TOKEN" = "${WRITER_INSTALLATION_TOKEN}" ] && identity=writer
+credentials=""
+for name in ${CREDENTIAL_NAMES.join(" ")}; do
+  [ -n "\${!name}" ] && credentials="$credentials\${credentials:+,}\\"$name\\""
+done
+escape "$(pwd -P)"
+printf '{"command":"git","args":[%s],"cwd":"%s","identity":"%s","credentialNames":[%s]}\\n' "$quoted" "$REPLY" "$identity" "$credentials" >> "$GRAIT_SETUP_FIXTURE_STATE${COMMAND_LOG_SUFFIX}"
+exec "$GRAIT_FIXTURE_REAL_GIT" "$@"
 `;

@@ -2,36 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createRelease } from "../scripts/lib/release.mjs";
 import { repositoryRules } from "../scripts/lib/bootstrap.mjs";
-
-const canonicalRuleset = {
-  id: 1,
-  name: "Release tag protections",
-  source: "org/repo",
-  source_type: "Repository",
-  target: "tag",
-  enforcement: "active",
-  conditions: { ref_name: { include: ["refs/tags/v*"], exclude: [] } },
-  rules: [{ type: "creation" }, { type: "update" }, { type: "deletion" }],
-};
-
-function releaseFixture({ exists = false, tagType = "commit", tagSha = "verified", ruleset } = {}) {
-  const calls = [];
-  const rule = ruleset === undefined ? canonicalRuleset : ruleset;
-  const api = {
-    list: async () => (rule ? [{ id: rule.id, name: rule.name, source: rule.source }] : []),
-    request: async (path, options) => {
-      calls.push({ path, options });
-      if (path.endsWith("/rulesets/1")) return rule;
-      if (path.endsWith("/git/refs")) {
-        if (exists) throw Object.assign(new Error("Reference already exists"), { status: 422 });
-        return {};
-      }
-      if (path.includes("/git/ref/tags/")) return { object: { type: tagType, sha: tagSha } };
-      return {};
-    },
-  };
-  return { api, calls };
-}
+import { canonicalRuleset, releaseFixture } from "./helpers/security.mjs";
 
 test("an existing release tag is rejected without changing it or publishing a release", async () => {
   const { api, calls } = releaseFixture({ exists: true });

@@ -1,16 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { setupFixture, bootstrapArguments } from "./helpers/setup-fixture.mjs";
-
-const mutation = (call) => call.method !== "GET" && call.path !== "graphql";
-const graphMutation = (call) => call.path === "graphql" && /^\s*mutation\b/.test(call.body.query);
-
-async function fixture(t, overrides) {
-  const value = await setupFixture(overrides);
-  t.after(() => value.close());
-  return value;
-}
+import { bootstrapArguments } from "./helpers/setup-fixture.mjs";
+import { mutation, graphMutation, fixture } from "./helpers/setup.mjs";
 
 test("setup is available as the opinionated npm entry point", async () => {
   const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url)));

@@ -1,48 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as tdd from "../scripts/lib/tdd.mjs";
+import { head, baseline, acceptanceDigest, config, handoff, evidence } from "./helpers/tdd.mjs";
 
-const head = "a".repeat(40);
-const baseline = "b".repeat(40);
-const acceptanceDigest = "c".repeat(64);
-function config() {
-  return {
-    allowedWritePaths: ["tests/**", "src/**", "assets/**"],
-    protectedPaths: [".github/", "src/security-policy.json"],
-    tdd: {
-      testPatterns: ["tests/**", "**/test_*.py", "**/*.spec.py"],
-      implementationPaths: ["src/application/**", "assets/**"],
-      profiles: {
-        tester: { model: "test-model", reasoning: "high" },
-        implementer: { model: "code-model", reasoning: "medium" },
-      },
-    },
-  };
-}
-function handoff(overrides = {}) {
-  return tdd.createHandoff({
-    issue: 12,
-    branch: "agent/issue-12",
-    head,
-    baseline,
-    acceptanceDigest,
-    ...overrides,
-  });
-}
-function evidence(overrides = {}) {
-  return {
-    issue: 12,
-    acceptanceDigest,
-    head,
-    baseline,
-    phase: "red",
-    baselinePassed: true,
-    infrastructureErrors: [],
-    passed: ["existing behavior"],
-    failed: [{ id: "acceptance behavior", kind: "assertion" }],
-    ...overrides,
-  };
-}
 const expected = {
   issue: 12,
   acceptanceDigest,
