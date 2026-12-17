@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { generateHarnessFiles } from "../scripts/lib/harnesses.mjs";
 
 const repositoryRoot = fileURLToPath(new URL("..", import.meta.url));
 const cliFormModule = new URL("../scripts/lib/cli-form.mjs", import.meta.url);
@@ -12,6 +13,7 @@ const exceptionMarker = "<!-- cli-form: exception -->";
 const checkFixturePath = "docs/cli-form-fixture.md";
 const sharedDirectories = ["docs", "automation"];
 const sharedRootFiles = ["AGENTS.md", "CONTRIBUTING.md"];
+const roleDefinitionPattern = /^\.(?:claude|codex|github)\/agents\//;
 const npmCommand = /npm run (?:orchestrator|github)\b/;
 const credentialedNpmCommand =
   /npm run (?:github -- (?:push|pr)|orchestrator -- (?:claim|ready|ready-pr|review|resume-review|sync|verify|handoff|next|worker|worktree|start))(?![\w-])/;
@@ -315,9 +317,10 @@ test("entry point guidance limits npm run to trying out branch code without cred
  * Runs the repository check in a disposable copy that contains one extra document.
  * @param {import("node:test").TestContext} t - Test context used for cleanup.
  * @param {string[]} lines - Lines of the added document.
+ * @param {string} [path] - Repository-relative path of the added document.
  * @returns {Promise<import("node:child_process").SpawnSyncReturns<string>>} Check result.
  */
-async function runCheckWithDocument(t, lines) {
+async function runCheckWithDocument(t, lines, path = checkFixturePath) {
   const copy = await mkdtemp(join(tmpdir(), "grait-cli-form-check-"));
   t.after(() => rm(copy, { recursive: true, force: true }));
   await cp(repositoryRoot, copy, {
@@ -328,7 +331,7 @@ async function runCheckWithDocument(t, lines) {
     },
   });
   await symlink(join(repositoryRoot, "node_modules"), join(copy, "node_modules"), "dir");
-  await writeFiles(copy, { [checkFixturePath]: lines });
+  await writeFiles(copy, { [path]: lines });
   return spawnSync(process.execPath, ["scripts/check.mjs"], {
     cwd: copy,
     encoding: "utf8",
@@ -356,4 +359,80 @@ test("npm run check fails on an unmarked npm run command in a file with no grait
   ]);
   assert.notEqual(result.status, 0);
   assert.ok(result.stderr.includes(`${checkFixturePath}:3`));
+});
+
+/**
+ * Generates the native role definitions from the repository's shared sources.
+ * @returns {Promise<Array<[string, string]>>} Role definition paths and contents.
+ */
+async function generateRoleDefinitions() {
+  const definitions = [...(await generateHarnessFiles(repositoryRoot))].filter(([path]) =>
+    roleDefinitionPattern.test(path),
+  );
+  assert.ok(definitions.length, "the generator must produce role definitions");
+  return definitions;
+}
+
+test("generated role definitions have no unmarked npm run orchestrator or github command", async () => {
+  const { findCliFormMixes } = await loadCliForm();
+  const definitions = await generateRoleDefinitions();
+  assert.deepEqual(
+    findCliFormMixes(definitions.map(([path, text]) => ({ path, text }))).map(
+      ({ path, line }) => `${path}:${line}`,
+    ),
+    [],
+  );
+});
+
+test("generated role definitions direct roles to the installed grait CLI", async () => {
+  const definitions = await generateRoleDefinitions();
+  assert.deepEqual(
+    definitions
+      .filter(([, text]) => !/installed `?grait`? CLI|\bgrait (?:orchestrator|github)\b/.test(text))
+      .map(([path]) => path),
+    [],
+  );
+});
+
+test("the repository check scans generated role definitions of every harness", async (t) => {
+  const { checkRepositoryCliForms } = await loadCliForm();
+  const root = await mkdtemp(join(tmpdir(), "grait-cli-form-roles-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFiles(root, {
+    ".claude/agents/grait-example.md": ["# Example", "Use npm run github for GitHub publishing."],
+    ".codex/agents/grait-example.toml": [
+      'name = "grait-example"',
+      'description = "Example"',
+      'developer_instructions = "Use npm run orchestrator for queue policy."',
+    ],
+    ".github/agents/grait-example.agent.md": [
+      "# Example",
+      "",
+      "",
+      "Use npm run orchestrator for queue policy.",
+    ],
+    ".claude/agents/grait-clean.md": ["Use `grait orchestrator status`."],
+  });
+  const findings = await checkRepositoryCliForms(root);
+  assert.deepEqual(locations(findings), [
+    { path: ".claude/agents/grait-example.md", line: 2, form: "npm" },
+    { path: ".codex/agents/grait-example.toml", line: 3, form: "npm" },
+    { path: ".github/agents/grait-example.agent.md", line: 4, form: "npm" },
+  ]);
+  for (const { path, line, message } of findings) assert.ok(message.includes(`${path}:${line}`));
+});
+
+test("npm run check fails on an unmarked npm run command in a Codex role definition", async (t) => {
+  const path = ".codex/agents/grait-cli-form-fixture.toml";
+  const result = await runCheckWithDocument(
+    t,
+    [
+      'name = "grait-cli-form-fixture"',
+      'description = "Fixture"',
+      'developer_instructions = "Publish with npm run github -- push --issue 456."',
+    ],
+    path,
+  );
+  assert.notEqual(result.status, 0);
+  assert.ok(result.stderr.includes(`${path}:3`));
 });
