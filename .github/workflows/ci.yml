@@ -41,6 +41,8 @@ jobs:
           - run: npm run format:check
           - run: npm run lint:md
           - run: npm test
+      - run: npm run test:coverage
+        if: github.event_name == 'pull_request'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
         if: github.repository == 'rodush/grait' && github.event_name == 'push' && github.ref == 'refs/heads/main'
