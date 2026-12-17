@@ -18,6 +18,7 @@ import {
   returnToTester,
 } from "./lib/tdd.mjs";
 import { gateCliFreshness, missingGreenMessage } from "./lib/freshness.mjs";
+import { readReplyRequest } from "./lib/thread-reply.mjs";
 import { reviewGit } from "./lib/review-recovery.mjs";
 import { assertApplicationRunner, selectTestFiles, verifyCommits } from "./lib/verification.mjs";
 import {
@@ -74,6 +75,8 @@ export async function orchestratorMain() {
       [CLI_OPTIONS.ISSUE]: { type: "string" },
       [CLI_OPTIONS.PR]: { type: "string" },
       [CLI_OPTIONS.FILE]: { type: "string" },
+      [CLI_OPTIONS.COMMENT]: { type: "string" },
+      [CLI_OPTIONS.BODY_FILE]: { type: "string" },
       [ORCHESTRATOR_OPTIONS.ROLE]: { type: "string" },
       [ORCHESTRATOR_OPTIONS.PHASE]: { type: "string" },
       [ORCHESTRATOR_OPTIONS.EXPECTED]: { type: "string" },
@@ -86,7 +89,7 @@ export async function orchestratorMain() {
   const task = positionals[0] || ORCHESTRATOR_COMMANDS.START;
   if (values[CLI_OPTIONS.HELP]) {
     console.log(
-      "Local GRAIT orchestrator\n\nstart                         Launch the native subscription-backed harness\nready --issue N --file JSON    Accept current triage against native blockers\nrescope --issue N --file JSON  Accept changed scope for an In Progress claim\nclaim --issue N                Reserve one of five Project story slots\nworktree --issue N             Prepare/reuse the claimed issue branch\nworker --issue N --role test|implement|fix  Launch a native session at that worktree\nverify --issue N --phase red|green [--expected FILE]  Verify committed snapshots and hand off\nhandoff --issue N --reason TEXT   Return test ownership for a correction\nnext --issue N --pr N [--ci]   Start a review-driven fix or recover from required CI failure\nready-pr --pr N                Mark the exact Green head ready for review\nresume-review --pr N [--release-assignment ID]  Refresh stale Green and reserve a review\nreview --pr N --file JSON      Publish exact-head review using the reviewer App\nsync --pr N                   Update Project status; Done requires a merged PR\nstatus                        Show the Project queue\n\nUse one orchestrator host per Project. See docs/operations.md.",
+      "Local GRAIT orchestrator\n\nstart                         Launch the native subscription-backed harness\nready --issue N --file JSON    Accept current triage against native blockers\nrescope --issue N --file JSON  Accept changed scope for an In Progress claim\nclaim --issue N                Reserve one of five Project story slots\nworktree --issue N             Prepare/reuse the claimed issue branch\nworker --issue N --role test|implement|fix  Launch a native session at that worktree\nverify --issue N --phase red|green [--expected FILE]  Verify committed snapshots and hand off\nhandoff --issue N --reason TEXT   Return test ownership for a correction\nnext --issue N --pr N [--ci]   Start a review-driven fix or recover from required CI failure\nready-pr --pr N                Mark the exact Green head ready for review\nresume-review --pr N [--release-assignment ID]  Refresh stale Green and reserve a review\nreview --pr N --file JSON      Publish exact-head review using the reviewer App\nreply --pr N --comment ID --body-file PATH  Reply in a PR review thread using the reviewer App\nsync --pr N                   Update Project status; Done requires a merged PR\nstatus                        Show the Project queue\n\nUse one orchestrator host per Project. See docs/operations.md.",
     );
     return;
   }
@@ -128,6 +131,7 @@ export async function orchestratorMain() {
     );
     return;
   }
+  const reply = task === ORCHESTRATOR_COMMANDS.REPLY ? await readReplyRequest(values) : undefined;
   const number = Number(values[CLI_OPTIONS.ISSUE] || values[CLI_OPTIONS.PR]);
   if (
     task !== ORCHESTRATOR_COMMANDS.STATUS &&
@@ -156,14 +160,16 @@ export async function orchestratorMain() {
       : undefined;
   const context = await localContext({
     trustedConfig: task === ORCHESTRATOR_COMMANDS.RESUME_REVIEW || review?.assignment !== undefined,
-    reviewer: task === ORCHESTRATOR_COMMANDS.REVIEW,
+    reviewer: task === ORCHESTRATOR_COMMANDS.REVIEW || Boolean(reply),
     setupReview: values[ORCHESTRATOR_OPTIONS.SETUP_REVIEW],
   });
   let launch;
   try {
     const orchestrator = new LocalOrchestrator(context);
     let result;
-    if (task === ORCHESTRATOR_COMMANDS.STATUS) {
+    if (reply) {
+      result = await orchestrator.reply(reply, { reviewer: true });
+    } else if (task === ORCHESTRATOR_COMMANDS.STATUS) {
       const recoveries = await orchestrator.reviewRecoveries();
       result = context.project.items.map((item) => {
         const repository = item.content?.repository?.nameWithOwner;
