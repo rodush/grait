@@ -61,7 +61,11 @@ async function sourceRemote(t) {
   await mkdir(remote);
   git(remote, "init", "--initial-branch=main");
   configure(remote);
-  const release = await commitFile(remote, "package.json", manifest(version));
+  const release = await commitFile(
+    remote,
+    "package.json",
+    manifest(version, { graitMinCliVersion: version }),
+  );
   git(remote, "switch", "--quiet", "-c", "branch-build");
   const branchBuild = await commitFile(remote, "docs/branch.md", "branch work\n");
   git(remote, "switch", "--quiet", "main");
@@ -346,6 +350,177 @@ test("an installation pin still decides for a packaged CLI whose revision the de
       ({ message }) => /install-global/.test(message) && !/npm install --global/.test(message),
       commandName,
     );
+});
+
+const minimum = "5.2.0";
+const belowMinimum = "5.1.9";
+const betweenVersion = "5.3.0";
+const raisedMinimum = "5.5.0";
+const raisedVersion = "5.5.1";
+const minimumField = /graitMinCliVersion/;
+
+/** Merges a manifest change into the remote default branch and returns the new tip. */
+function mergeManifest(f, mainVersion, extra) {
+  return commitFile(f.remote, "package.json", manifest(mainVersion, extra));
+}
+
+async function remoteWithMinimum(t, graitMinCliVersion = minimum) {
+  const f = await sourceRemote(t);
+  f.tip = await mergeManifest(f, version, { graitMinCliVersion });
+  return f;
+}
+
+test("a packaged CLI at the minimum passes for every command while main's version is newer", async (t) => {
+  const f = await remoteWithMinimum(t);
+  await assertPasses(
+    await packaged(t, f, cloneTarget(f), { revision: f.release, runningVersion: minimum }),
+  );
+});
+
+test("a packaged CLI between the minimum and main's version passes for every command", async (t) => {
+  const f = await remoteWithMinimum(t);
+  await assertPasses(
+    await packaged(t, f, cloneTarget(f), { revision: f.release, runningVersion: betweenVersion }),
+  );
+});
+
+test("a version bump on main that leaves the minimum unchanged keeps the previous release passing", async (t) => {
+  const f = await remoteWithMinimum(t);
+  const previous = f.tip;
+  await mergeManifest(f, raisedVersion, { graitMinCliVersion: minimum });
+  await assertPasses(await packaged(t, f, cloneTarget(f), { revision: previous }));
+});
+
+test("a packaged CLI between the minimum and main's version passes in a shallow checkout", async (t) => {
+  const f = await remoteWithMinimum(t);
+  const root = cloneTarget(f, { shallow: true });
+  await assertPasses(
+    await packaged(t, f, root, { revision: f.release, runningVersion: betweenVersion }),
+  );
+});
+
+test("a packaged CLI between the minimum and main's version stays refused when its revision is not in main's history", async (t) => {
+  const f = await remoteWithMinimum(t);
+  const run = await packaged(t, f, cloneTarget(f), {
+    revision: f.branchBuild,
+    runningVersion: betweenVersion,
+  });
+  await assertRefused(run);
+  await assertWarns(run);
+});
+
+test("a packaged CLI between the minimum and main's version stays refused without a source revision", async (t) => {
+  const f = await remoteWithMinimum(t);
+  const run = await packaged(t, f, cloneTarget(f), { runningVersion: betweenVersion });
+  await assertRefused(run);
+  await assertWarns(run);
+});
+
+test("the refusal below the minimum names the minimum and its update command", async (t) => {
+  const f = await remoteWithMinimum(t);
+  const { gate } = await packaged(t, f, cloneTarget(f), {
+    revision: f.release,
+    runningVersion: belowMinimum,
+  });
+  for (const commandName of stateChanging)
+    await assert.rejects(
+      () => gate(commandName),
+      ({ message }) => {
+        assert.match(message, /Refusing grait/);
+        assertUpdateCommand(message, minimum);
+        assert.ok(
+          !message.includes(`@rodush/grait@${version}`),
+          "main's version is not the remedy",
+        );
+        return true;
+      },
+      commandName,
+    );
+});
+
+test("the read-only warning below the minimum names the minimum and its update command", async (t) => {
+  const f = await remoteWithMinimum(t);
+  const { gate, warnings } = await packaged(t, f, cloneTarget(f), {
+    revision: f.release,
+    runningVersion: belowMinimum,
+  });
+  for (const commandName of readOnly) {
+    warnings.length = 0;
+    await gate(commandName);
+    assertUpdateCommand(warnings.join("\n"), minimum);
+  }
+});
+
+async function assertMinimumRejected(t, f, extra) {
+  await mergeManifest(f, version, extra);
+  const { gate, warnings } = await packaged(t, f, cloneTarget(f), { revision: f.release });
+  for (const commandName of stateChanging)
+    await assert.rejects(() => gate(commandName), minimumField, commandName);
+  for (const commandName of readOnly) {
+    warnings.length = 0;
+    await assert.doesNotReject(() => gate(commandName), commandName);
+    assert.match(warnings.join("\n"), minimumField, commandName);
+  }
+}
+
+test("a missing minimum on main refuses state-changing commands and warns for read-only ones", async (t) => {
+  await assertMinimumRejected(t, await sourceRemote(t), {});
+});
+
+for (const [label, value] of [
+  ["a two-part version", "5.2"],
+  ["a v-prefixed version", "v5.2.0"],
+  ["a prerelease", "5.2.0-rc.1"],
+  ["a range", ">=5.2.0"],
+  ["an empty string", ""],
+  ["a number", 5],
+  ["null", null],
+])
+  test(`a malformed minimum on main (${label}) refuses state-changing commands and warns for read-only ones`, async (t) => {
+    await assertMinimumRejected(t, await sourceRemote(t), { graitMinCliVersion: value });
+  });
+
+test("a minimum above main's version refuses state-changing commands and warns for read-only ones", async (t) => {
+  await assertMinimumRejected(t, await sourceRemote(t), { graitMinCliVersion: raisedMinimum });
+});
+
+test("the refusal after a merge raises the minimum names the minimum, its npm command and the registry-free install", async (t) => {
+  const f = await sourceRemote(t);
+  await mergeManifest(f, raisedVersion, { graitMinCliVersion: raisedMinimum });
+  const { gate } = await packaged(t, f, cloneTarget(f), { revision: f.release });
+  for (const commandName of stateChanging)
+    await assert.rejects(
+      () => gate(commandName),
+      ({ message }) => {
+        assertUpdateCommand(message, raisedMinimum);
+        for (const step of [
+          /npm ci/,
+          /npm run bundle/,
+          /node scripts\/pack-package\.mjs --revision=\S+ --output=\S+/,
+          /npm install --global --ignore-scripts (?!@rodush)\S+/,
+        ])
+          assert.match(message, step);
+        return true;
+      },
+      commandName,
+    );
+});
+
+test("a packaged CLI built from the tip that raised the minimum passes before that version is published", async (t) => {
+  const f = await sourceRemote(t);
+  const tip = await mergeManifest(f, raisedVersion, { graitMinCliVersion: raisedMinimum });
+  await assertPasses(
+    await packaged(t, f, cloneTarget(f), { revision: tip, runningVersion: raisedVersion }),
+  );
+});
+
+test("an installation pin does not depend on the minimum declared on main", async (t) => {
+  const f = await sourceRemote(t);
+  await mergeManifest(f, raisedVersion, {});
+  const root = cloneTarget(f);
+  await mkdir(join(root, ".grait"));
+  await writeFile(join(root, ".grait/installation.json"), JSON.stringify({ version }));
+  await assertPasses(await packaged(t, f, root, { revision: f.release }));
 });
 
 test("source scripts whose revision the default branch contains but that lack its tip stay refused", async (t) => {

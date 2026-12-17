@@ -57,6 +57,11 @@ async function setVersion(directory, version) {
   });
 }
 
+const setMinimum = (directory, minimum) =>
+  editJson(join(directory, "package.json"), (value) => {
+    value.graitMinCliVersion = minimum;
+  });
+
 async function bump(directory) {
   const { version } = JSON.parse(await readFile(join(directory, "package.json"), "utf8"));
   const [major] = version.split(".").map(Number);
@@ -123,6 +128,15 @@ const changes = {
     ])
       await editJson(join(directory, file), rename);
   },
+  async missingMinimum(directory) {
+    await setMinimum(directory, undefined);
+  },
+  async malformedMinimum(directory) {
+    await setMinimum(directory, "0.1");
+  },
+  async minimumAboveVersion(directory) {
+    await setMinimum(directory, "9999.0.0");
+  },
   async docs(directory) {
     await mkdir(join(directory, "docs/project"), { recursive: true });
     await writeFile(join(directory, "docs/project/release-gate-note.md"), "# Note\n\nA chore.\n");
@@ -172,6 +186,8 @@ async function fixture(
   const { version } = JSON.parse(await readFile(join(remote, "package.json"), "utf8"));
   const major = Number(version.split(".")[0]);
   await setVersion(remote, "0.0.1");
+  // A minimum below every version these histories use, so only the cases that edit it vary it.
+  await setMinimum(remote, "0.0.1");
   commitAll(remote, "Previous release");
   await setVersion(remote, version);
   commitAll(remote, "Current release");
@@ -263,6 +279,11 @@ function assertStillGated({ status, output }) {
     /\bbump|controllerRepository|package name|@rodush\/grait/i,
     "the failure comes from the release gate",
   );
+}
+
+function assertMinimumRequired({ status, output }) {
+  assert.notEqual(status, 0, "npm run check fails for an unusable minimum CLI version");
+  assert.match(output, /graitMinCliVersion/, "the failure names the field");
 }
 
 function assertPassed({ status, output }) {
@@ -382,6 +403,26 @@ const cases = [
       branch: "main",
       shallow: true,
     },
+    assertPassed,
+  ],
+  [
+    "fails when the candidate has no minimum CLI version",
+    { candidate: ["missingMinimum"], bumped: true },
+    assertMinimumRequired,
+  ],
+  [
+    "fails when the candidate's minimum CLI version is malformed",
+    { candidate: ["malformedMinimum"], bumped: true },
+    assertMinimumRequired,
+  ],
+  [
+    "fails when the candidate's minimum CLI version is above its package version",
+    { candidate: ["minimumAboveVersion"], bumped: true },
+    assertMinimumRequired,
+  ],
+  [
+    "does not require a minimum CLI version outside rodush/grait",
+    { candidate: ["missingMinimum"], repository: adopterRepository },
     assertPassed,
   ],
   [
