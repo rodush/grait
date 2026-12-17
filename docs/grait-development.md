@@ -71,8 +71,6 @@ The installed `grait` passes the [freshness gate](operations.md) in this reposit
 
 There is no opt-out. Behavior changes are usually minor bumps, and behavior-preserving changes such as refactors are at least a patch. Docs-only chores that change none of the above pass without a bump. A version that differs from the one on `main` must be higher in numeric major.minor.patch, so a lower version or a prerelease of the current version fails. The check applies to `rodush/grait`, identified by `GITHUB_REPOSITORY` in Actions and by the `origin` remote locally; without either, by `controllerRepository` and the package name. The check needs network access to `rodush/grait` or to an `origin` with the full `main` history.
 
-The check compares against `main` when it runs. If two open PRs bump to the same version, both can pass, and the second to merge ships changes under an already released version. Before merging a PR, update it from `main` when another release has merged since its checks ran; if `main` has taken its version, choose the next one.
-
 The primary contributor chooses the version and explains the bump in the PR’s **Package release** section. When a PR contains several changes, choose the bump for the most significant change.
 
 | Bump  | When to use it                                                                                                                                                                              |
