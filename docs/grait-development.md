@@ -43,7 +43,16 @@ npm install --global --ignore-scripts @rodush/grait@$GRAIT_VERSION
 grait --version
 ```
 
-If `grait` is refused as stale, run the same commands again to update it; see the [freshness gate](operations.md#resume-review-after-a-push). If npm does not have that version yet, wait for its publication to finish or use [GitHub Packages](installation.md#install-from-github-packages).
+A newer version on `main` alone does not require an update: the installed `grait` keeps working until `main` raises its [minimum compatible CLI version](#when-to-raise-the-minimum-compatible-cli-version). If `grait` is refused as stale, run the install command from the refusal, or the commands above to install `main`'s version; see the [freshness gate](operations.md#resume-review-after-a-push).
+
+If npm does not have the version yet, use [GitHub Packages](installation.md#install-from-github-packages) or build `main` locally. In a clean checkout of `rodush/grait` at the `main` tip:
+
+```sh
+npm ci
+npm run bundle
+node scripts/pack-package.mjs --revision=$(git rev-parse HEAD) --output=dist/grait.tgz
+npm install --global --ignore-scripts ./dist/grait.tgz
+```
 
 ### Trying out branch code
 
@@ -94,7 +103,7 @@ The package allows the built CLI and license. npm also adds the manifest and REA
 
 Release a new package version in the same PR whenever a change affects the shipped CLI, its public behavior, or the artifacts it installs. Check which templates and policies the bundle ships or uses to generate installed files. Source-only work, such as tests or development guidance that leaves the distribution and installed artifacts unchanged, uses **No release needed** with a reason.
 
-The installed `grait` passes the [freshness gate](operations.md) in this repository while its version matches `main`, so the same version must mean the same GRAIT behavior. `npm run check`, which both required CI checks run, enforces this. It fetches `main` without credentials, finds the commit where `main` first had the candidate's package version, and fails when any of the following differs from that commit:
+The [freshness gate](operations.md) accepts a released `grait` in this repository by its version and source revision, so the same version must mean the same GRAIT behavior. `npm run check`, which both required CI checks run, enforces this. It also fails when `graitMinCliVersion` in `package.json` is missing, is not a plain `X.Y.Z` string, or is higher than the candidate's package version, because merging that would lock out every packaged CLI. It fetches `main` without credentials, finds the commit where `main` first had the candidate's package version, and fails when any of the following differs from that commit:
 
 - the built `dist/cli.mjs`, or the locked version of a package compiled into it
 - `automation/policy/shared.md`
@@ -124,6 +133,15 @@ npm pack --dry-run --ignore-scripts
 ```
 
 Check that the two manifests and the executable report the chosen version. Review the packed file list and include the manifest changes in the PR. The existing publication workflow publishes the new version after a maintainer merges and validation passes on `main`.
+
+### When to raise the minimum compatible CLI version
+
+`graitMinCliVersion` in `package.json` is the oldest packaged `grait` that may run workflow commands in `rodush/grait`. Choosing it is separate from choosing the SemVer bump. For each change, answer: can an older CLI safely keep working in this repository after this merges? Triage records the answer, the PR template asks for it, and the reviewer checks it against the diff.
+
+- Raise the minimum when the answer is no, for example for a ledger format change, a new or fixed safety gate, or a changed state transition. Set it to the version released by the same PR. A patch that fixes a gate can require it.
+- Leave it unchanged when an older CLI still does the right thing, including for most new commands, docs, and skill wording. If the change touches the ledger, gates, or state transitions, explain in the PR why that is safe.
+
+A raised minimum takes effect on merge, with no grace period, and npm publishes that version only after validation passes on `main`. During this publication window, contributors build and install `main` with the [registry-free commands](#install-or-update-grait), which the refusal also prints. CLIs up to 0.13.1 predate the field and still require `main`'s package version.
 
 ### Publish the prebuilt package to GitHub Packages
 

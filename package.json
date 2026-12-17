@@ -1,7 +1,8 @@
 {
   "name": "@rodush/grait",
-  "version": "0.13.1",
+  "version": "0.14.0",
   "graitDistribution": "ci-tarball-v1",
+  "graitMinCliVersion": "0.14.0",
   "license": "MIT",
   "repository": {
     "type": "git",
