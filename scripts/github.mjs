@@ -8,6 +8,7 @@ import { command, withoutCredentials } from "./lib/setup-process.mjs";
 import { conventionalTitle } from "./lib/policy.mjs";
 import { gateCliFreshness } from "./lib/freshness.mjs";
 import { assertRoleChanges } from "./lib/tdd.mjs";
+import { readReplyRequest } from "./lib/thread-reply.mjs";
 import {
   CLI_COMMANDS,
   CLI_OPTIONS,
@@ -23,7 +24,6 @@ import { repositoryCloneUrl } from "./lib/naming.mjs";
 const GITHUB_OPTIONS = Object.freeze({
   DRAFT: "draft",
   TITLE: "title",
-  BODY_FILE: "body-file",
 });
 
 /**
@@ -50,31 +50,40 @@ export async function githubMain() {
       [GITHUB_OPTIONS.DRAFT]: { type: "boolean" },
       [CLI_OPTIONS.ISSUE]: { type: "string" },
       [CLI_OPTIONS.PR]: { type: "string" },
+      [CLI_OPTIONS.COMMENT]: { type: "string" },
       [GITHUB_OPTIONS.TITLE]: { type: "string" },
-      [GITHUB_OPTIONS.BODY_FILE]: { type: "string" },
+      [CLI_OPTIONS.BODY_FILE]: { type: "string" },
     },
   });
   const task = positionals[0];
   if (values[CLI_OPTIONS.HELP]) {
     console.log(
-      "Publish claimed issue branches and PRs:\n  grait github push --issue N\n  grait github pr --issue N --title 'feat: ...' --body-file PATH [--draft]\n  grait github checks --pr N\nThe writer App publishes PRs and ordinary pushes. GRAIT source workflow pushes require independent Green and a workflow-capable GH_TOKEN.\nPRs are normal by default and require independent Green for the exact head or an accepted triage TDD exemption. Use --draft only when the user explicitly requests work in progress or early feedback.\nReview waits for required CI on the exact PR head. Reviews use grait orchestrator review. Merge and release are human-only.",
+      "Publish claimed issue branches and PRs:\n  grait github push --issue N\n  grait github pr --issue N --title 'feat: ...' --body-file PATH [--draft]\n  grait github checks --pr N\n  grait github reply --pr N --comment ID --body-file PATH\nThe writer App publishes PRs and ordinary pushes. GRAIT source workflow pushes require independent Green and a workflow-capable GH_TOKEN.\nPRs are normal by default and require independent Green for the exact head or an accepted triage TDD exemption. Use --draft only when the user explicitly requests work in progress or early feedback.\nReview waits for required CI on the exact PR head. Reviews use grait orchestrator review. Merge and release are human-only.",
     );
     return;
   }
-  const target =
-    task === GITHUB_COMMANDS.CHECKS ? values[CLI_OPTIONS.PR] : values[CLI_OPTIONS.ISSUE];
+  const reply = task === GITHUB_COMMANDS.REPLY ? await readReplyRequest(values) : undefined;
+  const target = reply
+    ? String(reply.pr)
+    : task === GITHUB_COMMANDS.CHECKS
+      ? values[CLI_OPTIONS.PR]
+      : values[CLI_OPTIONS.ISSUE];
   if (
     !Object.values(GITHUB_COMMANDS).includes(task) ||
     !/^[1-9]\d*$/.test(target || "") ||
     !Number.isSafeInteger(Number(target))
   )
-    throw new Error("Choose push or pr with --issue N, or checks with --pr N; use --help");
+    throw new Error("Choose push or pr with --issue N, or checks or reply with --pr N; use --help");
   await gateCliFreshness(`${CLI_COMMANDS.GITHUB} ${task}`, { git: command });
   const context = await localContext();
   try {
     const orchestrator = new LocalOrchestrator(context);
     if (task === GITHUB_COMMANDS.CHECKS) {
       console.log(JSON.stringify(await orchestrator.checks(Number(target)), null, 2));
+      return;
+    }
+    if (reply) {
+      console.log(JSON.stringify(await orchestrator.reply(reply), null, 2));
       return;
     }
     const claim = await orchestrator.claim(Number(target));
@@ -129,11 +138,11 @@ export async function githubMain() {
       );
       console.log(`Pushed ${branch} using ${sourceWorkflowPush ? "GH_TOKEN" : "the writer App"}.`);
     } else {
-      if (!conventionalTitle(values[GITHUB_OPTIONS.TITLE]) || !values[GITHUB_OPTIONS.BODY_FILE])
+      if (!conventionalTitle(values[GITHUB_OPTIONS.TITLE]) || !values[CLI_OPTIONS.BODY_FILE])
         throw new Error(
           "Provide a Conventional Commit --title and --body-file with validation evidence",
         );
-      const body = await readFile(values[GITHUB_OPTIONS.BODY_FILE], "utf8");
+      const body = await readFile(values[CLI_OPTIONS.BODY_FILE], "utf8");
       const remote = await context.api.request(`repos/${context.repo}/git/ref/heads/${branch}`);
       if (remote.object?.sha !== head)
         throw new Error("Push this exact commit before opening its PR");

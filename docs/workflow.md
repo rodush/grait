@@ -12,7 +12,7 @@ One designated host/repository coordinates each Project. All claims go through `
 
 The orchestrator resumes existing claims, prioritizes pending reviews and fixes, and selects eligible Ready stories while both Project and worker capacity are available. For each new claim, it counts each In Progress story and each Review reservation once across the Project. It reads current review evidence for Review stories, including stories from other repositories.
 
-A Review story frees its slot when its linked pull request has an effective approval from at least one human or agent on the current head and no effective request for changes. The latest decisive review by each reviewer on that head counts. A dismissal clears the reviewer's decision, and comments and pending reviews leave decisions in place. A push requires fresh decisions on the new head. Review stories awaiting approval, with effective requests for changes, or with evidence the orchestrator cannot verify each occupy one slot and stay in Review. Unresolved inline threads with an effective approval still need resolution before merge.
+A Review story frees its slot when its linked pull request has an effective approval from at least one human or agent on the current head and no effective request for changes. The latest decisive review by each reviewer on that head counts. A dismissal clears the reviewer's decision, and comments and pending reviews leave decisions in place. A push requires fresh decisions on the new head. Review stories awaiting approval, with effective requests for changes, or with evidence the orchestrator cannot verify each occupy one slot and stay in Review. Open inline threads stay open under an effective approval, and the human operator resolves them before merge.
 
 Existing claims and Review fixes remain resumable at capacity. Redesign can use the story's existing Review reservation when it moves to In Progress.
 
@@ -29,6 +29,8 @@ Local Red and Green verify the focused acceptance scope. Publish the exact Green
 When a claimed Review PR advances past its recorded Green or review, [resume the review](operations.md#resume-review-after-a-push) on the current head. Recovery keeps the existing claim, counts the reviewer against the worker pool, and preserves earlier TDD and review evidence. A candidate with changed tests or unverified scope needs reconciliation before automatic review.
 
 The local reviewer evaluates the exact PR head without executing contributor code in its credentialed session. It returns stable finding IDs, severity, evidence, actionable corrections, and a formal APPROVE, REQUEST_CHANGES, or COMMENT decision. The deterministic publisher uses the separate reviewer App, verifies GitHub's recorded review, and updates the writer's `Agent review` status for that exact SHA.
+
+Fix and verification replies go in the original threads through `grait github reply` and `grait orchestrator reply`. Agents only reply; the human operator resolves review threads.
 
 Incremental fixes stay Review. A rethink needs an In Progress slot before redesign; wait in Review when capacity is unavailable. Each testable fix repeats tester → independent Red → implementer → independent Green. Fixes follow the same repository write scope as initial implementation. Fork authors apply their own branch changes; no automatic pushes to arbitrary contributor forks.
 

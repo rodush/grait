@@ -32,12 +32,15 @@ import {
   ORCHESTRATOR_COMMANDS,
   REVIEW_STATES,
   REVIEW_VERDICT_STATES,
+  ROLES,
   SETUP_DIRECTORIES,
   STATUS_CHECKS,
   TDD_STAGES,
   WRITE_PERMISSIONS,
 } from "./constants.mjs";
 import { issueBranch, issueDirectory, worktreesDirectory } from "./naming.mjs";
+
+const HTTP_NOT_FOUND = 404;
 
 /**
  * Normalizes GitHub labels to an array of names.
@@ -1843,6 +1846,65 @@ export class LocalOrchestrator {
       });
     }
     return decision;
+  }
+
+  /**
+   * Loads an inline review comment and requires it to belong to the pull request.
+   * @param {number} number Pull request number.
+   * @param {number} id REST ID of the review comment.
+   * @returns {Promise<object>} The review comment.
+   * @throws {Error} If the comment does not exist or belongs to another pull request.
+   */
+  async reviewComment(number, id) {
+    const comment = await this.api
+      .request(`repos/${this.repo}/pulls/comments/${id}`)
+      .catch((error) => {
+        if (error.status !== HTTP_NOT_FOUND) throw error;
+        throw new Error(`Review comment ${id} does not exist in ${this.repo}`);
+      });
+    const owner = comment.pull_request_url?.match(/\/pulls\/(\d+)$/);
+    if (Number(owner?.[1]) !== number)
+      throw new Error(`Review comment ${id} belongs to another PR, not PR #${number}`);
+    return comment;
+  }
+
+  /**
+   * Posts a reply in an inline review thread of a claimed pull request. The reply is the only write.
+   * @param {{pr: number, comment: number, body: string}} request PR number, ID of any comment in the thread, and reply text.
+   * @param {{reviewer: boolean=}} [options] Publish as the reviewer App instead of the writer App.
+   * @returns {Promise<{id: number, url: string, author: string}>} The reply GitHub recorded.
+   * @throws {Error} If the PR, claim, pause state, or comment does not permit a reply.
+   */
+  async reply({ pr: number, comment, body }, { reviewer = false } = {}) {
+    const publisher = reviewer ? this.reviewerApi : this.api;
+    if (!publisher) throw new Error("Reviewer publishing identity is required");
+    const pr = await this.api.request(`repos/${this.repo}/pulls/${number}`);
+    await this.admit(pr);
+    if (pr.state !== GITHUB_STATES.OPEN) throw new Error(`PR #${number} is not open`);
+    const issues = closingIssues(pr);
+    if (issues.length !== 1)
+      throw new Error(`PR #${number} must have exactly one closing issue with a recorded claim`);
+    const [issue] = issues;
+    this.checkState((await this.ledger.load(number)).state);
+    // Checked first because claim() reserves unclaimed Ready work.
+    if (!(await this.ledger.load(issue)).state.claim)
+      throw new Error(`Issue #${issue} has no recorded claim`);
+    const claim = await this.claim(issue);
+    if (pr.head?.ref !== claim.branch || !sameLogin(pr.head.repo?.full_name, this.repo))
+      throw new Error(
+        `PR #${number} head must be the claimed branch ${claim.branch} in repository ${this.repo}`,
+      );
+    let root = await this.reviewComment(number, comment);
+    if (root.in_reply_to_id) root = await this.reviewComment(number, root.in_reply_to_id);
+    const published = await publisher.request(
+      `repos/${this.repo}/pulls/${number}/comments/${root.id}/replies`,
+      { method: "POST", body: { body } },
+    );
+    if (published.user?.id !== (reviewer ? this.reviewerId : this.writerId))
+      throw new Error(
+        `Reply ${published.id} (${published.html_url}) was posted, but its recorded author ${published.user?.login} is not the expected ${reviewer ? ROLES.REVIEWER : ROLES.WRITER} App bot user`,
+      );
+    return { id: published.id, url: published.html_url, author: published.user.login };
   }
 
   /**

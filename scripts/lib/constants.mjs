@@ -273,6 +273,8 @@ export const CLI_OPTIONS = Object.freeze({
   ISSUE: "issue",
   PR: "pr",
   FILE: "file",
+  BODY_FILE: "body-file",
+  COMMENT: "comment",
   REPO: "repo",
   MAINTAINERS: "maintainers",
   APPLY: "apply",
@@ -359,6 +361,7 @@ export const ORCHESTRATOR_COMMANDS = Object.freeze({
   READY_PR: "ready-pr",
   RESUME_REVIEW: "resume-review",
   REVIEW: "review",
+  REPLY: "reply",
   SYNC: "sync",
   STATUS: "status",
 });
@@ -368,6 +371,7 @@ export const GITHUB_COMMANDS = Object.freeze({
   PUSH: "push",
   PR: "pr",
   CHECKS: "checks",
+  REPLY: "reply",
 });
 
 /** Marker that identifies the automation state comment on an issue. */

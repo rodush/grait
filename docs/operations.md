@@ -60,7 +60,7 @@ grait orchestrator claim --issue 123
 grait orchestrator worktree --issue 123
 ```
 
-The orchestrator counts In Progress stories and Review reservations before each new claim. It can claim eligible Ready work when fewer than five story slots are occupied and can dispatch it when a worker is available. A current-head approval with no effective request for changes frees the story slot, even while inline threads await resolution before merge. Pending, rejected, and unverifiable Review stories each occupy one slot. See the [workflow rules](workflow.md#claiming-and-delivery) for how reviews count. Existing claims and Review fixes remain resumable.
+The orchestrator counts In Progress stories and Review reservations before each new claim. It can claim eligible Ready work when fewer than five story slots are occupied and can dispatch it when a worker is available. A current-head approval with no effective request for changes frees the story slot, even while inline threads are still open. Pending, rejected, and unverifiable Review stories each occupy one slot. See the [workflow rules](workflow.md#claiming-and-delivery) for how reviews count. Existing claims and Review fixes remain resumable.
 
 The command reserves In Progress before work. Repeated accepted claims return the same issue branch. The command checks current scope, dependencies, and the combined five-story cap. Inaccessible active items count against capacity. Budget one `maxConcurrentWorkers` slot for each active reviewer, with one active reviewer per story. The worktree command prints the assigned absolute path and head. Give that path, acceptance digest, committed SHA, scope, and next owner to each specialist.
 
@@ -153,7 +153,7 @@ For a TDD claim, the command reruns the accepted Red and candidate snapshots and
 
 GitHub's **Update branch** button, or any other push to a reviewed PR, advances the head past its completed Green. The next `review` or `next` refuses with the recorded Green and points to `grait orchestrator resume-review --pr N`; `next` checks the remote PR head, so the issue worktree can still be at Green. There is no `resume-review` hint while a tester or implementer handoff is unfinished, when the head equals the recorded head, or when the recorded Green is not an ancestor of the current head. When the PR head still equals the recorded Green and only the issue worktree has newer commits, `next` reports them as unpublished.
 
-Run the coordinator from current code on an up-to-date default branch. State-changing commands (`orchestrator ready`, `rescope`, `claim`, `worktree`, `worker`, `verify`, `handoff`, `next`, `resume-review`, `review`, `ready-pr`, `sync`, and `github push` and `pr`) refuse an outdated or unidentifiable CLI before reading workflow settings or calling GitHub. The read-only `orchestrator status` and `github checks` warn and continue. Versions are compared numerically, and the requirement depends on the checkout:
+Run the coordinator from current code on an up-to-date default branch. State-changing commands (`orchestrator ready`, `rescope`, `claim`, `worktree`, `worker`, `verify`, `handoff`, `next`, `resume-review`, `review`, `reply`, `ready-pr`, `sync`, and `github push`, `pr`, and `reply`) refuse an outdated or unidentifiable CLI before reading workflow settings or calling GitHub. The read-only `orchestrator status` and `github checks` warn and continue. Versions are compared numerically, and the requirement depends on the checkout:
 
 - With a `.grait/installation.json` pin, the running version must be at least the pinned version and, at that version, the running revision must equal the pinned revision. The refusal prints the `npm exec ... -- grait install-global` command for the pinned release or historical Git commit.
 - Source scripts from a checkout with a `rodush/grait` `origin` (unless the target's `workflow.config.json` names another `controllerRepository`) compare with the remote `main` `package.json` and tip. At the same version, a `HEAD` that equals or contains the tip is current, including a story branch ahead of `main`. In a shallow checkout, such as CI's, when the ancestry cannot be proven locally, the gate deepens the checkout with a credential-free `git fetch --unshallow` from the source repository URL and checks again. Only this same-version check deepens history; a newer or older version is decided without it. If the deepening fetch fails, state-changing commands refuse, and read-only commands warn that freshness could not be verified and continue.
@@ -179,7 +179,7 @@ grait orchestrator resume-review --pr 456 --release-assignment ASSIGNMENT_ID
 
 If the head advances during review, the old report cannot approve the new head. Stop the old specialist, reconcile its reservation, and use the new head. Existing review rounds and the lifetime limit carry forward.
 
-### Follow-up conversation and resolution
+### Follow-up conversation
 
 Use the [decision handoff protocol](worktrees.md#record-decisions-before-handoff) to carry material decisions from parent chat and role conversations into the linked GitHub issue or PR. Include links to that record in the next assignment.
 
@@ -190,7 +190,16 @@ gh pr view 456 --repo OWNER/REPOSITORY --json reviews,comments
 gh api --paginate repos/OWNER/REPOSITORY/pulls/456/comments
 ```
 
-Use the PR UI or GitHub's GraphQL review-thread API to inspect thread resolution state; the REST comments list alone does not show whether a thread is resolved. Keep corrections and verification in the original threads, with stable finding IDs, fix commits, and test evidence. Publish fix replies through the configured writer identity. After the independent reviewer verifies the current head, record that verification and mark the agent's thread Resolved using an authorized reviewer session in the PR UI/API. Leave human objections for their author or a maintainer to resolve. Never treat a push or an outdated diff as resolution, delete earlier findings, or claim a thread is resolved when the remote state remains open. If the current publishing tool cannot perform a reply or resolution, leave that action pending for an authorized session and report it explicitly; do not borrow another identity or broaden publishing permissions.
+Keep corrections and verification in the original threads, with stable finding IDs, fix commits, and test evidence. Agents only reply; the human operator resolves all review threads, and no GRAIT command resolves or unresolves one. Never treat a push or an outdated diff as verification, or delete earlier findings.
+
+Post fix replies and answers to maintainer comments as the writer App, and verification replies as the reviewer App:
+
+```sh
+grait github reply --pr 456 --comment 789 --body-file /tmp/reply.md
+grait orchestrator reply --pr 456 --comment 789 --body-file /tmp/reply.md
+```
+
+`--comment` is the numeric REST ID of any comment in the inline thread; the reply is posted to the thread's root comment. Both commands require an open, admitted PR from the claimed branch that closes exactly one claimed issue, with current triage, an In Progress or Review status, and no pause or needs-human state. They need no Green evidence or issue-branch checkout, and a reviewer reply records no review round or formal decision. The output reports the reply ID, its URL, and the recorded author. If GitHub records an author other than the expected App, the command fails after the reply was posted; inspect the thread before retrying. Comments in the general PR conversation are not thread replies.
 
 Submit a **Request changes** review on GitHub against the current PR head to authorize an incremental fix, including after an agent approval. The review must still be effective when the orchestrator reads it. A comment alone provides no fix authorization. The issue stays in Review.
 
