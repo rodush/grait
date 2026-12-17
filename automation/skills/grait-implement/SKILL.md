@@ -11,10 +11,6 @@ Use the assignment as your starting context in a fresh session. Read the relevan
 
 Implement the acceptance criteria within allowed production paths. Tester and implementer share the SAME issue worktree and branch sequentially; never branch from default during handoff or write concurrently. Return committed changes, changed paths, and actual validation evidence. Publish only through the configured writer identity. Humans merge and release.
 
-## Older CLI compatibility
-
-In `rodush/grait` only, choose the SemVer bump as usual and, separately, raise `graitMinCliVersion` in package.json when an older CLI cannot safely keep working after the change. Start from the answer recorded by triage and check it against your diff. State the answer in the PR; for a ledger, gate or state-transition change that keeps the minimum, explain why that is safe. See docs/grait-development.md (When to raise the minimum compatible CLI version).
-
 ## Completion and publication
 
 Complete the accepted scope, relevant documentation, and required validation before handing off delivery. Publish a normal PR by default through the writer identity after independent Green for the exact head or an accepted reasoned triage TDD exemption. Use `--draft` only when the user explicitly requests work in progress or early feedback; a draft does not replace completing the task. After completing a requested draft and its validation, have the orchestrator promote it with `grait orchestrator ready-pr --pr N`. Report any blocker that prevents completion rather than silently publishing unfinished work. Humans approve and merge; agents never merge or release.

@@ -136,10 +136,17 @@ Check that the two manifests and the executable report the chosen version. Revie
 
 ### When to raise the minimum compatible CLI version
 
-`graitMinCliVersion` in `package.json` is the oldest packaged `grait` that may run workflow commands in `rodush/grait`. Choosing it is separate from choosing the SemVer bump. For each change, answer: can an older CLI safely keep working in this repository after this merges? Triage records the answer, the PR template asks for it, and the reviewer checks it against the diff.
+`graitMinCliVersion` in `package.json` is the oldest packaged `grait` that may run workflow commands in `rodush/grait`. Choosing it is separate from choosing the SemVer bump. For each change, answer: can an older CLI safely keep working in this repository after this merges?
 
 - Raise the minimum when the answer is no, for example for a ledger format change, a new or fixed safety gate, or a changed state transition. Set it to the version released by the same PR. A patch that fixes a gate can require it.
 - Leave it unchanged when an older CLI still does the right thing, including for most new commands, docs, and skill wording. If the change touches the ledger, gates, or state transitions, explain in the PR why that is safe.
+
+For work in `rodush/grait`, these rules supplement the project-agnostic role instructions:
+
+- Triage records the answer and its reason on the issue.
+- The implementer chooses the SemVer bump as usual and, separately, raises the minimum when the answer is no. Check triage's answer against the diff and state the result in the PR, as the PR template asks.
+- The reviewer checks the answer against the diff. A ledger, gate, or state-transition change that neither raises the minimum nor explains why that is safe is a finding.
+- The fixer rechecks the answer when a fix touches the ledger, gates, or state transitions.
 
 A raised minimum takes effect on merge, with no grace period, and npm publishes that version only after validation passes on `main`. During this publication window, contributors build and install `main` with the [registry-free commands](#install-or-update-grait), which the refusal also prints. CLIs up to 0.13.1 predate the field and still require `main`'s package version.
 
