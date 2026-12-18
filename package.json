@@ -1,6 +1,6 @@
 {
   "name": "@rodush/grait",
-  "version": "0.16.0",
+  "version": "0.16.1",
   "graitDistribution": "ci-tarball-v1",
   "graitMinCliVersion": "0.14.0",
   "license": "MIT",

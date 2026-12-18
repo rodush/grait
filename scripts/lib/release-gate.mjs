@@ -254,6 +254,18 @@ async function isSourceRepository(root, origin) {
 }
 
 /**
+ * Rejects a candidate minimum compatible CLI version that is numerically lower than the one on
+ * the default branch. A default branch without a minimum has nothing to lower.
+ * @param {string} candidate - Valid minimum declared by the candidate.
+ * @param {*} current - Minimum declared on the default branch.
+ * @returns {string|null} Failure message, or null when the minimum is not lowered.
+ */
+function minimumLoweredFailure(candidate, current) {
+  if (typeof current !== "string" || compareVersions(candidate, current) !== -1) return null;
+  return `${MIN_CLI_VERSION_FIELD} ${candidate} is lower than ${current} on ${SOURCE_DEFAULT_BRANCH}. The minimum compatible CLI version must never be lowered; set ${MIN_CLI_VERSION_FIELD} in ${MANIFEST_FILE} to ${current} or higher; see docs/grait-development.md`;
+}
+
+/**
  * Checks that a candidate GRAIT source checkout bumps its package version whenever its CLI
  * bundle or shipped agent instructions differ from the release of that version, and that it
  * declares a valid minimum compatible CLI version no higher than its own version. Also checks
@@ -291,6 +303,11 @@ export async function releaseGateFailures(root) {
       return [
         `Package version ${manifest.version} is not higher than ${current} on ${SOURCE_DEFAULT_BRANCH}. Bump the package version above ${current} in ${MANIFEST_FILE} and ${LOCKFILE}; see docs/grait-development.md`,
       ];
+    const loweredMinimum = minimumLoweredFailure(
+      manifest[MIN_CLI_VERSION_FIELD],
+      JSON.parse(tip.stdout)[MIN_CLI_VERSION_FIELD],
+    );
+    if (loweredMinimum) return [loweredMinimum];
     const mainChangelog = await git(["show", `${FETCHED_REF}:${CHANGELOG_FILE}`], {
       cwd: repository,
       allowFailure: true,
