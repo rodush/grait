@@ -281,6 +281,6 @@ export async function runHarnessSwitch({ args, cwd, version }) {
  */
 function blockedError(blockers) {
   return new Error(
-    `Cannot switch the harness while a live worker, reviewer, or orchestrator session holds a reservation: ${blockers.join("; ")}. Finish or release it, then retry. --plan stays available.`,
+    `Cannot switch the harness while a live worker or reviewer session holds a reservation: ${blockers.join("; ")}. Finish or release it, then retry. --plan stays available.`,
   );
 }
