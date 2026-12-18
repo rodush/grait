@@ -201,6 +201,8 @@ export async function createReleaseGateFixture(
     branch = "candidate",
     origin,
     actionsRepository,
+    mainMinimum,
+    candidateMinimum,
   },
 ) {
   const directory = await mkdtemp(join(tmpdir(), "grait-release-gate-"));
@@ -221,12 +223,18 @@ export async function createReleaseGateFixture(
   if (bumped) await incrementMajorVersion(remote);
   if (candidateVersion) await setVersion(remote, candidateVersion(major, version));
   if (bumped || candidateVersion) await addChangelogEntry(remote);
+  if (candidateMinimum !== undefined) await setMinimumCliVersion(remote, candidateMinimum);
   commitAll(remote, "Candidate");
   runGitCommand(remote, "switch", "--quiet", "main");
   const mainTip = mainVersion?.(major, version) ?? version;
   if (mainVersion) {
     await setVersion(remote, mainTip);
     commitAll(remote, "Next release");
+  }
+  // `null` removes the minimum from main, as before the field existed.
+  if (mainMinimum !== undefined) {
+    await setMinimumCliVersion(remote, mainMinimum ?? undefined);
+    commitAll(remote, "Change the minimum compatible CLI version");
   }
 
   const root = join(directory, "checkout");
@@ -312,6 +320,18 @@ export function assertStillGated({ status, output }) {
 export function assertMinimumRequired({ status, output }) {
   assert.notEqual(status, 0, "npm run check fails for an unusable minimum CLI version");
   assert.match(output, /graitMinCliVersion/, "the failure names the field");
+}
+
+export const minimumTenth = "0.10.0";
+
+export const minimumNinth = "0.9.0";
+
+/** A lowered minimum fails, naming the candidate's and main's values. */
+export function assertMinimumLowered({ status, output }) {
+  assert.notEqual(status, 0, "npm run check fails when the candidate lowers the minimum");
+  assert.match(output, /graitMinCliVersion/, "the failure names the field");
+  assert.ok(output.includes(minimumNinth), "the failure names the candidate's minimum");
+  assert.ok(output.includes(minimumTenth), "the failure names the minimum on main");
 }
 
 export function assertPassed({ status, output }) {
