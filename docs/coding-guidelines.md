@@ -35,7 +35,6 @@ The coordinator and unrelated sub-agents must use separate worktrees. The tester
 - Add a regression test for a reproducible bug. Keep tests deterministic, isolated, and independent of live external services unless marked as integration tests.
 - Run checks proportional to the change. Report the exact commands, results, and any missing validation.
 - Run independent checks concurrently where possible. Report each check by name and result with actionable failure excerpts and private log paths for further diagnosis.
-- Test files hold only test cases. Helper functions (fixtures, setup/teardown, builders, custom assertions) live in `tests/helpers/` and are imported; callbacks passed directly to the test runner are not helpers.
 - Do not disable checks, weaken assertions, or change expected results merely to make a pipeline pass.
 - Define coverage expectations when a stack is introduced; this template sets no arbitrary language-neutral percentage.
 
