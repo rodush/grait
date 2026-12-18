@@ -51,7 +51,7 @@ const inherited = {
   conditions: unrelated.conditions,
 };
 
-export function scenario({ phase = "stage", releaseApp = null } = {}) {
+export function createRulesetMigrationScenario({ phase = "stage", releaseApp = null } = {}) {
   const policies = structuredClone([
     branch,
     formerCreation,

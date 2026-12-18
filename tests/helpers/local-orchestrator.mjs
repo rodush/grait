@@ -37,7 +37,7 @@ async function currentDefaultBranchGit(program, args, options) {
   return command(program, args, options);
 }
 
-export function fixture({
+export function createOrchestratorFixture({
   store,
   ci,
   defaultBranch = "main",
@@ -373,7 +373,7 @@ export async function inTaskRepository(
   assert.ok(!git("rev-list", "main").split("\n").includes(head));
 
   const reservations = new Set();
-  const f = fixture({
+  const f = createOrchestratorFixture({
     defaultBranch,
     closingIssueNodes,
     store: {
@@ -513,8 +513,8 @@ const recoveryTestId = `${recoveryTestFile}::outcome satisfies the issue`;
 const recoveryFixtureFile = "tests/helpers/outcome-fixture.mjs";
 
 /** Builds real Green and candidate commits for recovery, with mocked GitHub state. */
-export async function reviewRecoveryFixture(t, update) {
-  const f = fixture({ ci: { requiredChecks: [recoveryCheck] } });
+export async function createReviewRecoveryFixture(t, update) {
+  const f = createOrchestratorFixture({ ci: { requiredChecks: [recoveryCheck] } });
   const root = await realpath(await mkdtemp(join(tmpdir(), "grait-review-recovery-")));
   t.after(() => rm(root, { recursive: true, force: true }));
   const runGit = (...args) =>

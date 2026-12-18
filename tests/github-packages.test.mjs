@@ -16,12 +16,12 @@ import {
   graitPackageRepository,
   packageManifest,
   runPublish,
-  installedCLI,
-  mockRegistry,
-  mockSource,
+  createInstalledPackage,
+  createMockRegistry,
+  createMockSource,
 } from "./helpers/github-packages.mjs";
-import { scratchDirectory } from "./helpers/files.mjs";
-import { git } from "./helpers/git.mjs";
+import { createScratchDirectory } from "./helpers/files.mjs";
+import { runGitCommand } from "./helpers/git.mjs";
 
 await ensureBuiltCLI();
 
@@ -32,7 +32,7 @@ test("package metadata targets GitHub Packages and packs only the runnable distr
   assert.equal(manifest.repository.url, `git+${graitPackageRepository.url}`);
   assert.notEqual(manifest.private, true);
   assert.match(manifest.bin?.grait ?? "", /^(?:\.\/)?dist\/cli\.mjs$/);
-  const cache = await scratchDirectory(t);
+  const cache = await createScratchDirectory(t);
   const packed = spawnSync(
     "npm",
     ["pack", "--dry-run", "--ignore-scripts", "--json", "--cache", cache],
@@ -138,12 +138,12 @@ test("a rejected publish fails visibly even after a version lookup reports absen
 });
 
 test("a registry-installed CLI verifies its version and executable at the complete published SHA", async (t) => {
-  const { cliPath, root } = await installedCLI(t, {
+  const { cliPath, root } = await createInstalledPackage(t, {
     ...packageManifest,
     graitSourceRevision: revision,
   });
-  await mockRegistry(t, { root });
-  const calls = mockSource(t);
+  await createMockRegistry(t, { root });
+  const calls = createMockSource(t);
   const provenance = await installedProvenance({
     cliPath,
     searchParents: false,
@@ -154,9 +154,12 @@ test("a registry-installed CLI verifies its version and executable at the comple
 
 test("GitHub Packages verifies a CI-built release without a tracked executable", async (t) => {
   const built = { ...packageManifest, graitDistribution: "ci-tarball-v1" };
-  const { cliPath, root } = await installedCLI(t, { ...built, graitSourceRevision: revision });
-  await mockRegistry(t, { root, releaseManifest: built });
-  mockSource(t, { manifest: built, executable: null });
+  const { cliPath, root } = await createInstalledPackage(t, {
+    ...built,
+    graitSourceRevision: revision,
+  });
+  await createMockRegistry(t, { root, releaseManifest: built });
+  createMockSource(t, { manifest: built, executable: null });
   const provenance = await installedProvenance({ cliPath, searchParents: false }).catch(
     () => undefined,
   );
@@ -181,9 +184,9 @@ test("registry provenance rejects missing metadata and upstream version or execu
     ["bundle mismatch", installed, { executable: cli + "/* changed */\n" }],
   ]) {
     await t.test(label, async (subtest) => {
-      const { cliPath, root } = await installedCLI(subtest, manifest);
-      await mockRegistry(subtest, { root });
-      mockSource(subtest, upstream);
+      const { cliPath, root } = await createInstalledPackage(subtest, manifest);
+      await createMockRegistry(subtest, { root });
+      createMockSource(subtest, upstream);
       // Either an explicit validation failure or absence prevents setup from
       // trusting the package. A returned revision would allow an invalid pin.
       const provenance = await installedProvenance({
@@ -196,12 +199,12 @@ test("registry provenance rejects missing metadata and upstream version or execu
 });
 
 test("registry provenance rejects an equivalent commit that differs from the published SHA", async (t) => {
-  const { cliPath, root } = await installedCLI(t, {
+  const { cliPath, root } = await createInstalledPackage(t, {
     ...packageManifest,
     graitSourceRevision: equivalentRevision,
   });
-  await mockRegistry(t, { root });
-  mockSource(t, { revisions: [revision, equivalentRevision] });
+  await createMockRegistry(t, { root });
+  createMockSource(t, { revisions: [revision, equivalentRevision] });
   const provenance = await installedProvenance({ cliPath, searchParents: false }).catch(
     () => undefined,
   );
@@ -213,12 +216,12 @@ test("registry provenance rejects an equivalent commit that differs from the pub
 });
 
 test("registry provenance fails if the exact canonical npm archive cannot be retrieved", async (t) => {
-  const { cliPath, root } = await installedCLI(t, {
+  const { cliPath, root } = await createInstalledPackage(t, {
     ...packageManifest,
     graitSourceRevision: revision,
   });
-  await mockRegistry(t, { root, unavailable: true });
-  mockSource(t);
+  await createMockRegistry(t, { root, unavailable: true });
+  createMockSource(t);
   const provenance = await installedProvenance({ cliPath, searchParents: false }).catch(
     () => undefined,
   );
@@ -226,7 +229,7 @@ test("registry provenance fails if the exact canonical npm archive cannot be ret
 });
 
 test("a scoped package installed directly from Git still uses its full canonical lockfile pin", async (t) => {
-  const { cliPath, root } = await installedCLI(t, packageManifest);
+  const { cliPath, root } = await createInstalledPackage(t, packageManifest);
   await writeFile(
     join(root, "package-lock.json"),
     JSON.stringify({

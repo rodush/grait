@@ -3,7 +3,7 @@ import { access } from "node:fs/promises";
 
 const moduleUrl = new URL("../../src/project-policy.mjs", import.meta.url);
 
-export async function generator() {
+export async function loadPolicyGenerator() {
   const present = await access(moduleUrl).then(
     () => true,
     () => false,
@@ -14,7 +14,7 @@ export async function generator() {
   return module.generateProjectArtifacts;
 }
 
-export function asObject(artifacts) {
+export function convertArtifactsToObject(artifacts) {
   return artifacts instanceof Map ? Object.fromEntries(artifacts) : artifacts;
 }
 

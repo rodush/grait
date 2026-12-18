@@ -11,25 +11,25 @@ import {
   stateChanging,
   readOnly,
   initRepository,
-  localRemote,
-  branchFixture,
+  createLocalRemoteRunner,
+  createBranchFixture,
   runCli,
-  adopter,
+  createAdopterFixture,
   sourceRemoteUrl,
   copiedGate,
   assertUngated,
   sourceVersion,
   sourceManifest,
-  sourceCheckout,
-  shallowSourceClone,
+  createSourceCheckout,
+  createShallowSourceClone,
   isDeepeningFetch,
   assertCredentialFreeFetches,
   printedWarnings,
   packagedGate,
   nextRefusal,
 } from "./helpers/cli-freshness.mjs";
-import { git, commitFile } from "./helpers/git.mjs";
-import { scratchDirectory } from "./helpers/files.mjs";
+import { runGitCommand, commitFile } from "./helpers/git.mjs";
+import { createScratchDirectory } from "./helpers/files.mjs";
 
 const revisionA = "a".repeat(40);
 const revisionB = "b".repeat(40);
@@ -141,7 +141,7 @@ test("read-only commands warn about a stale CLI and continue", () => {
 });
 
 test("the installation pin is read from .grait/installation.json", async (t) => {
-  const root = await scratchDirectory(t);
+  const root = await createScratchDirectory(t);
   assert.equal(await freshness.readInstallationPin(root), null);
   await mkdir(join(root, ".grait"));
   await writeFile(
@@ -157,7 +157,7 @@ test("the installation pin is read from .grait/installation.json", async (t) => 
 });
 
 test("the trusted default-branch CLI is read from the remote without credentials", async (t) => {
-  const directory = await scratchDirectory(t);
+  const directory = await createScratchDirectory(t);
   const remote = join(directory, "remote");
   const root = join(directory, "checkout");
   await mkdir(remote);
@@ -174,19 +174,19 @@ test("the trusted default-branch CLI is read from the remote without credentials
     root,
     repo,
     defaultBranch: "main",
-    git: localRemote(root, remote),
+    git: createLocalRemoteRunner(root, remote),
   });
   assert.equal(required.version, "0.12.0");
   assert.equal(required.revision, tip);
 });
 
 test("a matching local default branch passes the freshness check", async (t) => {
-  const f = await branchFixture(t);
+  const f = await createBranchFixture(t);
   await assert.doesNotReject(f.check());
 });
 
 test("a local default branch behind the remote is refused with both SHAs and the update command", async (t) => {
-  const f = await branchFixture(t);
+  const f = await createBranchFixture(t);
   const ahead = await commitFile(f.remote, "docs.md", "new\n");
   await assert.rejects(f.check, (error) => {
     assert.ok(error.message.includes(f.base), "local SHA");
@@ -197,7 +197,7 @@ test("a local default branch behind the remote is refused with both SHAs and the
 });
 
 test("a diverged local default branch is refused with both SHAs", async (t) => {
-  const f = await branchFixture(t);
+  const f = await createBranchFixture(t);
   const remoteTip = await commitFile(f.remote, "remote.md", "remote\n");
   const localTip = await commitFile(f.root, "local.md", "local\n");
   await assert.rejects(f.check, (error) => {
@@ -208,10 +208,10 @@ test("a diverged local default branch is refused with both SHAs", async (t) => {
 });
 
 test("stale-Green guidance names resume-review only when the recorded head is an ancestor", async (t) => {
-  const f = await branchFixture(t);
+  const f = await createBranchFixture(t);
   const recordedHead = await commitFile(f.root, "green.md", "green\n");
   const head = await commitFile(f.root, "later.md", "later\n");
-  const run = localRemote(f.root, f.remote);
+  const run = createLocalRemoteRunner(f.root, f.remote);
   const advanced = await freshness.missingGreenMessage({
     root: f.root,
     git: run,
@@ -222,7 +222,7 @@ test("stale-Green guidance names resume-review only when the recorded head is an
   assert.ok(advanced.includes("grait orchestrator resume-review --pr 115"));
   assert.ok(advanced.includes(recordedHead));
 
-  git(f.root, "switch", "--quiet", "-c", "rewritten", f.base);
+  runGitCommand(f.root, "switch", "--quiet", "-c", "rewritten", f.base);
   const rewritten = await commitFile(f.root, "other.md", "other\n");
   for (const unrelated of [recordedHead, undefined, "c".repeat(40)]) {
     const message = await freshness.missingGreenMessage({
@@ -238,7 +238,7 @@ test("stale-Green guidance names resume-review only when the recorded head is an
 });
 
 test("state-changing CLI commands refuse an outdated CLI before reading configuration or calling GitHub", async (t) => {
-  const root = await adopter(t, { version: "99.0.0", revision: revisionB });
+  const root = await createAdopterFixture(t, { version: "99.0.0", revision: revisionB });
   for (const [script, args] of [
     ["orchestrator.mjs", ["claim", "--issue", "1"]],
     ["orchestrator.mjs", ["sync", "--pr", "1"]],
@@ -255,7 +255,7 @@ test("state-changing CLI commands refuse an outdated CLI before reading configur
 });
 
 test("read-only CLI commands warn about an outdated CLI and continue", async (t) => {
-  const root = await adopter(t, { version: "99.0.0", revision: revisionB });
+  const root = await createAdopterFixture(t, { version: "99.0.0", revision: revisionB });
   for (const [script, args] of [
     ["orchestrator.mjs", ["status"]],
     ["github.mjs", ["checks", "--pr", "1"]],
@@ -268,7 +268,7 @@ test("read-only CLI commands warn about an outdated CLI and continue", async (t)
 });
 
 test("a current installation pin lets state-changing commands continue", async (t) => {
-  const root = await adopter(t, { version: "0.0.1" });
+  const root = await createAdopterFixture(t, { version: "0.0.1" });
   const result = runCli("orchestrator.mjs", ["claim", "--issue", "1"], root);
   assert.match(result.stderr, /workflow\.config\.json/);
   assert.doesNotMatch(result.stderr, /0\.0\.1/);
@@ -329,8 +329,8 @@ test("an unknown running revision does not excuse an older version or a known re
 const storyCommands = ["github push", "github pr", "orchestrator next", "orchestrator review"];
 
 test("a same-version story branch ahead of the source default branch passes the freshness gate", async (t) => {
-  const f = await sourceCheckout(t);
-  git(f.root, "switch", "--quiet", "-c", "agent/issue-7");
+  const f = await createSourceCheckout(t);
+  runGitCommand(f.root, "switch", "--quiet", "-c", "agent/issue-7");
   await commitFile(f.root, "docs/story.md", "story work\n");
   await commitFile(f.root, "docs/more.md", "more story work\n");
   for (const commandName of storyCommands)
@@ -338,23 +338,23 @@ test("a same-version story branch ahead of the source default branch passes the 
 });
 
 test("a same-version story branch containing a merged source default-branch tip passes the freshness gate", async (t) => {
-  const f = await sourceCheckout(t);
-  git(f.root, "switch", "--quiet", "-c", "agent/issue-7");
+  const f = await createSourceCheckout(t);
+  runGitCommand(f.root, "switch", "--quiet", "-c", "agent/issue-7");
   await commitFile(f.root, "docs/story.md", "story work\n");
   await commitFile(f.remote, "docs/main.md", "main moved\n");
-  git(f.root, "fetch", "--quiet", f.remote, "main");
-  git(f.root, "merge", "--quiet", "--no-edit", "FETCH_HEAD");
+  runGitCommand(f.root, "fetch", "--quiet", f.remote, "main");
+  runGitCommand(f.root, "merge", "--quiet", "--no-edit", "FETCH_HEAD");
   for (const commandName of storyCommands)
     await assert.doesNotReject(() => f.gate(commandName), commandName);
 });
 
 test("a source checkout equal to the default-branch tip passes the freshness gate", async (t) => {
-  const f = await sourceCheckout(t);
+  const f = await createSourceCheckout(t);
   await assert.doesNotReject(() => f.gate("github push"));
 });
 
 test("a same-version source checkout behind the default-branch tip stays refused", async (t) => {
-  const f = await sourceCheckout(t);
+  const f = await createSourceCheckout(t);
   const tip = await commitFile(f.remote, "docs/main.md", "main moved\n");
   for (const commandName of storyCommands)
     await assert.rejects(
@@ -365,8 +365,8 @@ test("a same-version source checkout behind the default-branch tip stays refused
 });
 
 test("a same-version story branch lacking the source default-branch tip stays refused", async (t) => {
-  const f = await sourceCheckout(t);
-  git(f.root, "switch", "--quiet", "-c", "agent/issue-7");
+  const f = await createSourceCheckout(t);
+  runGitCommand(f.root, "switch", "--quiet", "-c", "agent/issue-7");
   await commitFile(f.root, "docs/story.md", "story work\n");
   const tip = await commitFile(f.remote, "docs/main.md", "main moved\n");
   for (const commandName of storyCommands)
@@ -380,8 +380,8 @@ test("a same-version story branch lacking the source default-branch tip stays re
 const issueWorktreeCommands = [...storyCommands, "orchestrator verify", "orchestrator handoff"];
 
 test("the refusal for a story branch lacking the source default-branch tip names an up-to-date checkout's CLI and no merge into the branch", async (t) => {
-  const f = await sourceCheckout(t);
-  git(f.root, "switch", "--quiet", "-c", "agent/issue-7");
+  const f = await createSourceCheckout(t);
+  runGitCommand(f.root, "switch", "--quiet", "-c", "agent/issue-7");
   const head = await commitFile(f.root, "docs/story.md", "story work\n");
   const tip = await commitFile(f.remote, "docs/main.md", "main moved\n");
   for (const commandName of issueWorktreeCommands) {
@@ -403,17 +403,17 @@ test("the refusal for a story branch lacking the source default-branch tip names
       commandName,
     );
   }
-  assert.equal(git(f.root, "rev-parse", "HEAD"), head);
+  assert.equal(runGitCommand(f.root, "rev-parse", "HEAD"), head);
 });
 
 test("an up-to-date checkout's CLI passes the freshness gate from a story worktree lacking the tip and leaves its head unchanged", async (t) => {
-  const f = await sourceCheckout(t);
+  const f = await createSourceCheckout(t);
   const story = join(dirname(f.root), "story");
-  git(f.root, "worktree", "add", "--quiet", "-b", "agent/issue-7", story);
+  runGitCommand(f.root, "worktree", "add", "--quiet", "-b", "agent/issue-7", story);
   const head = await commitFile(story, "docs/story.md", "story work\n");
   const tip = await commitFile(f.remote, "docs/main.md", "main moved\n");
-  git(f.root, "pull", "--quiet", "--ff-only", f.remote, "main");
-  assert.equal(git(f.root, "rev-parse", "HEAD"), tip);
+  runGitCommand(f.root, "pull", "--quiet", "--ff-only", f.remote, "main");
+  assert.equal(runGitCommand(f.root, "rev-parse", "HEAD"), tip);
   const run = (program, args, options) =>
     command(
       program,
@@ -428,27 +428,27 @@ test("an up-to-date checkout's CLI passes the freshness gate from a story worktr
       () => gateCliFreshness(commandName, { root: story, git: run }),
       commandName,
     );
-  assert.equal(git(story, "rev-parse", "HEAD"), head);
+  assert.equal(runGitCommand(story, "rev-parse", "HEAD"), head);
 });
 
 test("a same-version PR merge commit containing the source default-branch tip passes the freshness gate in a shallow clone", async (t) => {
-  const f = await shallowSourceClone(t, "merge");
+  const f = await createShallowSourceClone(t, "merge");
   for (const commandName of [...issueWorktreeCommands, "orchestrator worker"])
     await assert.doesNotReject(() => f.gate(commandName), commandName);
-  assert.equal(git(f.root, "rev-parse", "HEAD"), f.head);
+  assert.equal(runGitCommand(f.root, "rev-parse", "HEAD"), f.head);
   assertCredentialFreeFetches(f.calls);
 });
 
 test("a same-version story commit descending from the source default-branch tip passes the freshness gate in a shallow clone", async (t) => {
-  const f = await shallowSourceClone(t, "descendant");
+  const f = await createShallowSourceClone(t, "descendant");
   for (const commandName of [...issueWorktreeCommands, "orchestrator worker"])
     await assert.doesNotReject(() => f.gate(commandName), commandName);
-  assert.equal(git(f.root, "rev-parse", "HEAD"), f.head);
+  assert.equal(runGitCommand(f.root, "rev-parse", "HEAD"), f.head);
   assertCredentialFreeFetches(f.calls);
 });
 
 test("a same-version story commit lacking the source default-branch tip stays refused in a shallow clone", async (t) => {
-  const f = await shallowSourceClone(t, "lacking");
+  const f = await createShallowSourceClone(t, "lacking");
   for (const commandName of [...issueWorktreeCommands, "orchestrator worker"])
     await assert.rejects(
       () => f.gate(commandName),
@@ -459,7 +459,7 @@ test("a same-version story commit lacking the source default-branch tip stays re
       },
       commandName,
     );
-  assert.equal(git(f.root, "rev-parse", "HEAD"), f.head);
+  assert.equal(runGitCommand(f.root, "rev-parse", "HEAD"), f.head);
 });
 
 const [sourceMajor] = sourceVersion.split(".").map(Number);
@@ -467,7 +467,7 @@ const newerVersion = `${sourceMajor + 1}.0.0`;
 const olderVersion = "0.0.0";
 
 test("read-only commands warn that freshness could not be verified and continue when deepening a same-version shallow clone fails", async (t) => {
-  const f = await shallowSourceClone(t, "lacking", { failDeepening: true });
+  const f = await createShallowSourceClone(t, "lacking", { failDeepening: true });
   for (const commandName of readOnly) {
     console.error.mock.resetCalls();
     await assert.doesNotReject(() => f.gate(commandName), commandName);
@@ -477,19 +477,19 @@ test("read-only commands warn that freshness could not be verified and continue 
       `grait ${commandName} warns that CLI freshness could not be verified`,
     );
   }
-  assert.equal(git(f.root, "rev-parse", "HEAD"), f.head);
+  assert.equal(runGitCommand(f.root, "rev-parse", "HEAD"), f.head);
 });
 
 test("state-changing commands stay refused when deepening a same-version shallow clone fails", async (t) => {
-  const f = await shallowSourceClone(t, "lacking", { failDeepening: true });
+  const f = await createShallowSourceClone(t, "lacking", { failDeepening: true });
   for (const commandName of [...issueWorktreeCommands, "orchestrator worker"])
     await assert.rejects(() => f.gate(commandName), commandName);
-  assert.equal(git(f.root, "rev-parse", "HEAD"), f.head);
+  assert.equal(runGitCommand(f.root, "rev-parse", "HEAD"), f.head);
 });
 
 test("a newer-version shallow clone passes the freshness gate without deepening its history", async (t) => {
   assert.ok(newerVersion !== sourceVersion);
-  const f = await shallowSourceClone(t, "lacking", { version: newerVersion });
+  const f = await createShallowSourceClone(t, "lacking", { version: newerVersion });
   for (const commandName of [...issueWorktreeCommands, "orchestrator worker", ...readOnly])
     await assert.doesNotReject(() => f.gate(commandName), commandName);
   assert.deepEqual(
@@ -497,18 +497,21 @@ test("a newer-version shallow clone passes the freshness gate without deepening 
     [],
     "no deepening fetch for a newer CLI",
   );
-  assert.equal(git(f.root, "rev-parse", "--is-shallow-repository"), "true");
+  assert.equal(runGitCommand(f.root, "rev-parse", "--is-shallow-repository"), "true");
 });
 
 test("a newer-version shallow clone passes the freshness gate even when deepening would fail", async (t) => {
-  const f = await shallowSourceClone(t, "lacking", { version: newerVersion, failDeepening: true });
+  const f = await createShallowSourceClone(t, "lacking", {
+    version: newerVersion,
+    failDeepening: true,
+  });
   for (const commandName of [...issueWorktreeCommands, "orchestrator worker", ...readOnly])
     await assert.doesNotReject(() => f.gate(commandName), commandName);
 });
 
 test("an older-version shallow clone is refused without deepening its history", async (t) => {
   assert.ok(sourceVersion !== olderVersion, "the source version is above 0.0.0");
-  const f = await shallowSourceClone(t, "lacking", { version: olderVersion });
+  const f = await createShallowSourceClone(t, "lacking", { version: olderVersion });
   for (const commandName of [...issueWorktreeCommands, "orchestrator worker"])
     await assert.rejects(
       () => f.gate(commandName),
@@ -559,7 +562,7 @@ test("a packaged CLI stays ungated in an unrelated repository without an install
 });
 
 test("the outdated-CLI refusal for a pinned adopter names a command that install-global accepts", async (t) => {
-  const root = await adopter(t, { version: "99.0.0", revision: revisionB });
+  const root = await createAdopterFixture(t, { version: "99.0.0", revision: revisionB });
   const result = runCli("orchestrator.mjs", ["claim", "--issue", "1"], root);
   assert.notEqual(result.status, 0);
   assert.doesNotMatch(result.stderr, /install-global\s+--revision/);
@@ -578,7 +581,7 @@ for (const [name, args] of [
   ["handoff", ["--issue", "1", "--reason", "Correction"]],
 ]) {
   test(`orchestrator ${name} refuses an outdated CLI before reading configuration or calling GitHub`, async (t) => {
-    const root = await adopter(t, { version: "99.0.0", revision: revisionB });
+    const root = await createAdopterFixture(t, { version: "99.0.0", revision: revisionB });
     const result = runCli("orchestrator.mjs", [name, ...args], root);
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /99\.0\.0/);
@@ -588,7 +591,7 @@ for (const [name, args] of [
 }
 
 test("the public default-branch lookup disables credential helpers", async (t) => {
-  const directory = await scratchDirectory(t);
+  const directory = await createScratchDirectory(t);
   const remote = join(directory, "remote");
   const root = join(directory, "checkout");
   await mkdir(remote);
@@ -597,7 +600,7 @@ test("the public default-branch lookup disables credential helpers", async (t) =
   await initRepository(root);
   await commitFile(remote, "package.json", sourceManifest("0.12.0"));
   const fetches = [];
-  const run = localRemote(root, remote);
+  const run = createLocalRemoteRunner(root, remote);
   await freshness.trustedDefaultBranchCli({
     root,
     repo,
@@ -623,7 +626,7 @@ test("the public default-branch lookup disables credential helpers", async (t) =
 });
 
 test("a failed default-branch lookup names the repository and branch", async (t) => {
-  const root = await scratchDirectory(t);
+  const root = await createScratchDirectory(t);
   await initRepository(root);
   await assert.rejects(
     () =>
@@ -631,7 +634,7 @@ test("a failed default-branch lookup names the repository and branch", async (t)
         root,
         repo,
         defaultBranch: "trunk",
-        git: localRemote(root, join(root, "does-not-exist")),
+        git: createLocalRemoteRunner(root, join(root, "does-not-exist")),
       }),
     (error) => {
       assert.ok(error.message.includes(repo), "repository");
@@ -642,10 +645,10 @@ test("a failed default-branch lookup names the repository and branch", async (t)
 });
 
 test("stale-Green guidance omits resume-review when the head equals the recorded head", async (t) => {
-  const f = await branchFixture(t);
+  const f = await createBranchFixture(t);
   const message = await freshness.missingGreenMessage({
     root: f.root,
-    git: localRemote(f.root, f.remote),
+    git: createLocalRemoteRunner(f.root, f.remote),
     pr: 115,
     recordedHead: f.base,
     head: f.base,
@@ -656,8 +659,8 @@ test("stale-Green guidance omits resume-review when the head equals the recorded
 });
 
 test("the default-branch update command targets the default branch when another branch is checked out", async (t) => {
-  const f = await branchFixture(t);
-  git(f.root, "switch", "--quiet", "-c", "agent/issue-7");
+  const f = await createBranchFixture(t);
+  runGitCommand(f.root, "switch", "--quiet", "-c", "agent/issue-7");
   const ahead = await commitFile(f.remote, "docs.md", "new\n");
   await assert.rejects(f.check, (error) => {
     assert.ok(error.message.includes(f.base), "local SHA");
@@ -672,9 +675,9 @@ test("the default-branch update command targets the default branch when another 
 });
 
 test("a missing local default branch is refused with the remote SHA and a command", async (t) => {
-  const f = await branchFixture(t);
-  git(f.root, "switch", "--quiet", "-c", "agent/issue-7");
-  git(f.root, "branch", "--quiet", "-D", "main");
+  const f = await createBranchFixture(t);
+  runGitCommand(f.root, "switch", "--quiet", "-c", "agent/issue-7");
+  runGitCommand(f.root, "branch", "--quiet", "-D", "main");
   await assert.rejects(f.check, (error) => {
     assert.ok(error.message.includes(f.base), "remote SHA");
     assert.match(error.message, /\bgit (fetch|switch|checkout|branch)\b/);

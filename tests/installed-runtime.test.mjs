@@ -5,18 +5,18 @@ import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { setupFixture } from "./helpers/setup-fixture.mjs";
+import { createSetupServiceFixture } from "./helpers/setup-fixture.mjs";
 import {
   variables,
   issue,
   stateComment,
-  installation,
-  fixture,
+  createInstalledPackageDirectory,
+  createInstalledRuntimeFixture,
   reviewCurrentHead,
 } from "./helpers/installed-runtime.mjs";
 
 test("installed runtime dispatches both command help pages from an application subdirectory", async (t) => {
-  const f = await fixture(t);
+  const f = await createInstalledRuntimeFixture(t);
   for (const command of ["orchestrator", "github"]) {
     const result = await f.run([command, "--help"]);
     assert.equal(
@@ -31,7 +31,7 @@ test("installed runtime dispatches both command help pages from an application s
 });
 
 test("installed orchestrator loads target configuration and Project status through fake services", async (t) => {
-  const f = await fixture(t);
+  const f = await createInstalledRuntimeFixture(t);
   const result = await f.run(["orchestrator", "status"]);
   assert.equal(result.status, 0, "Installed status must discover the application repository root");
   const items = JSON.parse(result.output.trim());
@@ -49,7 +49,7 @@ test("installed orchestrator loads target configuration and Project status throu
 });
 
 test("installed orchestrator refuses an inactive target before remote work", async (t) => {
-  const f = await fixture(t, { active: false });
+  const f = await createInstalledRuntimeFixture(t, { active: false });
   const result = await f.run(["orchestrator", "claim", "--issue", "1"]);
   assert.notEqual(result.status, 0);
   assert.match(result.output, /not activated|activat.*host|host.*activat/i);
@@ -57,7 +57,7 @@ test("installed orchestrator refuses an inactive target before remote work", asy
 });
 
 test("installed orchestrator claims accepted Ready work using the writer identity", async (t) => {
-  const f = await fixture(t, { claimed: false });
+  const f = await createInstalledRuntimeFixture(t, { claimed: false });
   const result = await f.run(["orchestrator", "claim", "--issue", "1"]);
   assert.equal(
     result.status,
@@ -85,7 +85,7 @@ test("installed orchestrator claims accepted Ready work using the writer identit
 });
 
 test("installed publisher and reviewer preserve exact-head evidence and independent identities", async (t) => {
-  const f = await fixture(t);
+  const f = await createInstalledRuntimeFixture(t);
   const body = join(f.directory, ".git/pr-body.md");
   await writeFile(body, "Deliver accepted behavior. Validation passed.\n");
   const result = await f.run([
@@ -138,7 +138,7 @@ test("installed publisher and reviewer preserve exact-head evidence and independ
 });
 
 test("installed publisher rejects stale Green evidence before creating a PR", async (t) => {
-  const f = await fixture(t, { headState: "stale" });
+  const f = await createInstalledRuntimeFixture(t, { headState: "stale" });
   const body = join(f.directory, ".git/pr-body.md");
   await writeFile(body, "Accepted behavior.\n");
   const result = await f.run([
@@ -157,7 +157,7 @@ test("installed publisher rejects stale Green evidence before creating a PR", as
 });
 
 test("installed verifier resolves its Node adapter from the package rather than the target", async (t) => {
-  const installed = await installation(t);
+  const installed = await createInstalledPackageDirectory(t);
   const modulePath = installed.cli;
   assert.ok(
     existsSync(modulePath),
@@ -180,7 +180,7 @@ test("installed verifier resolves its Node adapter from the package rather than 
   assert.equal(probe.stdout, "");
   assert.equal(probe.stderr, "");
   const { verifyCommits } = await import(pathToFileURL(modulePath));
-  const f = await setupFixture();
+  const f = await createSetupServiceFixture();
   t.after(() => f.close());
   for (const path of ["scripts", "package.json", "package-lock.json", "node_modules"])
     await rm(join(f.directory, path), { recursive: true, force: true });
@@ -218,7 +218,7 @@ test("installed verifier resolves its Node adapter from the package rather than 
 });
 
 test("installed claim reuses ready ledger state after an App rename and rejects lookalike authors", async (t) => {
-  const f = await fixture(t, { claimed: false });
+  const f = await createInstalledRuntimeFixture(t, { claimed: false });
   await f.update({
     remoteApps: { writer: { slug: "renamed-writer" } },
     issue: { ...issue, user: { login: "renamed-writer[bot]", id: 10001, type: "Bot" } },
@@ -245,7 +245,7 @@ test("installed claim reuses ready ledger state after an App rename and rejects 
 });
 
 test("installed claim requires reconciliation for duplicate ledger comments with the same bot ID", async (t) => {
-  const f = await fixture(t, { claimed: false });
+  const f = await createInstalledRuntimeFixture(t, { claimed: false });
   await f.update({
     issueComments: [
       stateComment(f.record),
@@ -267,7 +267,7 @@ test("installed claim requires reconciliation for duplicate ledger comments with
 });
 
 test("installed review preserves existing history and accepts a renamed reviewer by bot ID", async (t) => {
-  const f = await fixture(t);
+  const f = await createInstalledRuntimeFixture(t);
   const olderHead = "d".repeat(40);
   await f.update({
     remoteApps: { writer: { slug: "renamed-writer" }, reviewer: { slug: "renamed-reviewer" } },
@@ -311,7 +311,7 @@ test("installed review preserves existing history and accepts a renamed reviewer
 });
 
 test("installed review never treats a familiar login with a different bot ID as reviewer approval", async (t) => {
-  const f = await fixture(t);
+  const f = await createInstalledRuntimeFixture(t);
   await f.update({
     publishedReviewer: { login: "grait-reviewer[bot]", id: 99999, type: "Bot" },
   });
@@ -325,7 +325,7 @@ test("installed review never treats a familiar login with a different bot ID as 
 });
 
 test("installed orchestrator authorizes complete numeric bindings without display login variables", async (t) => {
-  const f = await fixture(t);
+  const f = await createInstalledRuntimeFixture(t);
   await f.update({ variables: variables.filter(({ name }) => !name.endsWith("_LOGIN")) });
   const result = await f.run(["orchestrator", "status"]);
   assert.equal(result.status, 0);

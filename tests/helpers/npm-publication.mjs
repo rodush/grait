@@ -1,4 +1,4 @@
-import { gitWithEnvironment } from "./git.mjs";
+import { runGitCommandWithEnvironment } from "./git.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -26,14 +26,14 @@ export const revision = "d3".repeat(20);
 export const sourceManifest = JSON.parse(await readFile(join(source, "package.json"), "utf8"));
 
 /** Run a command with bounded output in a disposable test checkout. */
-export function run(cwd, env, command, args) {
+export function runCommandWithEnvironment(cwd, env, command, args) {
   const result = spawnSync(command, args, { cwd, env, encoding: "utf8", timeout: 15_000 });
   assert.ifError(result.error);
   return result;
 }
 
 /** Create a scratch repository and environment without real npm or GitHub credentials. */
-async function fixture(t) {
+async function createPublicationFixture(t) {
   const root = await mkdtemp(join(tmpdir(), "grait-public-npm-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const bin = join(root, "bin");
@@ -52,12 +52,12 @@ async function fixture(t) {
     GIT_ALLOW_PROTOCOL: "file",
     FIXTURE_LOG: join(root, "commands.jsonl"),
   };
-  gitWithEnvironment(checkout, env, "init", "-q", "-b", "main");
+  runGitCommandWithEnvironment(checkout, env, "init", "-q", "-b", "main");
   return { root, bin, checkout, env };
 }
 
 /** Read the recorded registry operations without depending on their implementation names. */
-export async function calls(env) {
+export async function readRecordedCalls(env) {
   if (!existsSync(env.FIXTURE_LOG)) return [];
   return (await readFile(env.FIXTURE_LOG, "utf8")).trim().split("\n").map(JSON.parse);
 }
@@ -127,7 +127,7 @@ if (operation === "view") {
 
 /** Make a local Git release with an explicit old and new version. */
 export async function releaseCheckout(t) {
-  const f = await fixture(t);
+  const f = await createPublicationFixture(t);
   const { bin, checkout, env } = f;
   const executable = "#!/usr/bin/env node\nconsole.log('prebuilt');\n";
   const version = "7.8.9";
@@ -148,7 +148,7 @@ export async function releaseCheckout(t) {
     writeManifest("7.8.8"),
   ]);
   const commit = (message, ...options) =>
-    gitWithEnvironment(
+    runGitCommandWithEnvironment(
       checkout,
       env,
       "-c",
@@ -161,13 +161,13 @@ export async function releaseCheckout(t) {
       "-m",
       message,
     );
-  gitWithEnvironment(checkout, env, "add", ".");
+  runGitCommandWithEnvironment(checkout, env, "add", ".");
   commit("Previous version");
   await writeManifest(version);
-  gitWithEnvironment(checkout, env, "add", "package.json");
+  runGitCommandWithEnvironment(checkout, env, "add", "package.json");
   commit("Release version");
   await symlink(join(source, "scripts"), join(checkout, "scripts"));
-  const sha = gitWithEnvironment(checkout, env, "rev-parse", "HEAD");
+  const sha = runGitCommandWithEnvironment(checkout, env, "rev-parse", "HEAD");
   Object.assign(env, {
     FIXTURE_RELEASE: version,
     GITHUB_REPOSITORY: canonicalRepository,
@@ -195,7 +195,7 @@ export function runRelease(f, job, override = {}) {
   const { checkout, env, tarball } = f;
   const githubPackages = job.permissions?.packages === "write";
   const registry = githubPackages ? githubRegistry : npmRegistry;
-  return run(
+  return runCommandWithEnvironment(
     checkout,
     {
       ...env,
@@ -226,7 +226,7 @@ globalThis.fetch = async (input) => {
 
 /** Model a clean global installation whose exact release is available only on npmjs.org. */
 export async function publicInstall(t, { ciBuild = false } = {}) {
-  const f = await fixture(t);
+  const f = await createPublicationFixture(t);
   const { bin, root, env } = f;
   const installed = join(root, "prefix", "lib", "node_modules", "@rodush", "grait");
   const archive = join(root, "registry-release");
@@ -262,7 +262,7 @@ export async function publicInstall(t, { ciBuild = false } = {}) {
     FIXTURE_SPEC: packageName + "@" + sourceManifest.version,
   });
   const preview = () =>
-    run(f.checkout, env, process.execPath, [
+    runCommandWithEnvironment(f.checkout, env, process.execPath, [
       executable,
       "init",
       "--plan",

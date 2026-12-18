@@ -21,9 +21,9 @@ const roleDefinitionPattern = /^\.(?:claude|codex|github)\/agents\//;
  * @param {string[]} lines - Document lines.
  * @returns {{path: string, text: string}} Document input.
  */
-export const documentOf = (path, lines) => ({ path, text: `${lines.join("\n")}\n` });
+export const createDocument = (path, lines) => ({ path, text: `${lines.join("\n")}\n` });
 
-export const locations = (findings) =>
+export const listFindingLocations = (findings) =>
   findings.map(({ path, line, form }) => ({ path, line, form }));
 
 /**
@@ -66,7 +66,7 @@ async function readSharedMarkdown() {
  * @param {(line: string, previous: string) => boolean} matches - Line predicate.
  * @returns {Promise<string[]>} Matching locations.
  */
-export async function sharedLocations(matches) {
+export async function listSharedMarkdownMatches(matches) {
   return (await readSharedMarkdown()).flatMap(({ path, lines }) =>
     lines.flatMap((line, index) =>
       matches(line, lines[index - 1] ?? "") ? [`${path}:${index + 1}`] : [],

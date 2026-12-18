@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { repo, rules, scenario } from "./helpers/ruleset-interaction.mjs";
+import { repo, rules, createRulesetInteractionScenario } from "./helpers/ruleset-interaction.mjs";
 
 test("completed manually verifies complete canonical rules read-only in staging and activation", async () => {
   for (const phase of ["stage", "activate"]) {
-    const f = scenario({ phase });
+    const f = createRulesetInteractionScenario({ phase });
     assert.deepEqual(await f.run(), { enforcement: phase === "stage" ? "staged" : "active" });
     assert.equal(f.questions.length, 1);
     assert.ok(f.logs.some((line) => /manually|manual/i.test(line) && /verified/i.test(line)));
@@ -15,7 +15,7 @@ test("completed manually verifies complete canonical rules read-only in staging 
 });
 
 test("packaged staging verifies manual setup while preserving a previously active delivery ruleset", async () => {
-  const f = scenario({
+  const f = createRulesetInteractionScenario({
     phase: "stage",
     mutate: (actual) => {
       actual[0].enforcement = "active";
@@ -39,7 +39,7 @@ test("packaged staging verifies manual setup while preserving a previously activ
 });
 
 test("manual verification after a partial write never performs additional rule writes", async () => {
-  const f = scenario({ failedWrite: true });
+  const f = createRulesetInteractionScenario({ failedWrite: true });
   assert.deepEqual(await f.run(), { enforcement: "active" });
   assert.equal(f.writes(), 1);
   const writeIndex = f.calls.findIndex(({ method }) => method !== "GET");
@@ -71,7 +71,7 @@ test("completed rejects incomplete or weakened rules and waits for another expli
       actual[1].bypass_actors[0].actor_id = 999;
     },
   ]) {
-    const f = scenario({ mutate, answers: ["completed", "pause"] });
+    const f = createRulesetInteractionScenario({ mutate, answers: ["completed", "pause"] });
     await assert.rejects(f.run(), (error) => error.code === "RULESET_SETUP_PENDING");
     assert.equal(f.questions.length, 2);
     assert.equal(f.writes(), 0);
@@ -84,7 +84,10 @@ test("verification errors are redacted and do not count as acknowledgement", asy
     Object.assign(new Error("synthetic-sensitive-http-body"), { status: 503 }),
     new Error("synthetic-sensitive-network-message"),
   ]) {
-    const f = scenario({ verificationFailure, answers: ["completed", null] });
+    const f = createRulesetInteractionScenario({
+      verificationFailure,
+      answers: ["completed", null],
+    });
     await assert.rejects(f.run(), (error) => error.code === "RULESET_SETUP_PENDING");
     const output = f.logs.join("\n");
     assert.doesNotMatch(output, /synthetic-sensitive|synthetic-secret/);
@@ -96,12 +99,12 @@ test("verification errors are redacted and do not count as acknowledgement", asy
 
 test("only explicit continue or dedicated acknowledgement accepts unenforced rules", async () => {
   for (const answers of [["continue"], ["yes", "continue"]]) {
-    const f = scenario({ answers });
+    const f = createRulesetInteractionScenario({ answers });
     assert.deepEqual(await f.run(), { enforcement: "unenforced" });
     assert.ok(f.logs.some((line) => /Explicit acknowledgement received/.test(line)));
     assert.equal(f.writes(), 0);
   }
-  const acknowledged = scenario({ answers: [] });
+  const acknowledged = createRulesetInteractionScenario({ answers: [] });
   assert.deepEqual(await acknowledged.run({ acknowledgeUnenforced: true }), {
     enforcement: "unenforced",
   });
@@ -113,7 +116,7 @@ test("only explicit continue or dedicated acknowledgement accepts unenforced rul
 
 test("pause empty input and EOF leave rules pending instead of acknowledging", async () => {
   for (const answer of ["pause", "", null]) {
-    const f = scenario({ answers: [answer] });
+    const f = createRulesetInteractionScenario({ answers: [answer] });
     await assert.rejects(f.run(), (error) => error.code === "RULESET_SETUP_PENDING");
     assert.equal(f.questions.length, 1);
     assert.equal(f.writes(), 0);

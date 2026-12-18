@@ -13,12 +13,12 @@ import {
   expectedFailures,
   privateFixturePath,
   unrelatedComment,
-  workerFixture,
+  createWorkerFixture,
 } from "./helpers/worker-handoff.mjs";
 
 for (const role of ["test", "implement", "fix"]) {
   test(`fresh ${role} worker receives its accepted issue handoff`, async (t) => {
-    const fixture = await workerFixture(t);
+    const fixture = await createWorkerFixture(t);
     const accepted = role === "test" ? { head: fixture.baseline } : fixture.acceptRed();
     const result = await fixture.launch(role);
     assert.equal(result.status, 0, result.stderr);
@@ -67,7 +67,7 @@ for (const role of ["test", "implement", "fix"]) {
 }
 
 test("a worker refuses to launch on a branch ahead of the accepted head", async (t) => {
-  const fixture = await workerFixture(t);
+  const fixture = await createWorkerFixture(t);
   fixture.acceptRed();
   fixture.advance();
   const result = await fixture.launch("implement");
@@ -77,7 +77,7 @@ test("a worker refuses to launch on a branch ahead of the accepted head", async 
 });
 
 test("the implementation prompt identifies the claimed issue", async (t) => {
-  const fixture = await workerFixture(t);
+  const fixture = await createWorkerFixture(t);
   fixture.acceptRed();
   const result = await fixture.launch("implement");
   assert.equal(result.status, 0, result.stderr);
@@ -97,7 +97,7 @@ test("a fresh worker can read the complete accepted snapshot of a long issue", a
       "- Acknowledgements expire only after the configured retention window.",
     ].join("\n\n"),
   };
-  const fixture = await workerFixture(t, acceptedIssue);
+  const fixture = await createWorkerFixture(t, acceptedIssue);
   const result = await fixture.launch("test");
   assert.equal(result.status, 0, result.stderr);
   const worker = result.calls.at(-1);

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { bootstrapArguments } from "./helpers/setup-fixture.mjs";
-import { mutation, graphMutation, fixture } from "./helpers/setup.mjs";
+import { isStateChangingCall, graphMutation, createSetupCommandFixture } from "./helpers/setup.mjs";
 
 test("setup is available as the opinionated npm entry point", async () => {
   const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url)));
@@ -10,7 +10,7 @@ test("setup is available as the opinionated npm entry point", async () => {
 });
 
 test("setup help describes planning, resuming, browser fallback, and separate activation without contacting GitHub", async (t) => {
-  const f = await fixture(t);
+  const f = await createSetupCommandFixture(t);
   const result = await f.run("setup.mjs", ["--help"]);
   assert.equal(result.status, 0, "The setup command must provide successful local help");
   for (const option of ["--plan", "--repo", "--harness", "--no-browser", "--activate", "--yes"])
@@ -21,7 +21,7 @@ test("setup help describes planning, resuming, browser fallback, and separate ac
 });
 
 test("setup planning discovers the target and human defaults without writes or browser launches", async (t) => {
-  const f = await fixture(t);
+  const f = await createSetupCommandFixture(t);
   const beforeConfig = await f.read("workflow.config.json");
   const beforeOwners = await f.read(".github/CODEOWNERS");
   const result = await f.run("setup.mjs", ["--plan", "--no-browser", "--yes"]);
@@ -36,7 +36,7 @@ test("setup planning discovers the target and human defaults without writes or b
   assert.match(result.output, /disabled|false|activat/i);
   const state = await f.state();
   assert.deepEqual(
-    state.calls.filter((call) => mutation(call) || graphMutation(call)),
+    state.calls.filter((call) => isStateChangingCall(call) || graphMutation(call)),
     [],
   );
   assert.ok(
@@ -50,7 +50,7 @@ test("setup planning discovers the target and human defaults without writes or b
 });
 
 test("bootstrap preview plans delivery and release protections without legacy merge authority", async (t) => {
-  const f = await fixture(t);
+  const f = await createSetupCommandFixture(t);
   const result = await f.run(
     "bootstrap.mjs",
     bootstrapArguments.filter((arg) => arg !== "--apply"),
@@ -63,7 +63,7 @@ test("bootstrap preview plans delivery and release protections without legacy me
 });
 
 test("setup gives a non-admin contributor a target-admin handoff before any mutation", async (t) => {
-  const f = await fixture(t, {
+  const f = await createSetupCommandFixture(t, {
     repository: {
       id: 72,
       node_id: "repo-node",
@@ -88,7 +88,7 @@ test("setup gives a non-admin contributor a target-admin handoff before any muta
     "Non-admin preflight must not install dependencies or start project tooling",
   );
   assert.deepEqual(
-    state.calls.filter((call) => mutation(call) || graphMutation(call)),
+    state.calls.filter((call) => isStateChangingCall(call) || graphMutation(call)),
     [],
   );
   assert.ok(
@@ -99,7 +99,7 @@ test("setup gives a non-admin contributor a target-admin handoff before any muta
 });
 
 test("bootstrap preserves application ownership rules and project configuration", async (t) => {
-  const f = await fixture(t);
+  const f = await createSetupCommandFixture(t);
   const result = await f.run("bootstrap.mjs", [...bootstrapArguments, "--project-number", "12"]);
   assert.equal(result.status, 0, "Existing-project bootstrap must complete in the local fixture");
   const owners = await f.read(".github/CODEOWNERS");
@@ -119,7 +119,7 @@ test("bootstrap preserves application ownership rules and project configuration"
 });
 
 test("bootstrap records the new Project identity before later configuration can fail", async (t) => {
-  const f = await fixture(t, { failProjectDetails: true });
+  const f = await createSetupCommandFixture(t, { failProjectDetails: true });
   const result = await f.run("bootstrap.mjs", bootstrapArguments);
   assert.notEqual(result.status, 0, "The injected Project-details outage must fail setup");
   const state = await f.state();
@@ -136,7 +136,7 @@ test("bootstrap records the new Project identity before later configuration can 
 });
 
 test("bootstrap reuses the recorded bound Project without creating paid-automation infrastructure", async (t) => {
-  const f = await fixture(t, {
+  const f = await createSetupCommandFixture(t, {
     variables: [
       { name: "AUTOMATION_ENABLED", value: "false" },
       { name: "PROJECT_ID", value: "project-node" },
@@ -160,7 +160,7 @@ test("bootstrap reuses the recorded bound Project without creating paid-automati
 });
 
 test("explicit Copilot setup planning is read-only and needs no login or provider credentials", async (t) => {
-  const f = await fixture(t);
+  const f = await createSetupCommandFixture(t);
   const before = await f.read("workflow.config.json");
   const result = await f.run(
     "setup.mjs",

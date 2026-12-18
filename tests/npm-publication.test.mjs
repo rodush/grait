@@ -11,14 +11,14 @@ import {
   packageName,
   revision,
   sourceManifest,
-  run,
-  calls,
+  runCommandWithEnvironment,
+  readRecordedCalls,
   publishingJobs,
   releaseCheckout,
   runRelease,
   publicInstall,
 } from "./helpers/npm-publication.mjs";
-import { gitWithEnvironment } from "./helpers/git.mjs";
+import { runGitCommandWithEnvironment } from "./helpers/git.mjs";
 
 await ensureBuiltCLI();
 
@@ -54,7 +54,7 @@ test("the existing GitHub Packages release preserves its prebuilt package contra
   const f = await releaseCheckout(t);
   const result = runRelease(f, github[1]);
   assert.equal(result.status, 0, result.stderr);
-  const upload = (await calls(f.env)).find(({ operation }) => operation === "publish");
+  const upload = (await readRecordedCalls(f.env)).find(({ operation }) => operation === "publish");
   assert.ok(upload);
   assert.equal(upload.publishRegistry, githubRegistry);
   assert.equal(upload.manifest.graitSourceRevision, f.sha);
@@ -75,7 +75,7 @@ test("release retries independently publish each missing registry version from t
       const result = runRelease(f, job, { FIXTURE_PRESENT: present });
       assert.equal(result.status, 0, result.stderr);
     }
-    const activity = await calls(f.env);
+    const activity = await readRecordedCalls(f.env);
     const queries = activity.filter(({ operation }) => operation === "view");
     assert.deepEqual(
       new Set(queries.map(({ requestedRegistry }) => requestedRegistry)),
@@ -107,32 +107,35 @@ test("the public npm publisher rejects an unvalidated SHA and skips an unchanged
   const f = await releaseCheckout(t);
   const wrongHead = runRelease(f, job, { GITHUB_SHA: otherRevision });
   assert.notEqual(wrongHead.status, 0, "A good version must not mask a mismatched checkout SHA");
-  assert.deepEqual(await calls(f.env), []);
+  assert.deepEqual(await readRecordedCalls(f.env), []);
   f.commit("No version change", "--allow-empty");
   const unchanged = runRelease(f, job, {
-    GITHUB_SHA: gitWithEnvironment(f.checkout, f.env, "rev-parse", "HEAD"),
+    GITHUB_SHA: runGitCommandWithEnvironment(f.checkout, f.env, "rev-parse", "HEAD"),
   });
   assert.equal(unchanged.status, 0, unchanged.stderr);
-  assert.deepEqual(await calls(f.env), []);
+  assert.deepEqual(await readRecordedCalls(f.env), []);
 });
 
 test("a credential-free public npm installation verifies the source SHA and previews init", async (t) => {
   const f = await publicInstall(t);
-  const version = run(f.checkout, f.env, process.execPath, [f.executable, "--version"]);
+  const version = runCommandWithEnvironment(f.checkout, f.env, process.execPath, [
+    f.executable,
+    "--version",
+  ]);
   assert.equal(version.status, 0, version.stderr);
   assert.equal(version.stdout.trim(), sourceManifest.version);
   const preview = f.preview();
   assert.equal(preview.status, 0, preview.stderr);
   assert.match(preview.stdout, new RegExp(revision));
   assert.match(preview.stdout, /\.github\/workflows\/grait\.yml/);
-  const registryCalls = await calls(f.env);
+  const registryCalls = await readRecordedCalls(f.env);
   assert.ok(
     registryCalls.some(
       ({ args, requestedRegistry }) =>
         requestedRegistry === npmRegistry && args.includes(f.env.FIXTURE_SPEC),
     ),
   );
-  assert.equal(gitWithEnvironment(f.checkout, f.env, "status", "--porcelain"), "");
+  assert.equal(runGitCommandWithEnvironment(f.checkout, f.env, "status", "--porcelain"), "");
 });
 
 test("public npm init rejects source revision, exact version, and executable mismatches", async (t) => {
@@ -145,7 +148,9 @@ test("public npm init rejects source revision, exact version, and executable mis
   assert.notEqual(wrongRevision.status, 0);
   assert.match(wrongRevision.stderr, /provenance|source commit/i);
   assert.ok(
-    (await calls(f.env)).some(({ requestedRegistry }) => requestedRegistry === npmRegistry),
+    (await readRecordedCalls(f.env)).some(
+      ({ requestedRegistry }) => requestedRegistry === npmRegistry,
+    ),
   );
   await writeFile(
     join(f.archive, "package.json"),
@@ -159,7 +164,7 @@ test("public npm init rejects source revision, exact version, and executable mis
   const wrongExecutable = f.preview();
   assert.notEqual(wrongExecutable.status, 0);
   assert.match(wrongExecutable.stderr, /provenance|source commit/i);
-  assert.equal(gitWithEnvironment(f.checkout, f.env, "status", "--porcelain"), "");
+  assert.equal(runGitCommandWithEnvironment(f.checkout, f.env, "status", "--porcelain"), "");
 });
 
 test("a CI-built public npm release previews its source SHA without a committed executable", async (t) => {
@@ -167,7 +172,7 @@ test("a CI-built public npm release previews its source SHA without a committed 
   const preview = f.preview();
   assert.equal(preview.status, 0, preview.stderr);
   assert.match(preview.stdout, new RegExp(revision));
-  assert.equal(gitWithEnvironment(f.checkout, f.env, "status", "--porcelain"), "");
+  assert.equal(runGitCommandWithEnvironment(f.checkout, f.env, "status", "--porcelain"), "");
 
   const { graitDistribution, ...legacy } = JSON.parse(f.env.FIXTURE_SOURCE_MANIFEST);
   f.env.FIXTURE_SOURCE_MANIFEST = JSON.stringify(legacy);

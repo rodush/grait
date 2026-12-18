@@ -7,13 +7,13 @@ import { join } from "node:path";
 
 export const env = { ...process.env, NPM_CONFIG_IGNORE_SCRIPTS: "true" };
 
-export function run(command, args, cwd) {
+export function runDistributionCommand(command, args, cwd) {
   const result = spawnSync(command, args, { cwd, env, encoding: "utf8", timeout: 60000 });
   assert.ifError(result.error);
   return result;
 }
 
-export async function temporary(fn) {
+export async function withTemporaryDirectory(fn) {
   const directory = await mkdtemp(join(tmpdir(), "grait-distribution-test-"));
   try {
     await fn(directory);

@@ -1,7 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { generator, asObject, assertTriageLifecycle } from "./helpers/project-policy.mjs";
+import {
+  loadPolicyGenerator,
+  convertArtifactsToObject,
+  assertTriageLifecycle,
+} from "./helpers/project-policy.mjs";
 
 const start = "<!-- grait:policy:start version=0.1.0 -->";
 const end = "<!-- grait:policy:end -->";
@@ -13,8 +17,8 @@ const integrations = {
 
 for (const harness of Object.keys(integrations)) {
   test(`project policy generates only the selected ${harness} integration`, async () => {
-    const generate = await generator();
-    const files = asObject(
+    const generate = await loadPolicyGenerator();
+    const files = convertArtifactsToObject(
       await generate({
         harness,
         version: "0.1.0",
@@ -43,7 +47,7 @@ for (const harness of Object.keys(integrations)) {
   });
 
   test(`project policy preserves existing ${harness} instructions and repeats stably`, async () => {
-    const generate = await generator();
+    const generate = await loadPolicyGenerator();
     const existing = {
       "AGENTS.md": "# Orchard rules\n\nPreserve public API compatibility.\n",
       [integrations[harness][0]]:
@@ -57,12 +61,14 @@ for (const harness of Object.keys(integrations)) {
     };
     const before = structuredClone(existing);
     const options = { harness, version: "0.1.0", project: { name: "Orchard" }, existing };
-    const files = asObject(await generate(options));
+    const files = convertArtifactsToObject(await generate(options));
     assert.deepEqual(existing, before, "generation must not mutate caller-owned content");
     for (const path of ["AGENTS.md", ...integrations[harness]]) {
       assert.ok(files[path].includes(before[path]), `${path} lost user-owned content`);
     }
-    const repeated = asObject(await generate({ ...options, existing: { ...existing, ...files } }));
+    const repeated = convertArtifactsToObject(
+      await generate({ ...options, existing: { ...existing, ...files } }),
+    );
     assert.deepEqual(repeated, files);
     assert.equal((files["AGENTS.md"].match(/grait:policy:start/g) || []).length, 1);
     assert.equal(files["mobile/build.gradle.kts"], undefined);
@@ -71,11 +77,11 @@ for (const harness of Object.keys(integrations)) {
 }
 
 test("project policy includes the canonical shared engineering rules", async () => {
-  const generate = await generator();
+  const generate = await loadPolicyGenerator();
   const canonicalUrl = new URL("../automation/policy/shared.md", import.meta.url);
   const canonical = (await readFile(canonicalUrl, "utf8")).trim();
   assert.ok(canonical.length > 100);
-  const files = asObject(await generate({ harness: "codex", version: "0.1.0" }));
+  const files = convertArtifactsToObject(await generate({ harness: "codex", version: "0.1.0" }));
   assert.ok(files["AGENTS.md"].includes(canonical));
   for (const rule of [
     /human/i,
@@ -140,20 +146,20 @@ test("repository orchestrator instructions and operator docs explain background 
 });
 
 test("installed orchestrator instructions explain background triage and worker release for each harness", async () => {
-  const generate = await generator();
+  const generate = await loadPolicyGenerator();
   for (const [harness, root] of [
     ["codex", ".agents"],
     ["claude", ".claude"],
     ["copilot", ".github"],
   ]) {
-    const files = asObject(await generate({ harness, version: "0.1.0" }));
+    const files = convertArtifactsToObject(await generate({ harness, version: "0.1.0" }));
     const destination = `${root}/skills/grait-orchestrator/SKILL.md`;
     assertTriageLifecycle(files[destination], destination);
   }
 });
 
 test("project policy rejects malformed or duplicate managed policy boundaries", async () => {
-  const generate = await generator();
+  const generate = await loadPolicyGenerator();
   for (const agents of [
     `${start}\nInterrupted managed text\n`,
     `${end}\nUser text\n`,
@@ -167,7 +173,7 @@ test("project policy rejects malformed or duplicate managed policy boundaries", 
 });
 
 test("project policy rejects unsupported harnesses and unsafe version markers", async () => {
-  const generate = await generator();
+  const generate = await loadPolicyGenerator();
   await assert.rejects(async () => {
     await generate({ harness: "unknown", version: "0.1.0" });
   });

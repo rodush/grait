@@ -6,10 +6,10 @@ import test from "node:test";
 import { checkRepositoryCliForms, findCliFormMixes } from "../scripts/lib/cli-form.mjs";
 import {
   repositoryRoot,
-  documentOf,
-  locations,
+  createDocument,
+  listFindingLocations,
   writeFiles,
-  sharedLocations,
+  listSharedMarkdownMatches,
   readEntryPointGuidance,
   runCheckWithDocuments,
   generateRoleDefinitions,
@@ -23,14 +23,14 @@ const credentialedNpmCommand =
 test("every unmarked npm run command fails even when the file uses no other form", async () => {
   const path = "automation/skills/example/SKILL.md";
   const findings = findCliFormMixes([
-    documentOf(path, [
+    createDocument(path, [
       "# Example",
       "Run `npm run orchestrator -- status`.",
       "",
       "Then `npm run github -- push --issue N`.",
     ]),
   ]);
-  assert.deepEqual(locations(findings), [
+  assert.deepEqual(listFindingLocations(findings), [
     { path, line: 2, form: "npm" },
     { path, line: 4, form: "npm" },
   ]);
@@ -40,7 +40,7 @@ test("every unmarked npm run command fails even when the file uses no other form
 
 test("a file using only the grait form passes", async () => {
   const findings = findCliFormMixes([
-    documentOf("docs/example.md", [
+    createDocument("docs/example.md", [
       "```sh",
       "grait orchestrator start",
       "grait github checks --pr 456",
@@ -52,7 +52,7 @@ test("a file using only the grait form passes", async () => {
 
 test("an unexplained mix fails naming the file and line", async () => {
   const findings = findCliFormMixes([
-    documentOf("docs/mixed.md", [
+    createDocument("docs/mixed.md", [
       "# Mixed",
       "",
       "Run `grait orchestrator status`.",
@@ -64,7 +64,7 @@ test("an unexplained mix fails naming the file and line", async () => {
       "And `npm run orchestrator -- sync --pr N`.",
     ]),
   ]);
-  assert.deepEqual(locations(findings), [
+  assert.deepEqual(listFindingLocations(findings), [
     { path: "docs/mixed.md", line: 7, form: "npm" },
     { path: "docs/mixed.md", line: 9, form: "npm" },
   ]);
@@ -75,18 +75,18 @@ test("an unexplained mix fails naming the file and line", async () => {
 test("grait is never the offending form, even after an unmarked npm run command", async () => {
   const path = "automation/skills/example/SKILL.md";
   const findings = findCliFormMixes([
-    documentOf(path, [
+    createDocument(path, [
       "1. Inspect `npm run orchestrator -- status`.",
       "2. Use `grait github checks --pr N`.",
       "3. Then `grait orchestrator status`.",
     ]),
   ]);
-  assert.deepEqual(locations(findings), [{ path, line: 1, form: "npm" }]);
+  assert.deepEqual(listFindingLocations(findings), [{ path, line: 1, form: "npm" }]);
 });
 
 test("a marked exception on the same line passes", async () => {
   const findings = findCliFormMixes([
-    documentOf("docs/marked.md", [
+    createDocument("docs/marked.md", [
       "Run `grait orchestrator status`.",
       `In a GRAIT checkout without a global CLI use \`npm run orchestrator -- status\`. ${exceptionMarker}`,
     ]),
@@ -96,7 +96,7 @@ test("a marked exception on the same line passes", async () => {
 
 test("a marked exception on the preceding line passes", async () => {
   const findings = findCliFormMixes([
-    documentOf("docs/marked.md", [
+    createDocument("docs/marked.md", [
       "Run `grait orchestrator status`.",
       exceptionMarker,
       "Try branch code without credentials: `npm run orchestrator -- --help`.",
@@ -111,19 +111,21 @@ test("a marked exception on the preceding line passes", async () => {
 
 test("a marker two lines above does not excuse an npm run command", async () => {
   const findings = findCliFormMixes([
-    documentOf("docs/distant.md", [
+    createDocument("docs/distant.md", [
       "# Distant",
       exceptionMarker,
       "",
       "Try `npm run orchestrator -- --help`.",
     ]),
   ]);
-  assert.deepEqual(locations(findings), [{ path: "docs/distant.md", line: 4, form: "npm" }]);
+  assert.deepEqual(listFindingLocations(findings), [
+    { path: "docs/distant.md", line: 4, form: "npm" },
+  ]);
 });
 
 test("repository slugs, package names, and skill names are not CLI commands", async () => {
   const findings = findCliFormMixes([
-    documentOf("docs/names.md", [
+    createDocument("docs/names.md", [
       "The rodush/grait github App and the @rodush/grait github package are names.",
       "Load the grait-orchestrator and grait-review skills.",
       "Other scripts such as `npm run check` and `npm run validate:local` are unaffected.",
@@ -146,7 +148,7 @@ test("the repository check scans docs, automation, AGENTS.md, and CONTRIBUTING.m
     "tests/fixture.md": unmarked,
   });
   const findings = await checkRepositoryCliForms(root);
-  assert.deepEqual(locations(findings), [
+  assert.deepEqual(listFindingLocations(findings), [
     { path: "AGENTS.md", line: 2, form: "npm" },
     { path: "CONTRIBUTING.md", line: 2, form: "npm" },
     { path: "automation/skills/example/SKILL.md", line: 2, form: "npm" },
@@ -165,7 +167,7 @@ test("the repository's shared content has no unexplained CLI form mix", async ()
 test("shared content has no unmarked npm run orchestrator or github command", async () => {
   const marker = "cli-form: exception";
   assert.deepEqual(
-    await sharedLocations(
+    await listSharedMarkdownMatches(
       (line, previous) =>
         npmCommand.test(line) && !line.includes(marker) && !previous.includes(marker),
     ),
@@ -174,12 +176,15 @@ test("shared content has no unmarked npm run orchestrator or github command", as
 });
 
 test("shared content never gives credentialed workflow commands in the npm run form", async () => {
-  assert.deepEqual(await sharedLocations((line) => credentialedNpmCommand.test(line)), []);
+  assert.deepEqual(
+    await listSharedMarkdownMatches((line) => credentialedNpmCommand.test(line)),
+    [],
+  );
 });
 
 test("shared content does not instruct running scripts from a separate main checkout", async () => {
   assert.deepEqual(
-    await sharedLocations(
+    await listSharedMarkdownMatches(
       (line) =>
         /\bnode\s+\S+\/scripts\/(?:orchestrator|github)\.mjs/.test(line) ||
         line.includes("<up-to-date-main>") ||
@@ -263,7 +268,7 @@ test("the repository check scans generated role definitions of every harness", a
     ".claude/agents/grait-clean.md": ["Use `grait orchestrator status`."],
   });
   const findings = await checkRepositoryCliForms(root);
-  assert.deepEqual(locations(findings), [
+  assert.deepEqual(listFindingLocations(findings), [
     { path: ".claude/agents/grait-example.md", line: 2, form: "npm" },
     { path: ".codex/agents/grait-example.toml", line: 3, form: "npm" },
     { path: ".github/agents/grait-example.agent.md", line: 4, form: "npm" },

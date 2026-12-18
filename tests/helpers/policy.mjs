@@ -1,4 +1,4 @@
-export const entry = (number, extra = {}) => ({
+export const createLoopHistoryEntry = (number, extra = {}) => ({
   fixAttempts: number,
   head: `head${number}`,
   patch: `patch${number}`,

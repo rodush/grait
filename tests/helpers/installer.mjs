@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { applicationFiles } from "./cli-adoption-fixture.mjs";
-import { setupFixture } from "./setup-fixture.mjs";
+import { createSetupServiceFixture } from "./setup-fixture.mjs";
 
 export const sourceRoot =
   process.env.GRAIT_TEST_SOURCE_ROOT || fileURLToPath(new URL("../..", import.meta.url));
@@ -231,7 +231,7 @@ async function copyInstallerDistribution(t) {
   return cli;
 }
 
-export async function installerFixture(t, overrides = {}, distribution) {
+export async function createInstallerFixture(t, overrides = {}, distribution) {
   const {
     initial: installedPin = revision,
     next: nextPin = otherRevision,
@@ -240,7 +240,7 @@ export async function installerFixture(t, overrides = {}, distribution) {
   const cli = distribution
     ? await distribution.install(installedPin)
     : await copyInstallerDistribution(t);
-  const f = await setupFixture({
+  const f = await createSetupServiceFixture({
     localApps,
     hidePublishingApps: true,
     projectStatuses: { review: "Review" },

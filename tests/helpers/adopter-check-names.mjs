@@ -1,4 +1,4 @@
-import { git } from "./git.mjs";
+import { runGitCommand } from "./git.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import { planInstallation } from "../../src/installer.mjs";
 import { artifactOwnership } from "../../src/installation-record.mjs";
-import { setupFixture } from "./setup-fixture.mjs";
+import { createSetupServiceFixture } from "./setup-fixture.mjs";
 
 const graitCheckoutDirectory = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -29,15 +29,15 @@ export const legacyCheck = "Template validation";
 
 export const currentCheck = "GRAIT configuration validation";
 
-export async function put(root, path, content) {
+export async function writeFileWithParentDirectories(root, path, content) {
   const full = join(root, path);
   await mkdir(dirname(full), { recursive: true });
   await writeFile(full, content);
 }
 
-export function commit(cwd) {
-  git(cwd, "add", "--all");
-  git(
+export function commitAllChanges(cwd) {
+  runGitCommand(cwd, "add", "--all");
+  runGitCommand(
     cwd,
     "-c",
     "user.name=Test",
@@ -47,10 +47,10 @@ export function commit(cwd) {
     "-qm",
     "Fixture",
   );
-  return git(cwd, "rev-parse", "HEAD");
+  return runGitCommand(cwd, "rev-parse", "HEAD");
 }
 
-export async function setupPlan(root, revision = targetPin, version = "0.2.0") {
+export async function planAdopterInstallation(root, revision = targetPin, version = "0.2.0") {
   return planInstallation({
     root,
     repo: adoptingRepo,
@@ -79,11 +79,11 @@ export function assertInstalledCheck(workflow) {
   assert.match(workflow, new RegExp(targetPin));
 }
 
-export async function installedCLI(directory) {
+export async function createInstalledCliRunner(directory) {
   const executable = join(directory, "package/node_modules/grait/dist/cli.mjs");
   await mkdir(dirname(executable), { recursive: true });
   await copyFile(join(graitCheckoutDirectory, "dist/cli.mjs"), executable);
-  await put(
+  await writeFileWithParentDirectories(
     directory,
     "package/node_modules/.package-lock.json",
     JSON.stringify({
@@ -147,8 +147,8 @@ const bindings = {
   REVIEW_BOT_USER_ID: "20001",
 };
 
-export async function activationFixture(t, useLegacyWorkflow) {
-  const f = await setupFixture({
+export async function createActivationFixture(t, useLegacyWorkflow) {
+  const f = await createSetupServiceFixture({
     localApps,
     projectStatuses: { review: "Review" },
     rules: stagedRules,
@@ -156,9 +156,10 @@ export async function activationFixture(t, useLegacyWorkflow) {
   });
   t.after(() => f.close());
   await rm(join(f.directory, "workflow.config.json"));
-  const { artifacts } = await setupPlan(f.directory);
+  const { artifacts } = await planAdopterInstallation(f.directory);
   if (useLegacyWorkflow) Object.assign(artifacts, installLegacyCheck(artifacts));
-  for (const [path, content] of Object.entries(artifacts)) await put(f.directory, path, content);
+  for (const [path, content] of Object.entries(artifacts))
+    await writeFileWithParentDirectories(f.directory, path, content);
 
   // The shared service fixture provides publishing identities, project and rulesets.
   // This activation wrapper also supplies the installed workflow's green CI and an accepted merge.

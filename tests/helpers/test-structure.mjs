@@ -95,7 +95,7 @@ export function findHelperDefinitions(source) {
  * @param {string} title - Section title without the leading hashes.
  * @returns {string} The section body, or an empty string when the heading is missing.
  */
-export function markdownSection(markdown, title) {
+export function extractMarkdownSectionBody(markdown, title) {
   const heading = new RegExp(`^## ${title}\\s*$`, "m");
   const start = markdown.search(heading);
   if (start < 0) return "";

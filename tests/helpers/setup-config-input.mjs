@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { setupFixture } from "./setup-fixture.mjs";
+import { createSetupServiceFixture } from "./setup-fixture.mjs";
 
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 
@@ -45,8 +45,14 @@ export const rules = [
 
 export const args = ["--repo", "acme/service", "--yes", "--no-browser"];
 
-export async function fixture(t, changes = {}) {
-  const f = await setupFixture({ configured: true, localApps: apps, variables, rules, ...changes });
+export async function createSetupConfigInputFixture(t, changes = {}) {
+  const f = await createSetupServiceFixture({
+    configured: true,
+    localApps: apps,
+    variables,
+    rules,
+    ...changes,
+  });
   t.after(() => f.close());
   return f;
 }

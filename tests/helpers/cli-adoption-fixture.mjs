@@ -32,7 +32,7 @@ const commands = {
  * @param {string[]} args - CLI arguments to classify.
  * @returns {string | undefined} The lifecycle command name, if recognized.
  */
-function commandName(args) {
+function identifyCliCommand(args) {
   const [command, subcommand] = args;
   if (command === "activate") return "activate";
   if (command === "orchestrator" && subcommand === "status") return "status";
@@ -63,7 +63,7 @@ export async function adoptionGuide() {
       const args = match[1]
         .split(/\s+/)
         .map((argument) => argument.replace(/^(['"])(.*)\1$/, "$2"));
-      const name = commandName(args);
+      const name = identifyCliCommand(args);
       if (name && !examples.has(name)) examples.set(name, args);
     }
   }
@@ -105,7 +105,7 @@ export function adoptionArguments({ examples }, operation, values = {}) {
  * @param {NodeJS.ProcessEnv} env - Environment passed to the command.
  * @returns {{ status: number | null, output: string }} Exit status and combined output.
  */
-function execute(program, args, cwd, env) {
+function runProgramInDirectory(program, args, cwd, env) {
   const result = spawnSync(program, args, {
     cwd,
     env,
@@ -176,7 +176,7 @@ export async function assertApplicationWorks(target, stack, env) {
   for (const [path, contents] of Object.entries(applicationFiles(stack)))
     assert.equal(await readFile(join(target, path), "utf8"), contents);
   const [program, ...args] = stack.command;
-  const result = execute(program, args, target, env);
+  const result = runProgramInDirectory(program, args, target, env);
   assert.equal(result.status, 0, result.output);
 }
 
@@ -206,7 +206,7 @@ export async function gitPinnedDistribution(t) {
      * @param {...string} args - Arguments passed to Git.
      * @returns {string} Trimmed Git output.
      */ (...args) => {
-      const result = execute("git", args, repository, env);
+      const result = runProgramInDirectory("git", args, repository, env);
       assert.equal(result.status, 0, result.output);
       return result.output.trim();
     };

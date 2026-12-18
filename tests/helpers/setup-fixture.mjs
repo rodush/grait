@@ -95,7 +95,7 @@ function expandSyntheticRed(comment) {
  * @param {Object.<string, *>} [overrides={}] - Fixture state and behavior overrides.
  * @returns {Promise<object>} The temporary project and helpers for inspecting and changing it.
  */
-export async function setupFixture(overrides = {}) {
+export async function createSetupServiceFixture(overrides = {}) {
   const directory = await mkdtemp(join(tmpdir(), "grait-setup-acceptance-"));
   await mkdir(join(directory, "bin"));
   await writeFile(join(directory, "bin/package.json"), JSON.stringify({ type: "commonjs" }));

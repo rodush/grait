@@ -33,7 +33,7 @@ import {
   init,
   application,
   localApps,
-  installerFixture,
+  createInstallerFixture,
   assertInactive,
   interruptRulesetPrompt,
 } from "./helpers/installer.mjs";
@@ -42,7 +42,7 @@ await ensureBuiltCLI();
 
 const unknownRevision = "c3".repeat(20);
 test("installed init previews generated artifacts without changing the repository or provisioning", async (t) => {
-  const f = await installerFixture(t, { localApps: undefined });
+  const f = await createInstallerFixture(t, { localApps: undefined });
   const plan = await f.run([...init, "--plan"]);
   assert.equal(plan.status, 0, "The installed CLI must support read-only initialization");
   assert.match(plan.output, /AGENTS\.md/);
@@ -61,7 +61,7 @@ test("installed init previews generated artifacts without changing the repositor
 });
 
 test("installed init leaves the application test layout and runner unconfigured", async (t) => {
-  const f = await installerFixture(t);
+  const f = await createInstallerFixture(t);
   const result = await f.run([...init, "--yes"]);
   assert.equal(result.status, 0, "An application can install before choosing its test layout");
   const configuration = JSON.parse(await f.read("workflow.config.json"));
@@ -93,7 +93,7 @@ test("installed init preserves separate and colocated application test configura
     },
   ];
   for (const { allowedWritePaths, command, ...layout } of layouts) {
-    const f = await installerFixture(t);
+    const f = await createInstallerFixture(t);
     const tdd = {
       ...layout,
       profiles: { tester: { model: null }, implementer: { model: null } },
@@ -115,7 +115,7 @@ test("installed init preserves separate and colocated application test configura
 });
 
 test("installed init requires explicit confirmation before provisioning in a noninteractive session", async (t) => {
-  const f = await installerFixture(t, { localApps: undefined });
+  const f = await createInstallerFixture(t, { localApps: undefined });
   const result = await f.run(init);
   assert.notEqual(result.status, 0);
   assert.match(result.output, /confirm|--yes|authoriz/i);
@@ -131,7 +131,7 @@ test("installed init requires explicit confirmation before provisioning in a non
 });
 
 test("installed init resumes interrupted provisioning with the known Apps and Project and replays unchanged", async (t) => {
-  const f = await installerFixture(t, { failProjectDetails: true });
+  const f = await createInstallerFixture(t, { failProjectDetails: true });
   const interrupted = await f.run([...init, "--yes"]);
   assert.notEqual(interrupted.status, 0);
   const checkpoint = await f.state();
@@ -186,7 +186,7 @@ test("installed init resumes interrupted provisioning with the known Apps and Pr
 });
 
 test("installed activation requires a human-merged configuration and successful current default CI", async (t) => {
-  const f = await installerFixture(t);
+  const f = await createInstallerFixture(t);
   assert.equal((await f.run([...init, "--yes"])).status, 0, "Stage the configuration for merge");
 
   const unmerged = await f.run(["activate"]);
@@ -212,7 +212,7 @@ test("installed activation requires a human-merged configuration and successful 
 });
 
 test("installed ruleset fallback stays pending on init --yes and requires explicit acknowledgement", async (t) => {
-  const f = await installerFixture(t, { rulesUnavailable: true });
+  const f = await createInstallerFixture(t, { rulesUnavailable: true });
   const pending = await f.run([...init, "--yes"]);
   assert.notEqual(pending.status, 0);
   assert.match(pending.output, /https:\/\/github\.com\/acme\/service\/settings\/rules/);
@@ -242,7 +242,7 @@ test("installed ruleset fallback stays pending on init --yes and requires explic
 });
 
 test("installed init recovers a process interruption after publishing the installation record", async (t) => {
-  const f = await installerFixture(t, { interruptAtRecord: true });
+  const f = await createInstallerFixture(t, { interruptAtRecord: true });
   const interrupted = await f.run([...init, "--yes"]);
   assert.notEqual(interrupted.status, 0, "The interrupted process must exit unsuccessfully");
   const partialRecord = await f.read(recordPath);
@@ -279,7 +279,7 @@ test("installed init recovers a process interruption after publishing the instal
 });
 
 test("installed activation rejects a direct default-branch commit despite matching artifacts and green CI", async (t) => {
-  const f = await installerFixture(t);
+  const f = await createInstallerFixture(t);
   assert.equal((await f.run([...init, "--yes"])).status, 0);
   await f.commitDirectly();
   const activation = await f.run(["activate"]);
@@ -289,7 +289,7 @@ test("installed activation rejects a direct default-branch commit despite matchi
 });
 
 test("installed activation accepts an exact human merge when REST omits the merge commit", async (t) => {
-  const f = await installerFixture(t, { omitRestMergeCommit: true });
+  const f = await createInstallerFixture(t, { omitRestMergeCommit: true });
   assert.equal((await f.run([...init, "--yes"])).status, 0);
   await f.mergeConfiguration();
   await f.update({ ciConclusion: "success" });
@@ -308,7 +308,7 @@ test("installed activation accepts an exact human merge when REST omits the merg
 });
 
 test("installed activation rejects an associated PR merged at a different commit", async (t) => {
-  const f = await installerFixture(t);
+  const f = await createInstallerFixture(t);
   assert.equal((await f.run([...init, "--yes"])).status, 0);
   await f.mergeConfiguration();
   const { configurationPR, installationCommit } = await f.state();
@@ -329,7 +329,7 @@ test("installed activation rejects an associated PR merged at a different commit
 });
 
 test("installed activation rejects a configuration PR merged by a bot", async (t) => {
-  const f = await installerFixture(t);
+  const f = await createInstallerFixture(t);
   assert.equal((await f.run([...init, "--yes"])).status, 0);
   await f.mergeConfiguration();
   const { configurationPR } = await f.state();
@@ -346,7 +346,7 @@ test("installed activation rejects a configuration PR merged by a bot", async (t
 });
 
 test("installed init rejects an unavailable Git pin before provisioning or changing application files", async (t) => {
-  const f = await installerFixture(t);
+  const f = await createInstallerFixture(t);
   const rejected = await f.run([...initAt(unknownRevision), "--yes"]);
   assert.notEqual(rejected.status, 0, "The requested commit is unavailable for verification");
   assert.match(rejected.output, /revision|commit|pin/i);
@@ -356,7 +356,7 @@ test("installed init rejects an unavailable Git pin before provisioning or chang
 });
 
 test("installed init accepts a twelve-character revision and persists the full verified Git pin", async (t) => {
-  const f = await installerFixture(t);
+  const f = await createInstallerFixture(t);
   const installed = await f.run([...initAt(revision.slice(0, 12)), "--yes"]);
   assert.equal(installed.status, 0, "Accept an unambiguous twelve-character commit prefix");
   const record = JSON.parse(await f.read(recordPath));
@@ -387,7 +387,7 @@ test("legacy registry-installed init records the published commit and retains it
       graitSourceRevision: revision,
     }),
   );
-  const f = await installerFixture(t, {}, { install: async () => cli });
+  const f = await createInstallerFixture(t, {}, { install: async () => cli });
   const result = await f.run(["init", "--yes", "--no-browser"]);
   assert.equal(
     result.status,
@@ -404,7 +404,7 @@ test("legacy registry-installed init records the published commit and retains it
 });
 
 test("installed activation rejects a record-only merge followed by direct configuration commits", async (t) => {
-  const f = await installerFixture(t);
+  const f = await createInstallerFixture(t);
   assert.equal((await f.run([...init, "--yes"])).status, 0);
   await f.mergeRecordOnly();
   assert.throws(() => f.git(["cat-file", "-e", "HEAD:workflow.config.json"]));
@@ -425,7 +425,7 @@ test("operators can follow the tested Git-pinned CLI adoption examples", async (
 for (const [stackName, stack] of Object.entries(applicationStacks)) {
   test(`Git-pinned CLI installs, operates, and upgrades the ${stackName}`, async (t) => {
     const distribution = await gitPinnedDistribution(t);
-    const f = await installerFixture(t, {}, { ...distribution, stack });
+    const f = await createInstallerFixture(t, {}, { ...distribution, stack });
     const guide = await adoptionGuide();
     const values = {
       "OWNER/REPOSITORY": target,
@@ -485,7 +485,7 @@ for (const [stackName, stack] of Object.entries(applicationStacks)) {
 const lockPath = ".git/grait-setup/lock";
 
 test("installed init infers the target and verifies the npm-pinned revision without flags", async (t) => {
-  const f = await installerFixture(t);
+  const f = await createInstallerFixture(t);
   const preview = await f.run(["init", "--plan"]);
   assert.equal(preview.status, 0, "Use the only GitHub remote and the verified installed revision");
   assert.match(preview.output, /acme\/service/i);
@@ -519,7 +519,7 @@ test("installed init infers the target and verifies the npm-pinned revision with
 test("installed init accepts an exact version tag and persists its immutable commit", async (t) => {
   const distribution = await gitPinnedDistribution(t);
   distribution.tag("v1.2.3", distribution.next);
-  const f = await installerFixture(t, {}, distribution);
+  const f = await createInstallerFixture(t, {}, distribution);
   const hostCommand = (name) =>
     process.env.PATH.split(delimiter)
       .map((dir) => join(dir, name))
@@ -556,7 +556,7 @@ test("installed init accepts an exact version tag and persists its immutable com
 });
 
 test("installed init offers a recovery command before showing a plan with missing provenance", async (t) => {
-  const f = await installerFixture(t);
+  const f = await createInstallerFixture(t);
   const modules = dirname(dirname(dirname(f.cli)));
   await rm(join(modules, ".package-lock.json"));
   await rm(join(dirname(modules), "package-lock.json"));
@@ -572,7 +572,7 @@ test("installed init offers a recovery command before showing a plan with missin
 });
 
 test("installed init reports ambiguous remotes and accepts an explicit target override", async (t) => {
-  const f = await installerFixture(t, { localApps: undefined });
+  const f = await createInstallerFixture(t, { localApps: undefined });
   f.git(["remote", "set-url", "origin", "git@github.com:operator/service.git"]);
   f.git(["remote", "add", "upstream", "https://github.com/acme/service.git"]);
   const result = await f.run(["init", "--plan", "--revision", revision]);
@@ -585,7 +585,7 @@ test("installed init reports ambiguous remotes and accepts an explicit target ov
 });
 
 test("installed init blocks default-branch apply before plan confirmation", async (t) => {
-  const f = await installerFixture(t);
+  const f = await createInstallerFixture(t);
   f.git(["switch", "main"]);
   const result = await f.run(init, undefined, { GRAIT_FIXTURE_TERMINAL: "1", NO_COLOR: "1" });
   assert.notEqual(result.status, 0);
@@ -598,7 +598,7 @@ test("installed init blocks default-branch apply before plan confirmation", asyn
 });
 
 test("installed init resumes interrupted setup with its saved harness and verified bindings", async (t) => {
-  const f = await installerFixture(t, { failProjectDetails: true });
+  const f = await createInstallerFixture(t, { failProjectDetails: true });
   const attempt = [
     ...init.map((argument) => (argument === "codex" ? "claude" : argument)),
     "--yes",
@@ -615,7 +615,7 @@ test("installed init resumes interrupted setup with its saved harness and verifi
 });
 
 test("installed init describes partial publishing bindings before any confirmation", async (t) => {
-  const f = await installerFixture(t, { localApps: undefined });
+  const f = await createInstallerFixture(t, { localApps: undefined });
   await f.update({
     variables: [
       { name: "AUTOMATION_ENABLED", value: "false" },
@@ -642,7 +642,7 @@ for (const [role, otherRole] of [
 ]) {
   test(`installed init requires the bound ${role} App key before confirmation`, async (t) => {
     const { pem, ...app } = localApps[role];
-    const f = await installerFixture(t, {
+    const f = await createInstallerFixture(t, {
       localApps: {
         [otherRole]: { ...localApps[otherRole], botUserId: otherRole === "writer" ? 10001 : 20001 },
         ...(role === "reviewer" ? { reviewer: { ...app, botUserId: 20001 } } : {}),
@@ -674,7 +674,7 @@ for (const [role, otherRole] of [
 }
 
 test("installed init renders a plain warning for recoverable ruleset setup", async (t) => {
-  const f = await installerFixture(t, { rulesUnavailable: true });
+  const f = await createInstallerFixture(t, { rulesUnavailable: true });
   const result = await f.run([...init, "--yes"], undefined, { NO_COLOR: "1" });
   assert.notEqual(result.status, 0);
   assert.match(result.output, /(?:^|\n)WARNING\b/);
@@ -684,7 +684,7 @@ test("installed init renders a plain warning for recoverable ruleset setup", asy
 });
 
 test("installed activation reports Ctrl+C at the ruleset prompt and releases its own lock", async (t) => {
-  const f = await installerFixture(t, { rulesUnavailable: true });
+  const f = await createInstallerFixture(t, { rulesUnavailable: true });
   assert.equal((await f.run([...init, "--yes", "--acknowledge-unenforced-rules"])).status, 0);
   await f.mergeConfiguration();
   await f.update({ ciConclusion: "success" });
@@ -701,7 +701,7 @@ test("installed activation reports Ctrl+C at the ruleset prompt and releases its
 });
 
 test("installed activation recovers a stale lock and a remote enablement interrupted before local persistence", async (t) => {
-  const f = await installerFixture(t, { rulesUnavailable: true });
+  const f = await createInstallerFixture(t, { rulesUnavailable: true });
   assert.equal((await f.run([...init, "--yes", "--acknowledge-unenforced-rules"])).status, 0);
   await f.mergeConfiguration();
   await f.update({ ciConclusion: "success", interruptAtEnablement: true });
@@ -726,7 +726,7 @@ test("installed activation recovers a stale lock and a remote enablement interru
 });
 
 test("installed activation preserves a live setup lock", async (t) => {
-  const f = await installerFixture(t);
+  const f = await createInstallerFixture(t);
   assert.equal((await f.run([...init, "--yes"])).status, 0);
   await f.mergeConfiguration();
   await f.update({ ciConclusion: "success" });
@@ -740,7 +740,7 @@ test("installed activation preserves a live setup lock", async (t) => {
 });
 
 test("installed activation identifies a direct push even when a later PR lists the record", async (t) => {
-  const f = await installerFixture(t);
+  const f = await createInstallerFixture(t);
   assert.equal((await f.run([...init, "--yes"])).status, 0);
   await f.commitDirectly();
   const directCommit = (await f.state()).installationCommit;
@@ -786,7 +786,7 @@ test("installed activation identifies a direct push even when a later PR lists t
 });
 
 test("interactive init separates the plan from a quoted confirmation of proposed maintainer access", async (t) => {
-  const f = await installerFixture(t);
+  const f = await createInstallerFixture(t);
   const args = init.map((argument) =>
     argument === "operator" ? "operator,additional-maintainer" : argument,
   );
@@ -814,7 +814,7 @@ test("interactive init separates the plan from a quoted confirmation of proposed
 });
 
 test("installed activation reports a pending configuration PR separately from a direct push", async (t) => {
-  const f = await installerFixture(t);
+  const f = await createInstallerFixture(t);
   assert.equal((await f.run([...init, "--yes"])).status, 0);
   f.git(["add", "--all"]);
   f.git(["commit", "--quiet", "-m", "test: propose configuration"]);
@@ -842,7 +842,7 @@ test("installed activation reports a pending configuration PR separately from a 
 });
 
 test("installed activation rechecks missing delivery rulesets before reconciling a completed checkpoint", async (t) => {
-  const f = await installerFixture(t);
+  const f = await createInstallerFixture(t);
   assert.equal((await f.run([...init, "--yes"])).status, 0);
   await f.mergeConfiguration();
   await f.update({ ciConclusion: "success" });
@@ -874,7 +874,7 @@ test("installed activation rechecks missing delivery rulesets before reconciling
 test("installed activation pauses automation on ruleset drift under another administrator", async (t) => {
   const operator = { login: "operator", id: 42, type: "User", node_id: "human-node" };
   const secondOperator = { login: "second-operator", id: 43, type: "User", node_id: "second-node" };
-  const f = await installerFixture(t, {
+  const f = await createInstallerFixture(t, {
     users: { [operator.login]: operator, [secondOperator.login]: secondOperator },
   });
   const args = init.map((argument) =>

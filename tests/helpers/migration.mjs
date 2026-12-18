@@ -47,13 +47,13 @@ export const application = {
   ".github/CODEOWNERS": "* @operator\n/app/ @team-owner\n",
 };
 
-async function put(root, path, content, options) {
+async function writeFileWithParentDirectories(root, path, content, options) {
   const destination = join(root, path);
   await mkdir(dirname(destination), { recursive: true });
   await writeFile(destination, content, options);
 }
 
-export async function fixture(
+export async function createMigrationFixture(
   t,
   { customized = {}, verifiedPackage = true, stockWorkflow = false, distribution, stack } = {},
 ) {
@@ -70,7 +70,7 @@ export async function fixture(
   for (const path of [home, baseline, dirname(entry)]) await mkdir(path, { recursive: true });
   if (!distribution) await copyFile(join(source, "dist/cli.mjs"), entry);
   if (!distribution && verifiedPackage)
-    await put(
+    await writeFileWithParentDirectories(
       installed,
       ".package-lock.json",
       JSON.stringify({
@@ -118,7 +118,7 @@ export async function fixture(
     "workflow.config.json",
     "package.json",
   ]) {
-    await put(baseline, path, await readFile(join(source, path)));
+    await writeFileWithParentDirectories(baseline, path, await readFile(join(source, path)));
   }
   const toolingOnlyWorkflow = `name: Template CI
 on: [push, pull_request]
@@ -129,7 +129,7 @@ jobs:
     steps:
       - run: node ${legacyDependency}
 `;
-  await put(
+  await writeFileWithParentDirectories(
     baseline,
     legacyWorkflow,
     stockWorkflow ? await readFile(join(source, legacyWorkflow), "utf8") : toolingOnlyWorkflow,
@@ -157,9 +157,14 @@ jobs:
     applicationMarker: "keep project configuration",
   };
   const projectFiles = stack ? applicationFiles(stack) : { ...application, ...customized };
-  for (const [path, content] of Object.entries(projectFiles)) await put(target, path, content);
+  for (const [path, content] of Object.entries(projectFiles))
+    await writeFileWithParentDirectories(target, path, content);
   if (stack && !Object.hasOwn(stack.files, "package.json")) await rm(join(target, "package.json"));
-  await put(target, "workflow.config.json", JSON.stringify(config, null, 2) + "\n");
+  await writeFileWithParentDirectories(
+    target,
+    "workflow.config.json",
+    JSON.stringify(config, null, 2) + "\n",
+  );
   const head = commit(target);
 
   const app = (role, id) => ({
@@ -178,16 +183,26 @@ jobs:
     apps: { writer: app("writer", 100), reviewer: app("reviewer", 200) },
   };
   await mkdir(join(target, dirname(session)), { mode: 0o700 });
-  await put(target, session, JSON.stringify(checkpoint, null, 2) + "\n", {
-    mode: 0o600,
-  });
+  await writeFileWithParentDirectories(
+    target,
+    session,
+    JSON.stringify(checkpoint, null, 2) + "\n",
+    {
+      mode: 0o600,
+    },
+  );
 
   // Only Git's rewritten template transport is available. Repository and Project
   // provisioning would call a real service, so fail and record those attempts.
   const accessLog = join(directory, "remote-access");
-  await put(directory, "bin/gh", `#!/bin/sh\necho gh >> "${accessLog}"\nexit 1\n`, { mode: 0o700 });
+  await writeFileWithParentDirectories(
+    directory,
+    "bin/gh",
+    `#!/bin/sh\necho gh >> "${accessLog}"\nexit 1\n`,
+    { mode: 0o700 },
+  );
   const preload = join(directory, "deny-live-api.mjs");
-  await put(
+  await writeFileWithParentDirectories(
     directory,
     "deny-live-api.mjs",
     `import { appendFileSync } from "node:fs";

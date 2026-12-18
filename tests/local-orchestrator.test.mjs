@@ -16,7 +16,7 @@ import {
   cleanupTaskArtifacts,
   repo,
   head,
-  fixture,
+  createOrchestratorFixture,
   openNativeDependency,
   readableIssueComments,
   hasReadableBlocker,
@@ -26,7 +26,7 @@ import {
   addReviewStory,
   reviewDecision,
   recoveryTestFile,
-  reviewRecoveryFixture,
+  createReviewRecoveryFixture,
   remoteDefaultBranch,
   coordinatorCheckout,
 } from "./helpers/local-orchestrator.mjs";
@@ -34,7 +34,7 @@ import {
 const setupStateUrl = pathToFileURL(resolve(sourceRoot, "scripts/lib/setup-state.mjs"));
 const { SetupState } = await import(setupStateUrl);
 test("local triage records fresh readiness and claims once without workflow dispatch", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   await f.orchestrator.ready(1, f.assessment());
   assert.equal(f.item.status, f.config.statuses.ready);
   const first = await f.orchestrator.claim(1);
@@ -49,7 +49,7 @@ test("local triage records fresh readiness and claims once without workflow disp
 
 test("local readiness cannot invent native blockers or accept unanswered questions", async () => {
   for (const change of [{ blockers: ["acme/service#2"] }, { questions: ["Which outcome?"] }]) {
-    const f = fixture();
+    const f = createOrchestratorFixture();
     await assert.rejects(() => f.orchestrator.ready(1, f.assessment(change)));
     assert.equal(f.item.status, f.config.statuses.backlog);
     assert.ok(
@@ -59,12 +59,12 @@ test("local readiness cannot invent native blockers or accept unanswered questio
 });
 
 test("local claiming rejects stale scope and native blocker-set changes", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   await f.orchestrator.ready(1, f.assessment());
   f.issue.body = "Changed acceptance criteria";
   await assert.rejects(() => f.orchestrator.claim(1));
   assert.equal(f.item.status, f.config.statuses.ready);
-  const g = fixture();
+  const g = createOrchestratorFixture();
   await g.orchestrator.ready(1, g.assessment());
   g.blockers.set(1, [
     {
@@ -79,7 +79,7 @@ test("local claiming rejects stale scope and native blocker-set changes", async 
 });
 
 test("a stale In Progress claim points to scope recovery", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   await f.orchestrator.ready(1, f.assessment());
   await f.orchestrator.claim(1);
   f.issue.body = "Corrected acceptance criteria";
@@ -89,7 +89,7 @@ test("a stale In Progress claim points to scope recovery", async () => {
 });
 
 test("scope recovery rebinds the same In Progress claim and invalidates its Green handoff", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   assert.equal(typeof f.orchestrator.rescope, "function");
   await f.orchestrator.ready(1, f.assessment());
   const original = await f.orchestrator.claim(1);
@@ -158,7 +158,7 @@ test("scope recovery verifies revised tests after an interrupted Red handoff", a
   git("config", "commit.gpgsign", "false");
 
   const store = { release() {} };
-  const f = fixture({ store });
+  const f = createOrchestratorFixture({ store });
   const testFile = "tests/outcome.test.mjs";
   const expectedPath = join(cwd, ".git", "expected.json");
   Object.assign(f.config, {
@@ -262,7 +262,7 @@ test(${JSON.stringify(name)}, () => strictEqual(outcome, ${expected}));
 });
 
 test("scope recovery accepts a changed native blocker set after all blockers complete", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   assert.equal(typeof f.orchestrator.rescope, "function");
   await f.orchestrator.ready(1, f.assessment());
   const original = await f.orchestrator.claim(1);
@@ -287,7 +287,7 @@ test("scope recovery accepts a changed native blocker set after all blockers com
 });
 
 test("scope recovery leaves active state intact when its prerequisites fail", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   assert.equal(typeof f.orchestrator.rescope, "function");
   const oldAssessment = f.assessment();
   await f.orchestrator.ready(1, oldAssessment);
@@ -327,7 +327,7 @@ test("scope recovery leaves active state intact when its prerequisites fail", as
 });
 
 test("local readiness keeps a blocked issue in Backlog until its dependencies complete", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   const blocker = openNativeDependency(f);
   const assessment = f.assessment({ blockers: [`${repo}#2`] });
   for (const state of ["open", "closed"]) {
@@ -348,7 +348,7 @@ const operatorDecision = {
 };
 
 test("dependency-only triage stays in Backlog without an operator signal", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   const dependency = openNativeDependency(f);
   await f.orchestrator.ready(1, f.assessment({ ready: false, blockers: [`${repo}#2`] }));
   assert.equal(f.item.status, f.config.statuses.backlog);
@@ -357,7 +357,7 @@ test("dependency-only triage stays in Backlog without an operator signal", async
 });
 
 test("ordinary triage questions surface the operator decision on the issue", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   const dependency = openNativeDependency(f);
   const question = "Should the release retain the legacy export or remove it?";
   await f.orchestrator.ready(
@@ -373,7 +373,7 @@ test("ordinary triage questions surface the operator decision on the issue", asy
 });
 
 test("triage publishes the configured label and a readable operator action only once", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   f.config.labels.needsHuman = "team:operator-input";
   f.issue.labels.push({ name: "existing-label" });
   const report = f.assessment({
@@ -401,7 +401,7 @@ test("triage publishes the configured label and a readable operator action only 
 });
 
 test("operator clearance permits fresh triage while native dependencies still gate Ready", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   const dependency = openNativeDependency(f);
   const nativeRefs = { blockers: [`${repo}#2`] };
   await f.orchestrator.ready(
@@ -443,7 +443,7 @@ test("operator clearance permits fresh triage while native dependencies still ga
 });
 
 test("delivery can report a blocker without dropping the current claim", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   await f.orchestrator.ready(1, f.assessment());
   const claim = await f.orchestrator.claim(1);
   const publishingScope = {
@@ -463,7 +463,7 @@ test("delivery can report a blocker without dropping the current claim", async (
 });
 
 test("review honors the linked issue's human-attention label", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   await f.orchestrator.ready(1, f.assessment());
   await f.orchestrator.claim(1);
   f.issue.labels.push({ name: f.config.labels.needsHuman });
@@ -474,7 +474,7 @@ test("review honors the linked issue's human-attention label", async () => {
 for (const configuredLimit of [undefined, 3, 7]) {
   const limit = configuredLimit ?? 5;
   test(`local readiness enforces the ${limit}-story Ready limit across the Project`, async () => {
-    const f = fixture();
+    const f = createOrchestratorFixture();
     if (configuredLimit === undefined) delete f.config.maxReady;
     else f.config.maxReady = configuredLimit;
     const ready = f.config.statuses.ready;
@@ -514,7 +514,7 @@ for (const configuredLimit of [undefined, 3, 7]) {
 }
 
 test("a replenishment pass fills only available Ready slots and reopens after a claim", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   delete f.config.maxReady;
   const { backlog, ready, inProgress, review } = f.config.statuses;
   const dependency = openNativeDependency(f);
@@ -566,7 +566,7 @@ test("a replenishment pass fills only available Ready slots and reopens after a 
 });
 
 test("a small replenishment pass can exhaust eligible Backlog before filling Ready", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   const { backlog, ready } = f.config.statuses;
   openNativeDependency(f);
   const eligible = { ...f.issue, number: 2, node_id: "issue-node-2" };
@@ -586,7 +586,7 @@ test("a small replenishment pass can exhaust eligible Backlog before filling Rea
 });
 
 test("local claiming counts every active Project story and treats unknown work conservatively", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   await f.orchestrator.ready(1, f.assessment());
   f.project.items.push(
     ...Array.from({ length: 4 }, (_, index) => ({
@@ -605,19 +605,19 @@ test("local claiming counts every active Project story and treats unknown work c
 });
 
 test("local claiming rejects paused issues and unadmitted outsiders", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   await f.orchestrator.ready(1, f.assessment());
   f.issue.labels.push({ name: f.config.labels.paused });
   await assert.rejects(() => f.orchestrator.claim(1));
   assert.equal(f.item.status, f.config.statuses.ready);
-  const g = fixture();
+  const g = createOrchestratorFixture();
   g.issue.user.login = "outsider";
   await assert.rejects(() => g.orchestrator.ready(1, g.assessment()));
   assert.equal(g.item.status, g.config.statuses.backlog);
 });
 
 test("local review publishes through the separate reviewer at the exact current PR head", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   await f.orchestrator.ready(1, f.assessment());
   await f.orchestrator.claim(1);
   await f.orchestrator.review(7, f.review());
@@ -636,7 +636,7 @@ test("local review publishes through the separate reviewer at the exact current 
 });
 
 test("local review rejects stale heads and the PR author's own reviewer identity", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   await assert.rejects(() => f.orchestrator.review(7, f.review({ head: "b".repeat(40) })));
   assert.equal(f.publishedReviews.length, 0);
   f.pull.user = { login: "reviewer[bot]", id: 10102, type: "Bot" };
@@ -675,7 +675,7 @@ test("review requires current successful check runs from every configured publis
       [{ ...integration, id: 111, status: "queued", conclusion: null }, compile, integration],
     ],
   ]) {
-    const f = fixture({ ci: { requiredChecks } });
+    const f = createOrchestratorFixture({ ci: { requiredChecks } });
     f.pull.head.sha = candidate;
     f.checkRuns.set(
       head,
@@ -693,7 +693,7 @@ test("review requires current successful check runs from every configured publis
     assert.ok(!f.requests.some(({ path }) => path.includes(`/commits/${head}/check-runs`)), label);
   }
 
-  const f = fixture({ ci: { requiredChecks } });
+  const f = createOrchestratorFixture({ ci: { requiredChecks } });
   f.pull.head.sha = candidate;
   f.checkRuns.set(candidate, [
     integration,
@@ -707,7 +707,7 @@ test("review requires current successful check runs from every configured publis
 });
 
 test("local review stops conflicting instructions before another automatic fix", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   const result = await f.orchestrator.review(
     7,
     f.review({ verdict: "REQUEST_CHANGES", blockers: ["behavior:wrong-result"], conflicts: true }),
@@ -719,7 +719,7 @@ test("local review stops conflicting instructions before another automatic fix",
 });
 
 test("conflicting reviews surface the operator action on the linked issue and preserve the review pause", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   f.config.labels.needsHuman = "team:operator-input";
   await f.orchestrator.ready(1, f.assessment());
   await f.orchestrator.claim(1);
@@ -814,7 +814,7 @@ test("local sync rejects a default-branch merge without a GitHub-recognized clos
 });
 
 test("local sync never completes unrelated or unclaimed issues", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   f.pull.merged = true;
   await assert.rejects(() => f.orchestrator.sync(7));
   assert.notEqual(f.item.status, f.config.statuses.done);
@@ -903,7 +903,7 @@ test("local sync removes only the completed issue's empty reservation directory"
 
 test("local claim prepares artifacts for the accepted issue", async () => {
   const prepared = [];
-  const f = fixture({
+  const f = createOrchestratorFixture({
     store: {
       prepareIssueArtifacts(issue) {
         prepared.push(issue);
@@ -1183,7 +1183,7 @@ test("task artifact cleanup preserves an independent Git checkout inside registe
 });
 
 test("local admission checks current access rather than stale contributor association", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   f.issue.user.login = "outsider";
   f.issue.author_association = "COLLABORATOR";
   await assert.rejects(() => f.orchestrator.ready(1, f.assessment()));
@@ -1195,7 +1195,7 @@ test("local admission checks current access rather than stale contributor associ
 });
 
 test("local review preserves the lifetime cap recorded by legacy history", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   seedState(f, 7, {
     history: Array.from({ length: 10 }, (_, index) => ({
       head: `${index}`.padStart(40, "0"),
@@ -1207,7 +1207,7 @@ test("local review preserves the lifetime cap recorded by legacy history", async
   });
   await assert.rejects(() => f.orchestrator.review(7, f.review()));
   assert.equal(f.publishedReviews.length, 0);
-  const g = fixture();
+  const g = createOrchestratorFixture();
   seedState(g, 7, {
     history: Array.from({ length: 9 }, (_, index) => ({
       head: `${index}`.padStart(40, "0"),
@@ -1223,11 +1223,11 @@ test("local review preserves the lifetime cap recorded by legacy history", async
 });
 
 test("legacy pending hosted operations require reconciliation before local claims or reviews", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   seedState(f, 7, { pending: { operation: "legacy-operation", kind: "review", head } });
   await assert.rejects(() => f.orchestrator.review(7, f.review()));
   assert.equal(f.publishedReviews.length, 0);
-  const g = fixture();
+  const g = createOrchestratorFixture();
   g.item.status = g.config.statuses.ready;
   seedState(g, 1, {
     triagedDigest: issueDigest(g.issue),
@@ -1239,7 +1239,7 @@ test("legacy pending hosted operations require reconciliation before local claim
 });
 
 test("local review requires current-head Green whenever the linked claim has TDD evidence", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   seedState(f, 1, {
     claim: { issue: 1, branch: "agent/issue-1", digest: issueDigest(f.issue) },
     tdd: {
@@ -1253,7 +1253,7 @@ test("local review requires current-head Green whenever the linked claim has TDD
   });
   await assert.rejects(() => f.orchestrator.review(7, f.review()));
   assert.equal(f.publishedReviews.length, 0);
-  const g = fixture();
+  const g = createOrchestratorFixture();
   seedState(g, 1, {
     claim: { issue: 1, branch: "agent/issue-1", digest: issueDigest(g.issue) },
     tdd: {
@@ -1270,7 +1270,7 @@ test("local review requires current-head Green whenever the linked claim has TDD
 
 test("local sync cannot move a paused linked issue", async () => {
   for (const pauseKind of ["ledger", "label"]) {
-    const f = fixture();
+    const f = createOrchestratorFixture();
     f.item.status = f.config.statuses.review;
     f.pull.draft = true;
     seedState(f, 1, {
@@ -1285,7 +1285,7 @@ test("local sync cannot move a paused linked issue", async () => {
 });
 
 test("converting a reviewed PR to draft must acquire capacity before returning In Progress", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   await f.orchestrator.ready(1, f.assessment());
   await f.orchestrator.claim(1);
   await f.orchestrator.sync(7);
@@ -1311,7 +1311,7 @@ test("converting a reviewed PR to draft must acquire capacity before returning I
 
 test("an approval at the current head frees a story slot even with unresolved findings", async () => {
   for (const unresolvedCount of [0, 2]) {
-    const f = fixture();
+    const f = createOrchestratorFixture();
     await f.orchestrator.ready(1, f.assessment());
     addInProgressStories(f, 4);
     const { item } = addReviewStory(f, {
@@ -1346,7 +1346,7 @@ test("a pending, unverifiable, or rejected review reserves one slot without leav
   ];
   for (const [name, review] of cases) {
     for (const busyCount of [3, 4]) {
-      const f = fixture();
+      const f = createOrchestratorFixture();
       await f.orchestrator.ready(1, f.assessment());
       addInProgressStories(f, busyCount);
       const { item } = addReviewStory(f, review);
@@ -1371,7 +1371,7 @@ test("a pending, unverifiable, or rejected review reserves one slot without leav
 test("an unreadable or draft Project story reserves one slot", async () => {
   for (const content of [null, { __typename: "DraftIssue", title: "Draft awaiting review" }]) {
     for (const busyCount of [3, 4]) {
-      const f = fixture();
+      const f = createOrchestratorFixture();
       await f.orchestrator.ready(1, f.assessment());
       addInProgressStories(f, busyCount);
       f.project.items.push({ id: "review-story", status: f.config.statuses.review, content });
@@ -1387,7 +1387,7 @@ test("an unreadable or draft Project story reserves one slot", async () => {
 });
 
 test("a fresh push invalidates earlier approval and the next claim reads the new verdict", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   await f.orchestrator.ready(1, f.assessment());
   addInProgressStories(f, 4);
   const newHead = "b".repeat(40);
@@ -1404,7 +1404,7 @@ test("a fresh push invalidates earlier approval and the next claim reads the new
 });
 
 test("the latest decisive review from each reviewer takes effect at the current head", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   await f.orchestrator.ready(1, f.assessment());
   addInProgressStories(f, 4);
   addReviewStory(f, {
@@ -1421,7 +1421,7 @@ test("the latest decisive review from each reviewer takes effect at the current 
 });
 
 test("claim counts one Review story once at the five-story boundary", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   await f.orchestrator.ready(1, f.assessment());
   addInProgressStories(f, 3);
   const { item } = addReviewStory(f);
@@ -1432,7 +1432,7 @@ test("claim counts one Review story once at the five-story boundary", async () =
 });
 
 test("archived Review stories and explicit PR items do not block a new story claim", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   await f.orchestrator.ready(1, f.assessment());
   f.project.items.push(
     {
@@ -1453,7 +1453,7 @@ test("archived Review stories and explicit PR items do not block a new story cla
 
 test("accepted claims resume during Review work without starting another story", async () => {
   for (const ownStatus of ["inProgress", "review"]) {
-    const f = fixture();
+    const f = createOrchestratorFixture();
     await f.orchestrator.ready(1, f.assessment());
     const accepted = await f.orchestrator.claim(1);
     f.item.status = f.config.statuses[ownStatus];
@@ -1470,7 +1470,7 @@ test("accepted claims resume during Review work without starting another story",
 });
 
 test("review recovery refreshes an approved PR after it merges the trusted base", async (t) => {
-  const f = await reviewRecoveryFixture(t, "merge");
+  const f = await createReviewRecoveryFixture(t, "merge");
   const result = await f.resume();
   assert.equal(result.action, "review");
   assert.equal(result.head, f.candidate);
@@ -1496,7 +1496,7 @@ test("review recovery refreshes an approved PR after it merges the trusted base"
 });
 
 test("review recovery accepts a clean fixture merge with a separate source conflict", async (t) => {
-  const f = await reviewRecoveryFixture(t, "fixture-merge-clean");
+  const f = await createReviewRecoveryFixture(t, "fixture-merge-clean");
   f.check("queued", null);
   await assert.doesNotReject(async () => {
     const waiting = await f.resume();
@@ -1534,7 +1534,7 @@ test("review recovery accepts a clean fixture merge with a separate source confl
 });
 
 test("review recovery accepts a clean fixture merge with a separate gitlink conflict", async (t) => {
-  const f = await reviewRecoveryFixture(t, "fixture-merge-gitlink");
+  const f = await createReviewRecoveryFixture(t, "fixture-merge-gitlink");
   await assert.doesNotReject(async () => {
     const result = await f.resume();
     assert.equal(result.action, "review");
@@ -1544,42 +1544,42 @@ test("review recovery accepts a clean fixture merge with a separate gitlink conf
 });
 
 test("review recovery blocks a protected fixture conflict even if the PR version is kept", async (t) => {
-  const f = await reviewRecoveryFixture(t, "fixture-merge-conflict");
+  const f = await createReviewRecoveryFixture(t, "fixture-merge-conflict");
   await assert.rejects(f.resume, /conflict.*(?:fixture|test)|(?:fixture|test).*conflict/i);
   assert.equal(f.verification.length, 0);
   assert.deepEqual((await f.ledger(1)).tdd, f.previousTdd);
 });
 
 test("review recovery blocks candidate merge rules that hide a protected fixture conflict", async (t) => {
-  const f = await reviewRecoveryFixture(t, "fixture-merge-attributes");
+  const f = await createReviewRecoveryFixture(t, "fixture-merge-attributes");
   await assert.rejects(f.resume, /reconcil|handoff/i);
   assert.equal(f.verification.length, 0);
   assert.deepEqual((await f.ledger(1)).tdd, f.previousTdd);
 });
 
 test("review recovery blocks a protected test edit that is reverted before the candidate", async (t) => {
-  const f = await reviewRecoveryFixture(t, "transient-test-edit");
+  const f = await createReviewRecoveryFixture(t, "transient-test-edit");
   await assert.rejects(f.resume, /test|handoff/i);
   assert.equal(f.verification.length, 0);
   assert.deepEqual((await f.ledger(1)).tdd, f.previousTdd);
 });
 
 test("review recovery blocks a protected fixture edit after a clean merge", async (t) => {
-  const f = await reviewRecoveryFixture(t, "fixture-merge-later-edit");
+  const f = await createReviewRecoveryFixture(t, "fixture-merge-later-edit");
   await assert.rejects(f.resume, /test|fixture|handoff/i);
   assert.equal(f.verification.length, 0);
   assert.deepEqual((await f.ledger(1)).tdd, f.previousTdd);
 });
 
 test("review recovery blocks a merge with multiple upstream parents", async (t) => {
-  const f = await reviewRecoveryFixture(t, "octopus");
+  const f = await createReviewRecoveryFixture(t, "octopus");
   await assert.rejects(f.resume, /parent|ambiguous/i);
   assert.equal(f.verification.length, 0);
   assert.deepEqual((await f.ledger(1)).tdd, f.previousTdd);
 });
 
 test("review recovery runs accepted tests on an in-scope documentation follow-up and publishes once", async (t) => {
-  const f = await reviewRecoveryFixture(t, "docs");
+  const f = await createReviewRecoveryFixture(t, "docs");
   const result = await f.resume();
   assert.equal(result.action, "review");
   assert.ok(
@@ -1615,7 +1615,7 @@ test("review recovery blocks revised acceptance tests and unsafe candidate histo
     ["diverged", /ancestr|diverg|descend|rewrite|merge.base/i],
     ["scope", /scope|protect|path/i],
   ]) {
-    const f = await reviewRecoveryFixture(t, update);
+    const f = await createReviewRecoveryFixture(t, update);
     // Distinguish a missing feature from an actual recovery blocker.
     assert.equal(typeof f.orchestrator.resumeReview, "function");
     await assert.rejects(f.resume, explanation, update);
@@ -1629,7 +1629,7 @@ test("review recovery blocks revised acceptance tests and unsafe candidate histo
 });
 
 test("review recovery waits for passing CI on the exact candidate before assigning a reviewer", async (t) => {
-  const f = await reviewRecoveryFixture(t, "docs");
+  const f = await createReviewRecoveryFixture(t, "docs");
   for (const [status, conclusion] of [
     ["queued", null],
     ["completed", "failure"],
@@ -1648,7 +1648,7 @@ test("review recovery waits for passing CI on the exact candidate before assigni
 });
 
 test("review recovery preserves earlier evidence if the PR advances during verification", async (t) => {
-  const f = await reviewRecoveryFixture(t, "docs");
+  const f = await createReviewRecoveryFixture(t, "docs");
   assert.equal(typeof f.orchestrator.resumeReview, "function");
   const concurrentVerification = async (options) => {
     const report = await verifyCommits(options);
@@ -1664,7 +1664,7 @@ test("review recovery preserves earlier evidence if the PR advances during verif
 });
 
 test("review recovery rejects review publication after the assigned head advances", async (t) => {
-  const f = await reviewRecoveryFixture(t, "docs");
+  const f = await createReviewRecoveryFixture(t, "docs");
   const result = await f.resume();
   assert.equal(result.action, "review");
   await f.push();
@@ -1677,7 +1677,7 @@ test("review recovery rejects review publication after the assigned head advance
 });
 
 test("review recovery completes an interrupted status after the trusted base advances with the same comparison", async (t) => {
-  const f = await reviewRecoveryFixture(t, "docs");
+  const f = await createReviewRecoveryFixture(t, "docs");
   const result = await f.resume();
   assert.equal(result.action, "review");
 
@@ -1722,7 +1722,7 @@ test("review recovery completes an interrupted status after the trusted base adv
 });
 
 test("review recovery releases an unused reservation when newer CI starts during its write", async (t) => {
-  const f = await reviewRecoveryFixture(t, "docs");
+  const f = await createReviewRecoveryFixture(t, "docs");
   const reservationPath = `repos/${repo}/issues/comments/${f.comments.get(7)[0].id}`;
   const request = f.api.request;
   let rerunStarted = false;
@@ -1750,7 +1750,7 @@ test("review recovery releases an unused reservation when newer CI starts during
 });
 
 test("review recovery status detects an approved exempt claim whose PR head advances", async () => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   const exemption = { required: false, reason: "The accepted change contains documentation only" };
   await f.orchestrator.ready(1, f.assessment({ tdd: exemption }));
   await f.orchestrator.claim(1);
@@ -1770,7 +1770,7 @@ test("review recovery status detects an approved exempt claim whose PR head adva
 });
 
 test("a PR updated with trusted workflow and dependency manifest changes recovers with fresh Green and publishes once", async (t) => {
-  const f = await reviewRecoveryFixture(t, "update-branch");
+  const f = await createReviewRecoveryFixture(t, "update-branch");
   assert.notEqual(f.candidate, f.previousHead);
   const parents = execFileSync("git", ["rev-list", "--parents", "-n", "1", f.candidate], {
     cwd: f.root,
@@ -1826,7 +1826,7 @@ test("a PR updated with trusted workflow and dependency manifest changes recover
 });
 
 test("review refuses unrecovered Green from an ancestor head and points to resume-review", async (t) => {
-  const f = await reviewRecoveryFixture(t, "docs");
+  const f = await createReviewRecoveryFixture(t, "docs");
   const refusal = await f
     .newOrchestrator()
     .review(7, f.review({ head: f.candidate, round: 2 }), { root: f.root, git: f.git })
@@ -1840,7 +1840,7 @@ test("review refuses unrecovered Green from an ancestor head and points to resum
 });
 
 test("review keeps reconciliation guidance and omits resume-review when recorded Green is not an ancestor", async (t) => {
-  const f = await reviewRecoveryFixture(t, "diverged");
+  const f = await createReviewRecoveryFixture(t, "diverged");
   const refusal = await f
     .newOrchestrator()
     .review(7, f.review({ head: f.candidate, round: 2 }), { root: f.root, git: f.git })
@@ -1855,7 +1855,7 @@ test("review keeps reconciliation guidance and omits resume-review when recorded
 
 test("review recovery refuses a local default branch that differs from the remote", async (t) => {
   for (const mode of ["behind", "diverged"]) {
-    const f = await reviewRecoveryFixture(t, "docs");
+    const f = await createReviewRecoveryFixture(t, "docs");
     const { git, localTip, remoteTip } = await remoteDefaultBranch(t, f, mode);
     assert.notEqual(localTip, remoteTip);
     const refusal = await f
@@ -1874,7 +1874,7 @@ test("review recovery refuses a local default branch that differs from the remot
 });
 
 test("review recovery proceeds when the local default branch matches the remote", async (t) => {
-  const f = await reviewRecoveryFixture(t, "docs");
+  const f = await createReviewRecoveryFixture(t, "docs");
   const { git } = await remoteDefaultBranch(t, f, "equal");
   const result = await f
     .newOrchestrator()
@@ -1888,7 +1888,7 @@ for (const [mode, description] of [
   ["diverged", "has diverged from"],
 ]) {
   test(`ordinary review refuses before any write when the local default branch ${description} the remote`, async (t) => {
-    const f = fixture();
+    const f = createOrchestratorFixture();
     const { root, git, localTip, remoteTip } = await coordinatorCheckout(t, mode);
     assert.notEqual(localTip, remoteTip);
     const refusal = await f
@@ -1908,14 +1908,14 @@ for (const [mode, description] of [
 }
 
 test("ordinary review publishes when the local default branch matches the remote", async (t) => {
-  const f = fixture();
+  const f = createOrchestratorFixture();
   const { root, git } = await coordinatorCheckout(t, "equal");
   await f.newOrchestrator().review(7, f.review(), { root, git });
   assert.equal(f.publishedReviews.length, 1);
 });
 
 test("review recovery checks the default branch with the writer token so private adopters can fetch", async (t) => {
-  const f = await reviewRecoveryFixture(t, "docs");
+  const f = await createReviewRecoveryFixture(t, "docs");
   f.api.token = "synthetic-writer-token";
   const fetches = [];
   const git = (program, args, options) => {
@@ -1954,7 +1954,7 @@ for (const [phase, owner] of [
   ["tests", "tester"],
 ]) {
   test(`review omits resume-review guidance while the recorded ${owner} handoff is unfinished`, async (t) => {
-    const f = await reviewRecoveryFixture(t, "docs");
+    const f = await createReviewRecoveryFixture(t, "docs");
     const state = await f.ledger(1);
     seedState(f, 1, { ...state, tdd: { ...state.tdd, phase, owner } });
     const refusal = await f

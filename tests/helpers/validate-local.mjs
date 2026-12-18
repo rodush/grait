@@ -7,7 +7,7 @@ export const sourceRoot = fileURLToPath(new URL("../..", import.meta.url));
 
 const npmMock = fileURLToPath(new URL("./validation-npm.mjs", import.meta.url));
 
-export async function validationFixture(t) {
+export async function createValidationFixture(t) {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "grait-local-validation-")));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const bin = join(directory, "bin");

@@ -23,7 +23,7 @@ export const pem = privateKey.export({ type: "pkcs8", format: "pem" });
 
 export const repo = "acme/service";
 
-export function app(role = "writer") {
+export function createAppDefinition(role = "writer") {
   return {
     id: role === "writer" ? 101 : 102,
     botUserId: role === "writer" ? 10101 : 10102,
@@ -36,8 +36,8 @@ export function app(role = "writer") {
   };
 }
 
-export function registration(role = "writer") {
-  const value = app(role);
+export function createAppRegistration(role = "writer") {
+  const value = createAppDefinition(role);
   return {
     id: value.id,
     slug: value.slug,
@@ -48,17 +48,17 @@ export function registration(role = "writer") {
   };
 }
 
-export function installation(role = "writer") {
+export function createAppInstallation(role = "writer") {
   return {
     id: 501,
-    app_id: app(role).id,
+    app_id: createAppDefinition(role).id,
     account: { login: "acme" },
     permissions: apps.rolePermissions(role),
     suspended_at: null,
   };
 }
 
-export async function metadata(t) {
+export async function createPrivateStateStore(t) {
   const cwd = await mkdtemp(join(tmpdir(), "grait-private-state-test-"));
   const result = spawnSync("git", ["init", "--quiet"], { cwd, encoding: "utf8" });
   assert.equal(result.status, 0);
@@ -77,7 +77,7 @@ export async function metadata(t) {
   };
 }
 
-export function memoryStore(existing) {
+export function createMemoryStore(existing) {
   const snapshots = [];
   return {
     state: { version: 1, repo, apps: existing ? { writer: existing } : {} },

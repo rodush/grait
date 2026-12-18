@@ -1,7 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as tdd from "../scripts/lib/tdd.mjs";
-import { head, baseline, acceptanceDigest, config, handoff, evidence } from "./helpers/tdd.mjs";
+import {
+  head,
+  baseline,
+  acceptanceDigest,
+  createTddConfig,
+  createHandoffInput,
+  createTddEvidence,
+} from "./helpers/tdd.mjs";
 
 const expected = {
   issue: 12,
@@ -13,7 +20,7 @@ const expected = {
 };
 
 test("tester and implementer may use independent model/reasoning settings", () => {
-  const value = config();
+  const value = createTddConfig();
   assert.equal(tdd.validateTddConfig(value), value.tdd);
   assert.notEqual(value.tdd.profiles.tester.model, value.tdd.profiles.implementer.model);
   value.tdd.profiles.tester.permissions = "write-all";
@@ -21,23 +28,23 @@ test("tester and implementer may use independent model/reasoning settings", () =
 });
 
 test("write scopes reject intersections, including a protected descendant inside a broad scope", () => {
-  const overlap = config();
+  const overlap = createTddConfig();
   overlap.tdd.implementationPaths = ["tests/**", "src/application/**"];
   assert.doesNotThrow(() => tdd.validateTddConfig(overlap));
   assert.throws(
     () => tdd.assertRoleChanges([{ filename: "tests/case.py" }], "implementer", overlap),
     /cannot change/,
   );
-  const ancestor = config();
+  const ancestor = createTddConfig();
   ancestor.tdd.implementationPaths = ["src/**"];
   assert.throws(() => tdd.validateTddConfig(ancestor), /protected/i);
-  const outside = config();
+  const outside = createTddConfig();
   outside.tdd.testPatterns = ["other-tests/**"];
   assert.throws(() => tdd.validateTddConfig(outside), /allowlist|scope/i);
 });
 
 test("renames, deletions and traversal cannot cross a role's write boundary", () => {
-  const value = config();
+  const value = createTddConfig();
   assert.doesNotThrow(() =>
     tdd.assertRoleChanges([{ filename: "tests/case.mjs" }], "tester", value),
   );
@@ -64,7 +71,7 @@ test("renames, deletions and traversal cannot cross a role's write boundary", ()
 });
 
 test("a handoff is bound to one issue branch, acceptance digest and baseline commit", () => {
-  const state = handoff();
+  const state = createHandoffInput();
   assert.equal(state.owner, "tester");
   assert.equal(state.phase, "tests");
   assert.equal(state.baseline, baseline);
@@ -79,11 +86,11 @@ test("a handoff is bound to one issue branch, acceptance digest and baseline com
     { cycle: 0 },
     { cycle: 11 },
   ])
-    assert.throws(() => handoff(invalid), /handoff|baseline|cycle/i);
+    assert.throws(() => createHandoffInput(invalid), /handoff|baseline|cycle/i);
 });
 
 test("Red requires exactly the named new assertion failures", () => {
-  assert.match(tdd.validateEvidence(evidence(), expected), /^[a-f0-9]{64}$/);
+  assert.match(tdd.validateEvidence(createTddEvidence(), expected), /^[a-f0-9]{64}$/);
   for (const change of [
     { baselinePassed: false },
     { infrastructureErrors: ["dependency install failed"] },
@@ -111,28 +118,30 @@ test("Red requires exactly the named new assertion failures", () => {
     { passed: [""] },
   ])
     assert.throws(
-      () => tdd.validateEvidence(evidence(change), expected),
+      () => tdd.validateEvidence(createTddEvidence(change), expected),
       /evidence|Red|identity|identities|baseline|assertion|duplicate|stale/i,
     );
   assert.throws(
-    () => tdd.validateEvidence(evidence(), { ...expected, expectedFailures: [] }),
+    () => tdd.validateEvidence(createTddEvidence(), { ...expected, expectedFailures: [] }),
     /expected/i,
   );
   assert.throws(
-    () => tdd.validateEvidence(evidence({ passed: [], failed: [] }), expected),
+    () => tdd.validateEvidence(createTddEvidence({ passed: [], failed: [] }), expected),
     /executed/i,
   );
 });
 
 test("ownership moves exclusively tester to implementer and test revisions return to tester", () => {
-  const initial = handoff();
-  const implementing = tdd.handoffToImplementer(initial, evidence(), ["acceptance behavior"]);
+  const initial = createHandoffInput();
+  const implementing = tdd.handoffToImplementer(initial, createTddEvidence(), [
+    "acceptance behavior",
+  ]);
   assert.equal(initial.owner, "tester");
   assert.equal(implementing.owner, "implementer");
   assert.equal(implementing.redHead, head);
   assert.equal(implementing.evidence.length, 1);
   assert.throws(
-    () => tdd.handoffToImplementer(implementing, evidence(), ["acceptance behavior"]),
+    () => tdd.handoffToImplementer(implementing, createTddEvidence(), ["acceptance behavior"]),
     /own/i,
   );
   const revision = tdd.returnToTester(implementing, "Acceptance criterion needs another edge case");
@@ -145,10 +154,12 @@ test("ownership moves exclusively tester to implementer and test revisions retur
 });
 
 test("Green requires a nonempty fully passing suite at the implementation head", () => {
-  const implementing = tdd.handoffToImplementer(handoff(), evidence(), ["acceptance behavior"]);
+  const implementing = tdd.handoffToImplementer(createHandoffInput(), createTddEvidence(), [
+    "acceptance behavior",
+  ]);
   const newHead = "d".repeat(40);
   const state = { ...implementing, head: newHead };
-  const green = evidence({
+  const green = createTddEvidence({
     head: newHead,
     baseline: head,
     phase: "green",
@@ -169,7 +180,7 @@ test("Green requires a nonempty fully passing suite at the implementation head",
   );
   assert.throws(() => tdd.completeImplementation(state, { ...green, passed: [] }), /executed/i);
   assert.throws(() => tdd.completeImplementation(state, { ...green, head }), /stale/i);
-  assert.throws(() => tdd.completeImplementation(handoff(), green), /own/i);
+  assert.throws(() => tdd.completeImplementation(createHandoffInput(), green), /own/i);
 });
 
 test("triage exemptions must explicitly declare inapplicability and a concrete reason", () => {
@@ -200,7 +211,7 @@ test("triage exemptions must explicitly declare inapplicability and a concrete r
 });
 
 test("glob classification gives collocated tests precedence over overlapping production scopes", () => {
-  const value = config();
+  const value = createTddConfig();
   value.tdd.implementationPaths = ["src/application/**", "tests/**", "assets/**"];
   for (const path of [
     "tests/direct.py",
@@ -242,11 +253,11 @@ test("glob classification gives collocated tests precedence over overlapping pro
 
 test("test globs cannot escape the repository or grant writes to protected tests", () => {
   for (const pattern of ["../*.py", "/tests/**", "tests\\*.py", "tests/../../*.py"]) {
-    const value = config();
+    const value = createTddConfig();
     value.tdd.testPatterns = [pattern];
     assert.throws(() => tdd.validateTddConfig(value), /glob|pattern/i);
   }
-  const value = config();
+  const value = createTddConfig();
   value.tdd.implementationPaths = ["assets/**"];
   value.protectedPaths = ["src/application/security.spec.py"];
   assert.throws(

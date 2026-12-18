@@ -5,7 +5,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { issueDigest } from "../../scripts/lib/policy.mjs";
 import { createHandoff } from "../../scripts/lib/tdd.mjs";
-import { setupFixture } from "./setup-fixture.mjs";
+import { createSetupServiceFixture } from "./setup-fixture.mjs";
 
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 
@@ -44,8 +44,11 @@ export const requiredCheck = { name: "Delivery validation", appId: 7 };
 
 export const runLink = "https://github.com/acme/service/actions/runs/314";
 
-export async function fixture(t, { tdd = "green", exempt = false, runner } = {}) {
-  const f = await setupFixture({
+export async function createPullRequestPublicationFixture(
+  t,
+  { tdd = "green", exempt = false, runner } = {},
+) {
+  const f = await createSetupServiceFixture({
     configured: true,
     localEnabled: true,
     localApps: apps,
@@ -255,7 +258,7 @@ export function assertNoPullCreated(state) {
 }
 
 export async function publishValidatedCandidate(t) {
-  const f = await fixture(t, {
+  const f = await createPullRequestPublicationFixture(t, {
     runner: { command: [process.execPath, "{nodeAdapter}", "{testFiles}"] },
   });
   await writeFile(

@@ -9,7 +9,7 @@ import {
   installedApps,
   variables,
   rules,
-  fixture,
+  createSetupIntegrationFixture,
   noCloudProvisioning,
   assertWriterStatusBinding,
   selectCopilot,
@@ -17,10 +17,10 @@ import {
   assertPublishingIds,
   assertCleanSetupGuidance,
 } from "./helpers/setup-integration.mjs";
-import { value } from "./helpers/harness-runtime.mjs";
+import { readFlagValue } from "./helpers/harness-runtime.mjs";
 
 test("setup reuses local Apps and Project then publishes a validated writer-authored configuration PR", async (t) => {
-  const f = await fixture(t, {
+  const f = await createSetupIntegrationFixture(t, {
     hidePublishingApps: true,
     projectStatuses: { inProgress: "In Progress", review: "In Review" },
   });
@@ -81,7 +81,7 @@ test("setup reuses local Apps and Project then publishes a validated writer-auth
 });
 
 test("fresh setup provisions delivery and release rules only", async (t) => {
-  const f = await fixture(t, { rules: [] });
+  const f = await createSetupIntegrationFixture(t, { rules: [] });
   const result = await f.run("setup.mjs", ["--repo", "acme/service", "--yes", "--no-browser"]);
   assert.equal(result.status, 0);
   const { calls } = await f.state();
@@ -101,7 +101,7 @@ test("repeating provisioning and activation leaves an operator-disabled legacy r
     ["bootstrap.mjs", bootstrapArguments, "disabled"],
     ["activate.mjs", [], "active"],
   ]) {
-    const f = await fixture(t, { remoteOwners: "* @operator\n" });
+    const f = await createSetupIntegrationFixture(t, { remoteOwners: "* @operator\n" });
     const result = await f.run(entry, args);
     assert.equal(result.status, 0);
     const { calls } = await f.state();
@@ -124,7 +124,7 @@ test("repeating provisioning and activation leaves an operator-disabled legacy r
 });
 
 test("activation succeeds when only the supported rulesets were staged", async (t) => {
-  const f = await fixture(t, {
+  const f = await createSetupIntegrationFixture(t, {
     remoteOwners: "* @operator\n",
     rules: rules.filter(({ name }) => name !== "Human merge authority"),
   });
@@ -134,7 +134,7 @@ test("activation succeeds when only the supported rulesets were staged", async (
 });
 
 test("a failed configuration push retries only the saved exact branch without reprovisioning", async (t) => {
-  const f = await fixture(t, { failPush: true });
+  const f = await createSetupIntegrationFixture(t, { failPush: true });
   const first = await f.run("setup.mjs", ["--repo", "acme/service", "--yes", "--no-browser"]);
   assert.notEqual(first.status, 0);
   assert.match(first.output, /--publish/);
@@ -156,7 +156,7 @@ test("a failed configuration push retries only the saved exact branch without re
 });
 
 test("configuration publication refuses a dirty or changed saved branch", async (t) => {
-  const f = await fixture(t, { failPush: true });
+  const f = await createSetupIntegrationFixture(t, { failPush: true });
   await f.run("setup.mjs", ["--repo", "acme/service", "--yes", "--no-browser"]);
   await writeFile(join(f.directory, "unrelated-application.txt"), "Unrelated user work");
   await f.update({ failPush: false, calls: [], commands: [] });
@@ -171,7 +171,10 @@ test("configuration publication refuses a dirty or changed saved branch", async 
 });
 
 test("activation validates committed config, current CI, humans and installed Apps without provider prerequisites", async (t) => {
-  const f = await fixture(t, { remoteOwners: "* @operator\n", hidePublishingApps: true });
+  const f = await createSetupIntegrationFixture(t, {
+    remoteOwners: "* @operator\n",
+    hidePublishingApps: true,
+  });
   const result = await f.run("activate.mjs");
   assert.equal(result.status, 0, "The fake local activation happy path must finish");
   const state = await f.state();
@@ -193,7 +196,7 @@ test("activation cannot enable automation on failed CI, stale config or an unaut
     { remoteConfiguration: "{}" },
     { actor: { login: "outsider", id: 99, type: "User" } },
   ]) {
-    const f = await fixture(t, { remoteOwners: "* @operator\n", ...change });
+    const f = await createSetupIntegrationFixture(t, { remoteOwners: "* @operator\n", ...change });
     const result = await f.run("activate.mjs");
     assert.notEqual(result.status, 0);
     const state = await f.state();
@@ -235,7 +238,7 @@ test("native subscription preflight rechecks login and rejects API billing witho
       login: true,
     },
   ]) {
-    const f = await fixture(t, scenario);
+    const f = await createSetupIntegrationFixture(t, scenario);
     await writeFile(
       join(f.directory, ".git/subscription-check.mjs"),
       `import {requireSubscription} from '../scripts/lib/setup-process.mjs';\ntry { await requireSubscription(${JSON.stringify(scenario.harness)}, { login: ${Boolean(scenario.login)} }); console.log('subscription verified'); } catch(error) { console.error(error.message); process.exitCode=1; }`,
@@ -267,7 +270,10 @@ test("staged setup review permits only an explicit configured-human reviewer con
     },
     { options: { setupReview: true, reviewer: true }, accepted: true },
   ]) {
-    const f = await fixture(t, scenario.actor ? { actor: scenario.actor } : {});
+    const f = await createSetupIntegrationFixture(
+      t,
+      scenario.actor ? { actor: scenario.actor } : {},
+    );
     await writeFile(
       join(f.directory, ".git/context-check.mjs"),
       `import {localContext} from '../scripts/lib/local-context.mjs';\nlet context; try { context=await localContext(${JSON.stringify(scenario.options)}); console.log('review context verified'); } catch(error) { console.error(error.message); process.exitCode=1; } finally { await context?.store.release(); }`,
@@ -301,7 +307,10 @@ test("staged review and activation refuse host credentials that differ from reco
     },
   };
   for (const operation of ["context", "activate"]) {
-    const f = await fixture(t, { localApps: changedApps, remoteOwners: "* @operator\n" });
+    const f = await createSetupIntegrationFixture(t, {
+      localApps: changedApps,
+      remoteOwners: "* @operator\n",
+    });
     if (operation === "context")
       await writeFile(
         join(f.directory, ".git/context-check.mjs"),
@@ -326,7 +335,7 @@ test("staged review and activation refuse host credentials that differ from reco
 });
 
 test("existing integration publishes its original head as human before the App configuration push", async (t) => {
-  const f = await fixture(t);
+  const f = await createSetupIntegrationFixture(t);
   const branch = "chore/adopt-local-grait";
   f.git(["switch", "-c", branch]);
   await mkdir(join(f.directory, ".github/workflows"), { recursive: true });
@@ -383,7 +392,7 @@ test("existing integration publishes its original head as human before the App c
 
 test("Copilot native preflight uses installation version and optional OAuth login without fake auth status", async (t) => {
   for (const login of [false, true]) {
-    const f = await fixture(t);
+    const f = await createSetupIntegrationFixture(t);
     await writeFile(
       join(f.directory, ".git/copilot-preflight.mjs"),
       `import {requireSubscription} from '../scripts/lib/setup-process.mjs';\ntry { await requireSubscription('copilot', {login:${login}}); console.log('native preflight complete'); } catch(error) { console.error(error.message); process.exitCode=1; }`,
@@ -412,7 +421,7 @@ test("Copilot native preflight uses installation version and optional OAuth logi
 });
 
 test("Copilot setup uses its native login and preserves local publishing identity separation", async (t) => {
-  const f = await fixture(t);
+  const f = await createSetupIntegrationFixture(t);
   const result = await f.run("setup.mjs", [
     "--repo",
     "acme/service",
@@ -437,7 +446,7 @@ test("Copilot setup uses its native login and preserves local publishing identit
 });
 
 test("the orchestrator starts a scrubbed local Copilot session with the orchestrator role", async (t) => {
-  const f = await fixture(t, {
+  const f = await createSetupIntegrationFixture(t, {
     localEnabled: true,
     variables: variables.map((entry) =>
       entry.name === "AUTOMATION_ENABLED" ? { ...entry, value: "true" } : entry,
@@ -456,17 +465,17 @@ test("the orchestrator starts a scrubbed local Copilot session with the orchestr
   assert.deepEqual(native[0].args, ["--version"]);
   const launch = native.find(({ args }) => args.includes("--interactive"));
   assert.ok(launch);
-  assert.equal(value(launch.args, "--agent"), "grait-orchestrator");
-  assert.equal(value(launch.args, "--model"), "auto");
-  assert.equal(value(launch.args, "--effort"), "medium");
-  assert.match(value(launch.args, "--interactive"), /grait-orchestrator/);
+  assert.equal(readFlagValue(launch.args, "--agent"), "grait-orchestrator");
+  assert.equal(readFlagValue(launch.args, "--model"), "auto");
+  assert.equal(readFlagValue(launch.args, "--effort"), "medium");
+  assert.match(readFlagValue(launch.args, "--interactive"), /grait-orchestrator/);
   assert.equal(launch.cwd, f.directory);
   assert.ok(native.every(({ credentialNames }) => credentialNames.length === 0));
   assert.ok(!state.calls.some(({ path }) => /app-manifests|dispatches/.test(path)));
 });
 
 test("Copilot implementation launches in the accepted shared issue worktree with its selected profile", async (t) => {
-  const f = await fixture(t, {
+  const f = await createSetupIntegrationFixture(t, {
     localEnabled: true,
     variables: variables.map((entry) =>
       entry.name === "AUTOMATION_ENABLED" ? { ...entry, value: "true" } : entry,
@@ -530,10 +539,10 @@ test("Copilot implementation launches in the accepted shared issue worktree with
   );
   assert.ok(launch);
   assert.equal(launch.cwd, worktree);
-  assert.equal(value(launch.args, "--agent"), "grait-implement");
-  assert.equal(value(launch.args, "--model"), "gpt-5");
-  assert.equal(value(launch.args, "--effort"), "high");
-  assert.match(value(launch.args, "--interactive"), /claimed issue #1/);
+  assert.equal(readFlagValue(launch.args, "--agent"), "grait-implement");
+  assert.equal(readFlagValue(launch.args, "--model"), "gpt-5");
+  assert.equal(readFlagValue(launch.args, "--effort"), "high");
+  assert.match(readFlagValue(launch.args, "--interactive"), /claimed issue #1/);
   assert.equal(launch.credentialNames.length, 0);
   assert.ok(
     !state.commands.some(({ command, args }) => command === "git" && args.includes("fetch")),
@@ -548,7 +557,7 @@ const provisionedApps = Object.fromEntries(
 );
 
 test("setup records verified numeric App and bot IDs for both publishing roles", async (t) => {
-  const f = await fixture(t, {
+  const f = await createSetupIntegrationFixture(t, {
     localApps: provisionedApps,
     variables: withoutNumericBinding.filter(({ name }) => !name.endsWith("_LOGIN")),
   });
@@ -564,7 +573,7 @@ test("setup records verified numeric App and bot IDs for both publishing roles",
 });
 
 test("activation accepts renamed Apps when both authenticated identities retain their IDs", async (t) => {
-  const f = await fixture(t, {
+  const f = await createSetupIntegrationFixture(t, {
     localApps: {
       writer: { ...installedApps.writer, slug: "renamed-writer" },
       reviewer: { ...installedApps.reviewer, slug: "renamed-reviewer" },
@@ -600,7 +609,7 @@ test("activation rejects substituted App or bot IDs and equal bot identities", a
       remoteBots: { reviewer: { id: installedApps.writer.botUserId } },
     },
   ]) {
-    const f = await fixture(t, { remoteOwners: "* @operator\n", ...change });
+    const f = await createSetupIntegrationFixture(t, { remoteOwners: "* @operator\n", ...change });
     const result = await f.run("activate.mjs");
     assert.notEqual(result.status, 0, "Publishing identities must remain verified and distinct");
     const state = await f.state();
@@ -614,7 +623,7 @@ test("activation directs operators to clean setup for missing numeric publishing
     { variables: withoutNumericBinding },
     { localApps: { ...installedApps, writer: provisionedApps.writer } },
   ]) {
-    const f = await fixture(t, { remoteOwners: "* @operator\n", ...change });
+    const f = await createSetupIntegrationFixture(t, { remoteOwners: "* @operator\n", ...change });
     const original = await f.localState();
     const result = await f.run("activate.mjs");
 
@@ -635,7 +644,10 @@ test("ordinary activation rejects partial, malformed or ambiguous numeric bindin
     ),
     [...variables, { name: "AUTOMATION_APP_ID", value: "100" }],
   ]) {
-    const f = await fixture(t, { remoteOwners: "* @operator\n", variables: remoteVariables });
+    const f = await createSetupIntegrationFixture(t, {
+      remoteOwners: "* @operator\n",
+      variables: remoteVariables,
+    });
     const result = await f.run("activate.mjs");
     assert.notEqual(
       result.status,
@@ -651,7 +663,10 @@ test("setup directs operators to clean setup when repository publishing bindings
     withoutNumericBinding,
     [...withoutNumericBinding, publishingIdVariables[0]],
   ]) {
-    const f = await fixture(t, { localApps: provisionedApps, variables: recordedVariables });
+    const f = await createSetupIntegrationFixture(t, {
+      localApps: provisionedApps,
+      variables: recordedVariables,
+    });
     const original = await f.localState();
     const result = await f.run("setup.mjs", ["--repo", "acme/service", "--yes", "--no-browser"]);
 
@@ -672,7 +687,7 @@ test("setup directs operators to clean setup when repository publishing bindings
 });
 
 test("configuration publication recovery refuses a superseded writer App or bot ID", async (t) => {
-  const f = await fixture(t, { failPush: true });
+  const f = await createSetupIntegrationFixture(t, { failPush: true });
   const initial = await f.run("setup.mjs", ["--repo", "acme/service", "--yes", "--no-browser"]);
   assert.notEqual(initial.status, 0);
   assert.match(initial.output, /--publish/);
@@ -704,7 +719,7 @@ test("configuration publication recovery refuses a superseded writer App or bot 
 });
 
 test("numeric setup key import rejects an installed App owned by another account", async (t) => {
-  const f = await fixture(t, {
+  const f = await createSetupIntegrationFixture(t, {
     localApps: { reviewer: installedApps.reviewer },
     remoteApps: { writer: { owner: { login: "different-owner", id: 888, type: "Organization" } } },
   });

@@ -1,25 +1,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { harnessArguments } from "../scripts/lib/harness-runtime.mjs";
-import { value } from "./helpers/harness-runtime.mjs";
+import { readFlagValue } from "./helpers/harness-runtime.mjs";
 
 test("Copilot launch selects the native role effort explicit built-in model and interactive prompt", () => {
   const prompt = "Coordinate the accepted local issue";
   const defaultArgs = harnessArguments("copilot", { prompt });
-  assert.equal(value(defaultArgs, "--agent"), "grait-orchestrator");
-  assert.equal(value(defaultArgs, "--effort"), "medium");
-  assert.equal(value(defaultArgs, "--model"), "auto");
-  assert.equal(value(defaultArgs, "--interactive"), prompt);
+  assert.equal(readFlagValue(defaultArgs, "--agent"), "grait-orchestrator");
+  assert.equal(readFlagValue(defaultArgs, "--effort"), "medium");
+  assert.equal(readFlagValue(defaultArgs, "--model"), "auto");
+  assert.equal(readFlagValue(defaultArgs, "--interactive"), prompt);
   const selected = harnessArguments("copilot", {
     prompt,
     role: "review",
     profile: { model: "gpt-5", reasoning: "high" },
     reasoning: "medium",
   });
-  assert.equal(value(selected, "--agent"), "grait-review");
-  assert.equal(value(selected, "--effort"), "high");
-  assert.equal(value(selected, "--model"), "gpt-5");
-  assert.equal(value(selected, "--interactive"), prompt);
+  assert.equal(readFlagValue(selected, "--agent"), "grait-review");
+  assert.equal(readFlagValue(selected, "--effort"), "high");
+  assert.equal(readFlagValue(selected, "--model"), "gpt-5");
+  assert.equal(readFlagValue(selected, "--interactive"), prompt);
   assert.ok(!selected.includes("--allow-all-tools"));
   assert.ok(!selected.includes("--yolo"));
   assert.throws(() =>
@@ -45,6 +45,6 @@ test("Codex and Claude launch arguments keep their native profile meanings", () 
     reasoning: "medium",
   });
   assert.ok(claude.includes(prompt));
-  assert.equal(value(claude, "--model"), "claude-selected-model");
-  assert.equal(value(claude, "--effort"), "high");
+  assert.equal(readFlagValue(claude, "--model"), "claude-selected-model");
+  assert.equal(readFlagValue(claude, "--effort"), "high");
 });

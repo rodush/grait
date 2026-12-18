@@ -9,7 +9,7 @@ export const canonicalRuleset = {
   rules: [{ type: "creation" }, { type: "update" }, { type: "deletion" }],
 };
 
-export function releaseFixture({
+export function createReleaseFixture({
   exists = false,
   tagType = "commit",
   tagSha = "verified",

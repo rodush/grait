@@ -6,7 +6,7 @@ import {
   findHelperDefinitions,
   listHelperFiles,
   listTestFiles,
-  markdownSection,
+  extractMarkdownSectionBody,
   readText,
 } from "./helpers/test-structure.mjs";
 
@@ -66,7 +66,10 @@ test("test files contain only test cases and import their helper functions from 
 });
 
 test("the GRAIT development guide Coding guidelines section requires test files to hold only test cases and helpers to live in tests/helpers", async () => {
-  const section = markdownSection(await readText(developmentGuideUrl), "Coding guidelines");
+  const section = extractMarkdownSectionBody(
+    await readText(developmentGuideUrl),
+    "Coding guidelines",
+  );
   const problems = [
     /\btest files?\b[^.\n]*\bonly test cases\b/i.test(section)
       ? ""

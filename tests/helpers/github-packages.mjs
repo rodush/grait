@@ -8,8 +8,8 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { releaseTarball } from "./release-tarball.mjs";
-import { git } from "./git.mjs";
-import { scratchDirectory } from "./files.mjs";
+import { runGitCommand } from "./git.mjs";
+import { createScratchDirectory } from "./files.mjs";
 
 export const source = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -88,7 +88,7 @@ if (command === "view") {
 
 /** Exercise the publish entry point in a committed local checkout. */
 export async function runPublish(t, status) {
-  const root = await scratchDirectory(t, "grait-package-");
+  const root = await createScratchDirectory(t, "grait-package-");
   const npm = join(root, "bin", "npm");
   const calls = join(root, "registry.jsonl");
   const checkout = join(root, "checkout");
@@ -110,10 +110,10 @@ export async function runPublish(t, status) {
     writeFile(join(checkout, "LICENSE"), "Test license\n"),
     copyFile(entry, join(checkout, script)),
   ]);
-  git(checkout, "init", "-q", "-b", "main");
-  git(checkout, "remote", "add", "origin", graitPackageRepository.url);
-  git(checkout, "add", ".");
-  git(
+  runGitCommand(checkout, "init", "-q", "-b", "main");
+  runGitCommand(checkout, "remote", "add", "origin", graitPackageRepository.url);
+  runGitCommand(checkout, "add", ".");
+  runGitCommand(
     checkout,
     "-c",
     "user.name=GRAIT Tests",
@@ -125,7 +125,7 @@ export async function runPublish(t, status) {
     "-qm",
     "Publish fixture",
   );
-  const sha = git(checkout, "rev-parse", "HEAD");
+  const sha = runGitCommand(checkout, "rev-parse", "HEAD");
   const tarball = await releaseTarball(root, {
     manifest: packageManifest,
     executable: cli,
@@ -159,8 +159,8 @@ export async function runPublish(t, status) {
 }
 
 /** Create a scoped package as npm would place it under an install prefix. */
-export async function installedCLI(t, manifest) {
-  const root = await scratchDirectory(t, "grait-package-");
+export async function createInstalledPackage(t, manifest) {
+  const root = await createScratchDirectory(t, "grait-package-");
   const cliPath = join(root, "node_modules", npmName, "dist", "cli.mjs");
   const packageRoot = dirname(dirname(cliPath));
   await mkdir(dirname(cliPath), { recursive: true });
@@ -201,11 +201,11 @@ fs.writeFileSync(path.join(packageRoot, "dist/cli.mjs"), process.env.FIXTURE_NPM
 `;
 
 /** Return the registry's manifest from a local npm fixture, independent of the installed one. */
-export async function mockRegistry(
+export async function createMockRegistry(
   t,
   { root, unavailable = false, releaseManifest = packageManifest, executable = cli },
 ) {
-  const fixture = await scratchDirectory(t, "grait-package-");
+  const fixture = await createScratchDirectory(t, "grait-package-");
   const npm = join(fixture, "npm");
   await writeFile(npm, npmArchiveFixture, { mode: 0o755 });
   const variables = {
@@ -226,7 +226,7 @@ export async function mockRegistry(
 }
 
 /** Serve only canonical immutable source URLs for the claimed release. */
-export function mockSource(
+export function createMockSource(
   t,
   { version = release, executable = cli, revisions = [revision], manifest = packageManifest } = {},
 ) {

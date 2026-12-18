@@ -7,7 +7,7 @@ export const rules = repositoryRules([{ id: 42, login: "operator" }], 100, null,
 
 const failure = Object.assign(new Error("synthetic-secret-body"), { status: 403 });
 
-export function scenario({
+export function createRulesetInteractionScenario({
   phase = "activate",
   answers = ["completed"],
   mutate = () => {},

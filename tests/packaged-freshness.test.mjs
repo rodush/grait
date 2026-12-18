@@ -10,43 +10,43 @@ import {
   version,
   stateChanging,
   readOnly,
-  sourceRemote,
-  cloneTarget,
-  packaged,
+  createSourceRemote,
+  cloneSourceTarget,
+  loadPackagedGate,
   assertPasses,
   assertRefused,
   assertWarns,
   assertUpdateCommand,
   minimum,
-  mergeManifest,
-  remoteWithMinimum,
+  commitManifestOnRemote,
+  createRemoteWithMinimum,
   assertMinimumRejected,
 } from "./helpers/packaged-freshness.mjs";
-import { git, configureGitIdentity } from "./helpers/git.mjs";
+import { runGitCommand, configureGitIdentity } from "./helpers/git.mjs";
 
 test("a packaged CLI built from the source default-branch tip passes for every command", async (t) => {
-  const f = await sourceRemote(t);
-  await assertPasses(await packaged(t, f, cloneTarget(f), { revision: f.tip }));
+  const f = await createSourceRemote(t);
+  await assertPasses(await loadPackagedGate(t, f, cloneSourceTarget(f), { revision: f.tip }));
 });
 
 test("a same-version packaged CLI whose revision the default branch contains passes for every command", async (t) => {
-  const f = await sourceRemote(t);
-  await assertPasses(await packaged(t, f, cloneTarget(f), { revision: f.release }));
+  const f = await createSourceRemote(t);
+  await assertPasses(await loadPackagedGate(t, f, cloneSourceTarget(f), { revision: f.release }));
 });
 
 test("a same-version packaged release passes from a story checkout that lacks the default-branch tip", async (t) => {
-  const f = await sourceRemote(t);
-  const root = cloneTarget(f, { branch: "branch-build" });
-  const head = git(root, "rev-parse", "HEAD");
-  await assertPasses(await packaged(t, f, root, { revision: f.release }));
-  assert.equal(git(root, "rev-parse", "HEAD"), head);
+  const f = await createSourceRemote(t);
+  const root = cloneSourceTarget(f, { branch: "branch-build" });
+  const head = runGitCommand(root, "rev-parse", "HEAD");
+  await assertPasses(await loadPackagedGate(t, f, root, { revision: f.release }));
+  assert.equal(runGitCommand(root, "rev-parse", "HEAD"), head);
 });
 
 test("a same-version packaged release passes in a shallow checkout through credential-free fetches", async (t) => {
-  const f = await sourceRemote(t);
-  const root = cloneTarget(f, { shallow: true });
-  assert.equal(git(root, "rev-parse", "--is-shallow-repository"), "true");
-  const run = await packaged(t, f, root, { revision: f.release });
+  const f = await createSourceRemote(t);
+  const root = cloneSourceTarget(f, { shallow: true });
+  assert.equal(runGitCommand(root, "rev-parse", "--is-shallow-repository"), "true");
+  const run = await loadPackagedGate(t, f, root, { revision: f.release });
   await assertPasses(run);
   const fetches = run.calls.filter(({ args }) => args.includes("fetch"));
   assert.ok(fetches.length);
@@ -59,48 +59,50 @@ test("a same-version packaged release passes in a shallow checkout through crede
 });
 
 test("a same-version packaged CLI built from a branch outside default-branch history is refused", async (t) => {
-  const f = await sourceRemote(t);
-  const run = await packaged(t, f, cloneTarget(f), { revision: f.branchBuild });
+  const f = await createSourceRemote(t);
+  const run = await loadPackagedGate(t, f, cloneSourceTarget(f), { revision: f.branchBuild });
   await assertRefused(run);
   await assertWarns(run);
 });
 
 test("a same-version packaged CLI built on top of the default-branch tip is refused", async (t) => {
-  const f = await sourceRemote(t);
-  const root = cloneTarget(f, { branch: "ahead-build" });
-  await assertRefused(await packaged(t, f, root, { revision: f.aheadBuild }));
+  const f = await createSourceRemote(t);
+  const root = cloneSourceTarget(f, { branch: "ahead-build" });
+  await assertRefused(await loadPackagedGate(t, f, root, { revision: f.aheadBuild }));
 });
 
 test("a same-version packaged CLI built on top of the default-branch tip warns for read-only commands", async (t) => {
-  const f = await sourceRemote(t);
-  const root = cloneTarget(f, { branch: "ahead-build" });
-  await assertWarns(await packaged(t, f, root, { revision: f.aheadBuild }));
+  const f = await createSourceRemote(t);
+  const root = cloneSourceTarget(f, { branch: "ahead-build" });
+  await assertWarns(await loadPackagedGate(t, f, root, { revision: f.aheadBuild }));
 });
 
 test("a same-version packaged CLI whose revision is unknown to the checkout is refused", async (t) => {
-  const f = await sourceRemote(t);
-  await assertRefused(await packaged(t, f, cloneTarget(f), { revision: "c".repeat(40) }));
+  const f = await createSourceRemote(t);
+  await assertRefused(
+    await loadPackagedGate(t, f, cloneSourceTarget(f), { revision: "c".repeat(40) }),
+  );
 });
 
 test("a same-version packaged CLI outside default-branch history is refused in a shallow checkout", async (t) => {
-  const f = await sourceRemote(t);
-  const root = cloneTarget(f, { shallow: true });
-  await assertRefused(await packaged(t, f, root, { revision: f.branchBuild }));
+  const f = await createSourceRemote(t);
+  const root = cloneSourceTarget(f, { shallow: true });
+  await assertRefused(await loadPackagedGate(t, f, root, { revision: f.branchBuild }));
 });
 
 test("a same-version packaged CLI without a source revision is refused for state-changing commands", async (t) => {
-  const f = await sourceRemote(t);
-  await assertRefused(await packaged(t, f, cloneTarget(f), {}));
+  const f = await createSourceRemote(t);
+  await assertRefused(await loadPackagedGate(t, f, cloneSourceTarget(f), {}));
 });
 
 test("a same-version packaged CLI without a source revision warns for read-only commands", async (t) => {
-  const f = await sourceRemote(t);
-  await assertWarns(await packaged(t, f, cloneTarget(f), {}));
+  const f = await createSourceRemote(t);
+  await assertWarns(await loadPackagedGate(t, f, cloneSourceTarget(f), {}));
 });
 
 test("an older packaged CLI is refused even when the default branch contains its revision", async (t) => {
-  const f = await sourceRemote(t);
-  const run = await packaged(t, f, cloneTarget(f), {
+  const f = await createSourceRemote(t);
+  const run = await loadPackagedGate(t, f, cloneSourceTarget(f), {
     revision: f.release,
     runningVersion: "5.4.2",
   });
@@ -109,15 +111,18 @@ test("an older packaged CLI is refused even when the default branch contains its
 });
 
 test("a newer packaged CLI passes regardless of its revision", async (t) => {
-  const f = await sourceRemote(t);
+  const f = await createSourceRemote(t);
   await assertPasses(
-    await packaged(t, f, cloneTarget(f), { revision: f.branchBuild, runningVersion: "5.5.0" }),
+    await loadPackagedGate(t, f, cloneSourceTarget(f), {
+      revision: f.branchBuild,
+      runningVersion: "5.5.0",
+    }),
   );
 });
 
 test("the refusal for an older packaged CLI names the global update command", async (t) => {
-  const f = await sourceRemote(t);
-  const { gate } = await packaged(t, f, cloneTarget(f), {
+  const f = await createSourceRemote(t);
+  const { gate } = await loadPackagedGate(t, f, cloneSourceTarget(f), {
     revision: f.release,
     runningVersion: "5.4.2",
   });
@@ -130,8 +135,8 @@ test("the refusal for an older packaged CLI names the global update command", as
 });
 
 test("the refusal for a packaged branch build names the global update command", async (t) => {
-  const f = await sourceRemote(t);
-  const { gate } = await packaged(t, f, cloneTarget(f), { revision: f.branchBuild });
+  const f = await createSourceRemote(t);
+  const { gate } = await loadPackagedGate(t, f, cloneSourceTarget(f), { revision: f.branchBuild });
   for (const commandName of stateChanging)
     await assert.rejects(
       () => gate(commandName),
@@ -141,8 +146,8 @@ test("the refusal for a packaged branch build names the global update command", 
 });
 
 test("the read-only warning for an older packaged CLI names the global update command", async (t) => {
-  const f = await sourceRemote(t);
-  const { gate, warnings } = await packaged(t, f, cloneTarget(f), {
+  const f = await createSourceRemote(t);
+  const { gate, warnings } = await loadPackagedGate(t, f, cloneSourceTarget(f), {
     revision: f.release,
     runningVersion: "5.4.2",
   });
@@ -154,8 +159,10 @@ test("the read-only warning for an older packaged CLI names the global update co
 });
 
 test("the read-only warning for a packaged branch build names the global update command", async (t) => {
-  const f = await sourceRemote(t);
-  const { gate, warnings } = await packaged(t, f, cloneTarget(f), { revision: f.branchBuild });
+  const f = await createSourceRemote(t);
+  const { gate, warnings } = await loadPackagedGate(t, f, cloneSourceTarget(f), {
+    revision: f.branchBuild,
+  });
   for (const commandName of readOnly) {
     warnings.length = 0;
     await gate(commandName);
@@ -164,17 +171,17 @@ test("the read-only warning for a packaged branch build names the global update 
 });
 
 test("a packaged release stays refused for state-changing commands when shallow history cannot be fetched", async (t) => {
-  const f = await sourceRemote(t);
-  const root = cloneTarget(f, { shallow: true });
-  const { gate } = await packaged(t, f, root, { revision: f.release, failDeepening: true });
+  const f = await createSourceRemote(t);
+  const root = cloneSourceTarget(f, { shallow: true });
+  const { gate } = await loadPackagedGate(t, f, root, { revision: f.release, failDeepening: true });
   for (const commandName of stateChanging)
     await assert.rejects(() => gate(commandName), commandName);
 });
 
 test("a packaged release warns that freshness is unverified for read-only commands when shallow history cannot be fetched", async (t) => {
-  const f = await sourceRemote(t);
-  const root = cloneTarget(f, { shallow: true });
-  const { gate, warnings } = await packaged(t, f, root, {
+  const f = await createSourceRemote(t);
+  const root = cloneSourceTarget(f, { shallow: true });
+  const { gate, warnings } = await loadPackagedGate(t, f, root, {
     revision: f.release,
     failDeepening: true,
   });
@@ -189,14 +196,14 @@ test("a packaged release warns that freshness is unverified for read-only comman
 });
 
 test("an installation pin still decides for a packaged CLI whose revision the default branch contains", async (t) => {
-  const f = await sourceRemote(t);
-  const root = cloneTarget(f);
+  const f = await createSourceRemote(t);
+  const root = cloneSourceTarget(f);
   await mkdir(join(root, ".grait"));
   await writeFile(
     join(root, ".grait/installation.json"),
     JSON.stringify({ version, revision: f.tip }),
   );
-  const { gate } = await packaged(t, f, root, { revision: f.release });
+  const { gate } = await loadPackagedGate(t, f, root, { revision: f.release });
   for (const commandName of stateChanging)
     await assert.rejects(
       () => gate(commandName),
@@ -210,37 +217,43 @@ const betweenVersion = "5.3.0";
 const raisedMinimum = "5.5.0";
 const raisedVersion = "5.5.1";
 test("a packaged CLI at the minimum passes for every command while main's version is newer", async (t) => {
-  const f = await remoteWithMinimum(t);
+  const f = await createRemoteWithMinimum(t);
   await assertPasses(
-    await packaged(t, f, cloneTarget(f), { revision: f.release, runningVersion: minimum }),
+    await loadPackagedGate(t, f, cloneSourceTarget(f), {
+      revision: f.release,
+      runningVersion: minimum,
+    }),
   );
 });
 
 test("a packaged CLI between the minimum and main's version passes for every command", async (t) => {
-  const f = await remoteWithMinimum(t);
+  const f = await createRemoteWithMinimum(t);
   await assertPasses(
-    await packaged(t, f, cloneTarget(f), { revision: f.release, runningVersion: betweenVersion }),
+    await loadPackagedGate(t, f, cloneSourceTarget(f), {
+      revision: f.release,
+      runningVersion: betweenVersion,
+    }),
   );
 });
 
 test("a version bump on main that leaves the minimum unchanged keeps the previous release passing", async (t) => {
-  const f = await remoteWithMinimum(t);
+  const f = await createRemoteWithMinimum(t);
   const previous = f.tip;
-  await mergeManifest(f, raisedVersion, { graitMinCliVersion: minimum });
-  await assertPasses(await packaged(t, f, cloneTarget(f), { revision: previous }));
+  await commitManifestOnRemote(f, raisedVersion, { graitMinCliVersion: minimum });
+  await assertPasses(await loadPackagedGate(t, f, cloneSourceTarget(f), { revision: previous }));
 });
 
 test("a packaged CLI between the minimum and main's version passes in a shallow checkout", async (t) => {
-  const f = await remoteWithMinimum(t);
-  const root = cloneTarget(f, { shallow: true });
+  const f = await createRemoteWithMinimum(t);
+  const root = cloneSourceTarget(f, { shallow: true });
   await assertPasses(
-    await packaged(t, f, root, { revision: f.release, runningVersion: betweenVersion }),
+    await loadPackagedGate(t, f, root, { revision: f.release, runningVersion: betweenVersion }),
   );
 });
 
 test("a packaged CLI between the minimum and main's version stays refused when its revision is not in main's history", async (t) => {
-  const f = await remoteWithMinimum(t);
-  const run = await packaged(t, f, cloneTarget(f), {
+  const f = await createRemoteWithMinimum(t);
+  const run = await loadPackagedGate(t, f, cloneSourceTarget(f), {
     revision: f.branchBuild,
     runningVersion: betweenVersion,
   });
@@ -249,15 +262,17 @@ test("a packaged CLI between the minimum and main's version stays refused when i
 });
 
 test("a packaged CLI between the minimum and main's version stays refused without a source revision", async (t) => {
-  const f = await remoteWithMinimum(t);
-  const run = await packaged(t, f, cloneTarget(f), { runningVersion: betweenVersion });
+  const f = await createRemoteWithMinimum(t);
+  const run = await loadPackagedGate(t, f, cloneSourceTarget(f), {
+    runningVersion: betweenVersion,
+  });
   await assertRefused(run);
   await assertWarns(run);
 });
 
 test("the refusal below the minimum names the minimum and its update command", async (t) => {
-  const f = await remoteWithMinimum(t);
-  const { gate } = await packaged(t, f, cloneTarget(f), {
+  const f = await createRemoteWithMinimum(t);
+  const { gate } = await loadPackagedGate(t, f, cloneSourceTarget(f), {
     revision: f.release,
     runningVersion: belowMinimum,
   });
@@ -278,8 +293,8 @@ test("the refusal below the minimum names the minimum and its update command", a
 });
 
 test("the read-only warning below the minimum names the minimum and its update command", async (t) => {
-  const f = await remoteWithMinimum(t);
-  const { gate, warnings } = await packaged(t, f, cloneTarget(f), {
+  const f = await createRemoteWithMinimum(t);
+  const { gate, warnings } = await loadPackagedGate(t, f, cloneSourceTarget(f), {
     revision: f.release,
     runningVersion: belowMinimum,
   });
@@ -291,7 +306,7 @@ test("the read-only warning below the minimum names the minimum and its update c
 });
 
 test("a missing minimum on main refuses state-changing commands and warns for read-only ones", async (t) => {
-  await assertMinimumRejected(t, await sourceRemote(t), {});
+  await assertMinimumRejected(t, await createSourceRemote(t), {});
 });
 
 for (const [label, value] of [
@@ -304,17 +319,19 @@ for (const [label, value] of [
   ["null", null],
 ])
   test(`a malformed minimum on main (${label}) refuses state-changing commands and warns for read-only ones`, async (t) => {
-    await assertMinimumRejected(t, await sourceRemote(t), { graitMinCliVersion: value });
+    await assertMinimumRejected(t, await createSourceRemote(t), { graitMinCliVersion: value });
   });
 
 test("a minimum above main's version refuses state-changing commands and warns for read-only ones", async (t) => {
-  await assertMinimumRejected(t, await sourceRemote(t), { graitMinCliVersion: raisedMinimum });
+  await assertMinimumRejected(t, await createSourceRemote(t), {
+    graitMinCliVersion: raisedMinimum,
+  });
 });
 
 test("the refusal after a merge raises the minimum names the minimum, its npm command and the registry-free install", async (t) => {
-  const f = await sourceRemote(t);
-  await mergeManifest(f, raisedVersion, { graitMinCliVersion: raisedMinimum });
-  const { gate } = await packaged(t, f, cloneTarget(f), { revision: f.release });
+  const f = await createSourceRemote(t);
+  await commitManifestOnRemote(f, raisedVersion, { graitMinCliVersion: raisedMinimum });
+  const { gate } = await loadPackagedGate(t, f, cloneSourceTarget(f), { revision: f.release });
   for (const commandName of stateChanging)
     await assert.rejects(
       () => gate(commandName),
@@ -334,35 +351,38 @@ test("the refusal after a merge raises the minimum names the minimum, its npm co
 });
 
 test("a packaged CLI built from the tip that raised the minimum passes before that version is published", async (t) => {
-  const f = await sourceRemote(t);
-  const tip = await mergeManifest(f, raisedVersion, { graitMinCliVersion: raisedMinimum });
+  const f = await createSourceRemote(t);
+  const tip = await commitManifestOnRemote(f, raisedVersion, { graitMinCliVersion: raisedMinimum });
   await assertPasses(
-    await packaged(t, f, cloneTarget(f), { revision: tip, runningVersion: raisedVersion }),
+    await loadPackagedGate(t, f, cloneSourceTarget(f), {
+      revision: tip,
+      runningVersion: raisedVersion,
+    }),
   );
 });
 
 test("an installation pin does not depend on the minimum declared on main", async (t) => {
-  const f = await sourceRemote(t);
-  await mergeManifest(f, raisedVersion, {});
-  const root = cloneTarget(f);
+  const f = await createSourceRemote(t);
+  await commitManifestOnRemote(f, raisedVersion, {});
+  const root = cloneSourceTarget(f);
   await mkdir(join(root, ".grait"));
   await writeFile(join(root, ".grait/installation.json"), JSON.stringify({ version }));
-  await assertPasses(await packaged(t, f, root, { revision: f.release }));
+  await assertPasses(await loadPackagedGate(t, f, root, { revision: f.release }));
 });
 
 test("source scripts whose revision the default branch contains but that lack its tip stay refused", async (t) => {
-  const f = await sourceRemote(t);
+  const f = await createSourceRemote(t);
   const root = join(f.directory, "source");
-  git(f.directory, "clone", "--quiet", f.remote, root);
+  runGitCommand(f.directory, "clone", "--quiet", f.remote, root);
   configureGitIdentity(root, "Freshness Test");
-  git(root, "reset", "--quiet", "--hard", f.release);
+  runGitCommand(root, "reset", "--quiet", "--hard", f.release);
   await cp(join(sourceRoot, "scripts"), join(root, "scripts"), { recursive: true });
   await writeFile(
     join(root, "workflow.config.json"),
     JSON.stringify({ controllerRepository: "rodush/grait" }),
   );
-  git(root, "remote", "set-url", "origin", sourceUrl);
-  assert.equal(git(root, "rev-parse", "HEAD"), f.release);
+  runGitCommand(root, "remote", "set-url", "origin", sourceUrl);
+  assert.equal(runGitCommand(root, "rev-parse", "HEAD"), f.release);
   const { gateCliFreshness } = await import(
     pathToFileURL(join(root, "scripts/lib/freshness.mjs")).href
   );

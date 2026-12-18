@@ -3,7 +3,12 @@ import assert from "node:assert/strict";
 import { cp, lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { digest, expected, repository, adapter } from "./helpers/verification.mjs";
+import {
+  digest,
+  expected,
+  createVerificationRepository,
+  adapter,
+} from "./helpers/verification.mjs";
 
 const sourceRoot =
   process.env.GRAIT_TEST_SOURCE_ROOT || fileURLToPath(new URL("..", import.meta.url));
@@ -33,7 +38,7 @@ const green = {
 };
 
 test("local verification runs exact committed Red and Green snapshots with bound sanitized evidence", async (t) => {
-  const f = await repository(t);
+  const f = await createVerificationRepository(t);
   const baseline = await f.commit(passing);
   const red = await f.commit(failing);
   const implementation = await f.commit(green);
@@ -72,7 +77,7 @@ test("local verification runs exact committed Red and Green snapshots with bound
 });
 
 test("local verification tells operators how to configure a missing application runner", async (t) => {
-  const fixture = await repository(t);
+  const fixture = await createVerificationRepository(t);
   const baseline = await fixture.commit(passing);
   const candidate = await fixture.commit(failing);
   await assert.rejects(
@@ -87,7 +92,7 @@ test("local verification tells operators how to configure a missing application 
 });
 
 test("local verification strips credentials and native session homes from both snapshots", async (t) => {
-  const f = await repository(t);
+  const f = await createVerificationRepository(t);
   const baseline = await f.commit(passing);
   const red = await f.commit(failing);
   const names = ["GH_TOKEN", "PROJECT_TOKEN", "OPENAI_API_KEY", "CODEX_HOME", "HOME"];
@@ -135,7 +140,7 @@ test("local verification rejects infrastructure errors, wrong Red failures and i
     { report: failing, exit: 2 },
     { report: failing, output: "private-multiline-test-output\nnot-json" },
   ]) {
-    const f = await repository(t);
+    const f = await createVerificationRepository(t);
     const baseline = await f.commit(passing);
     const red = await f.commit(scenario.report, scenario);
     await assert.rejects(
@@ -148,7 +153,7 @@ test("local verification rejects infrastructure errors, wrong Red failures and i
 });
 
 test("Green verification reproduces accepted Red and cannot omit accepted test identities", async (t) => {
-  const f = await repository(t);
+  const f = await createVerificationRepository(t);
   const baseline = await f.commit(passing);
   const red = await f.commit(failing);
   const missingAccepted = await f.commit(passing);
@@ -166,7 +171,7 @@ test("Green verification reproduces accepted Red and cannot omit accepted test i
 });
 
 test("a valid empty baseline can precede the first acceptance test", async (t) => {
-  const f = await repository(t);
+  const f = await createVerificationRepository(t);
   const empty = await f.commit({ passed: [], failed: [], infrastructureErrors: [] });
   const red = await f.commit({
     passed: [],
@@ -179,7 +184,7 @@ test("a valid empty baseline can precede the first acceptance test", async (t) =
 });
 
 test("the Node adapter keeps acceptance identities stable across temporary committed paths", async (t) => {
-  const f = await repository(t);
+  const f = await createVerificationRepository(t);
   await mkdir(join(f.root, "scripts/adapters"), { recursive: true });
   for (const filename of ["node-suite.mjs", "node-test-reporter.mjs", "test-observation.mjs"])
     await cp(

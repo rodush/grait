@@ -4,7 +4,7 @@ import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { setupFixture } from "./setup-fixture.mjs";
+import { createSetupServiceFixture } from "./setup-fixture.mjs";
 import { issueDigest } from "../../scripts/lib/policy.mjs";
 
 const sourceRoot =
@@ -54,7 +54,7 @@ export const stateComment = (state, number = 1) => ({
   body: `<!-- workflow-state:v1 -->\n\n\`\`\`json\n${JSON.stringify(state)}\n\`\`\``,
 });
 
-export async function installation(t) {
+export async function createInstalledPackageDirectory(t) {
   const directory = await mkdtemp(join(tmpdir(), "grait-runtime-package-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   await cp(join(sourceRoot, "dist"), join(directory, "dist"), { recursive: true });
@@ -62,9 +62,12 @@ export async function installation(t) {
   return { directory, cli: join(directory, "dist/cli.mjs") };
 }
 
-export async function fixture(t, { active = true, claimed = true, headState = "current" } = {}) {
-  const installed = await installation(t);
-  const f = await setupFixture({
+export async function createInstalledRuntimeFixture(
+  t,
+  { active = true, claimed = true, headState = "current" } = {},
+) {
+  const installed = await createInstalledPackageDirectory(t);
+  const f = await createSetupServiceFixture({
     configured: true,
     localEnabled: active,
     localApps: apps,

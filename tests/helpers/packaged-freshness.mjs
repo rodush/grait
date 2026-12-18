@@ -1,5 +1,5 @@
-import { git, configureGitIdentity, commitFile } from "./git.mjs";
-import { scratchDirectory } from "./files.mjs";
+import { runGitCommand, configureGitIdentity, commitFile } from "./git.mjs";
+import { createScratchDirectory } from "./files.mjs";
 import assert from "node:assert/strict";
 import { cp, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -33,38 +33,41 @@ export const stateChanging = [
 
 export const readOnly = ["orchestrator status", "github checks"];
 
-const manifest = (value, extra = {}) =>
+const formatPackageManifest = (value, extra = {}) =>
   JSON.stringify({ type: "module", version: value, ...extra });
 
 /**
  * A source-like remote: a release commit, two merges without a release, and a branch that
  * forked from the release commit and never merged.
  */
-export async function sourceRemote(t) {
-  const directory = await scratchDirectory(t, "grait-packaged-freshness-");
+export async function createSourceRemote(t) {
+  const directory = await createScratchDirectory(t, "grait-packaged-freshness-");
   const remote = join(directory, "remote");
   await mkdir(remote);
-  git(remote, "init", "--initial-branch=main");
+  runGitCommand(remote, "init", "--initial-branch=main");
   configureGitIdentity(remote, "Freshness Test");
   const release = await commitFile(
     remote,
     "package.json",
-    manifest(version, { graitMinCliVersion: version }),
+    formatPackageManifest(version, { graitMinCliVersion: version }),
   );
-  git(remote, "switch", "--quiet", "-c", "branch-build");
+  runGitCommand(remote, "switch", "--quiet", "-c", "branch-build");
   const branchBuild = await commitFile(remote, "docs/branch.md", "branch work\n");
-  git(remote, "switch", "--quiet", "main");
+  runGitCommand(remote, "switch", "--quiet", "main");
   await commitFile(remote, "docs/first.md", "merge without release\n");
   const tip = await commitFile(remote, "docs/second.md", "another merge without release\n");
-  git(remote, "switch", "--quiet", "-c", "ahead-build");
+  runGitCommand(remote, "switch", "--quiet", "-c", "ahead-build");
   const aheadBuild = await commitFile(remote, "docs/ahead.md", "built on top of main\n");
-  git(remote, "switch", "--quiet", "main");
+  runGitCommand(remote, "switch", "--quiet", "main");
   return { directory, remote, release, branchBuild, aheadBuild, tip };
 }
 
-export function cloneTarget(f, { branch = "main", shallow = false, origin = sourceUrl } = {}) {
+export function cloneSourceTarget(
+  f,
+  { branch = "main", shallow = false, origin = sourceUrl } = {},
+) {
   const root = join(f.directory, "target");
-  git(
+  runGitCommand(
     f.directory,
     "clone",
     "--quiet",
@@ -75,12 +78,12 @@ export function cloneTarget(f, { branch = "main", shallow = false, origin = sour
     root,
   );
   configureGitIdentity(root, "Freshness Test");
-  git(root, "remote", "set-url", "origin", origin);
+  runGitCommand(root, "remote", "set-url", "origin", origin);
   return root;
 }
 
 /** Loads the gate as a packaged runtime with the given release identity. */
-export async function packaged(
+export async function loadPackagedGate(
   t,
   f,
   root,
@@ -96,7 +99,7 @@ export async function packaged(
   for (const path of ["package.json", "dist/package.json"])
     await writeFile(
       join(installed, path),
-      manifest(runningVersion, revision ? { graitSourceRevision: revision } : {}),
+      formatPackageManifest(runningVersion, revision ? { graitSourceRevision: revision } : {}),
     );
   globalThis.GRAIT_BUNDLED = true;
   let gateCliFreshness;
@@ -166,19 +169,21 @@ export const minimum = "5.2.0";
 const minimumField = /graitMinCliVersion/;
 
 /** Merges a manifest change into the remote default branch and returns the new tip. */
-export function mergeManifest(f, mainVersion, extra) {
-  return commitFile(f.remote, "package.json", manifest(mainVersion, extra));
+export function commitManifestOnRemote(f, mainVersion, extra) {
+  return commitFile(f.remote, "package.json", formatPackageManifest(mainVersion, extra));
 }
 
-export async function remoteWithMinimum(t, graitMinCliVersion = minimum) {
-  const f = await sourceRemote(t);
-  f.tip = await mergeManifest(f, version, { graitMinCliVersion });
+export async function createRemoteWithMinimum(t, graitMinCliVersion = minimum) {
+  const f = await createSourceRemote(t);
+  f.tip = await commitManifestOnRemote(f, version, { graitMinCliVersion });
   return f;
 }
 
 export async function assertMinimumRejected(t, f, extra) {
-  await mergeManifest(f, version, extra);
-  const { gate, warnings } = await packaged(t, f, cloneTarget(f), { revision: f.release });
+  await commitManifestOnRemote(f, version, extra);
+  const { gate, warnings } = await loadPackagedGate(t, f, cloneSourceTarget(f), {
+    revision: f.release,
+  });
   for (const commandName of stateChanging)
     await assert.rejects(() => gate(commandName), minimumField, commandName);
   for (const commandName of readOnly) {

@@ -2,23 +2,23 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { git } from "./git.mjs";
-import { scratchDirectory } from "./files.mjs";
+import { runGitCommand } from "./git.mjs";
+import { createScratchDirectory } from "./files.mjs";
 
 export const digest = "a".repeat(64);
 
 export const expected = ["accepted behavior"];
 
-export async function repository(t) {
-  const root = await scratchDirectory(t, "grait-verification-test-");
-  git(root, "init", "--quiet");
+export async function createVerificationRepository(t) {
+  const root = await createScratchDirectory(t, "grait-verification-test-");
+  runGitCommand(root, "init", "--quiet");
   await writeFile(join(root, "adapter.mjs"), adapter);
   const logPath = join(root, "execution-log.jsonl");
   await writeFile(join(root, ".gitignore"), "execution-log.jsonl\n");
   async function commit(report, { exit, output } = {}) {
     await writeFile(join(root, "report.json"), JSON.stringify({ report, exit, output }));
-    git(root, "add", "--all");
-    git(
+    runGitCommand(root, "add", "--all");
+    runGitCommand(
       root,
       "-c",
       "user.name=GRAIT Acceptance",
@@ -30,7 +30,7 @@ export async function repository(t) {
       "-m",
       "test: commit verification state",
     );
-    return git(root, "rev-parse", "HEAD");
+    return runGitCommand(root, "rev-parse", "HEAD");
   }
   return {
     root,

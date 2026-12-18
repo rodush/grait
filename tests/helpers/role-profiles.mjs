@@ -57,7 +57,7 @@ export function profilesFor(engine) {
   );
 }
 
-export async function templateFixture(t) {
+export async function createTemplateFixture(t) {
   const path = await mkdtemp(join(tmpdir(), "grait-role-profiles-"));
   t.after(() => rm(path, { recursive: true, force: true }));
   await Promise.all(

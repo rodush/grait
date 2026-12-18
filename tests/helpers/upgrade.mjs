@@ -26,7 +26,7 @@ const cliSource = fileURLToPath(new URL("../../dist/cli.mjs", import.meta.url));
 
 export const fetchedCliOutput = "Running the fetched GRAIT fixture";
 
-export async function installedFixture(
+export async function createInstalledFixture(
   t,
   { runtimeRevision = newRevision, fetchedRevision, registry, fetchedRelease } = {},
 ) {

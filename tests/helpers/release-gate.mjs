@@ -1,4 +1,4 @@
-import { git, configureGitIdentity } from "./git.mjs";
+import { runGitCommand, configureGitIdentity } from "./git.mjs";
 import { editJson, setVersion } from "./files.mjs";
 import { rmSync } from "node:fs";
 import test from "node:test";
@@ -28,16 +28,16 @@ export const adopterRepository = "acme/service";
 const excluded = new Set([".git", "node_modules", "dist", ".grait"]);
 
 function commitAll(directory, message) {
-  git(directory, "add", "--all");
-  git(directory, "commit", "--quiet", "--allow-empty", "-m", message);
+  runGitCommand(directory, "add", "--all");
+  runGitCommand(directory, "commit", "--quiet", "--allow-empty", "-m", message);
 }
 
-const setMinimum = (directory, minimum) =>
+const setMinimumCliVersion = (directory, minimum) =>
   editJson(join(directory, "package.json"), (value) => {
     value.graitMinCliVersion = minimum;
   });
 
-async function bump(directory) {
+async function incrementMajorVersion(directory) {
   const { version } = JSON.parse(await readFile(join(directory, "package.json"), "utf8"));
   const [major] = version.split(".").map(Number);
   await setVersion(directory, `${major + 1}.0.0`);
@@ -52,12 +52,12 @@ async function addChangelogEntry(directory) {
   );
 }
 
-function run(directory, program, args, env = process.env) {
+function runProgramInDirectory(directory, program, args, env = process.env) {
   return execFileSync(program, args, { cwd: directory, env, encoding: "utf8", stdio: "pipe" });
 }
 
 const generateHarnesses = (directory) =>
-  run(directory, process.execPath, ["scripts/harnesses.mjs"]);
+  runProgramInDirectory(directory, process.execPath, ["scripts/harnesses.mjs"]);
 
 const changes = {
   async bundle(directory) {
@@ -92,7 +92,16 @@ const changes = {
     });
     generateHarnesses(directory);
     assert.match(
-      git(directory, "status", "--porcelain", "--", ".claude", ".codex", ".github", ".agents"),
+      runGitCommand(
+        directory,
+        "status",
+        "--porcelain",
+        "--",
+        ".claude",
+        ".codex",
+        ".github",
+        ".agents",
+      ),
       /\S/,
       "fixture precondition: the generated adapters changed",
     );
@@ -113,13 +122,13 @@ const changes = {
       await editJson(join(directory, file), rename);
   },
   async missingMinimum(directory) {
-    await setMinimum(directory, undefined);
+    await setMinimumCliVersion(directory, undefined);
   },
   async malformedMinimum(directory) {
-    await setMinimum(directory, "0.1");
+    await setMinimumCliVersion(directory, "0.1");
   },
   async minimumAboveVersion(directory) {
-    await setMinimum(directory, "9999.0.0");
+    await setMinimumCliVersion(directory, "9999.0.0");
   },
   async docs(directory) {
     await mkdir(join(directory, "docs/project"), { recursive: true });
@@ -137,7 +146,7 @@ const sharedHistories = new Map();
  * @returns {Promise<{remote: string, modules: string, version: string, major: number}>} The
  *   shared remote, the module directory to link, and the current release version.
  */
-function sharedHistory(repository) {
+function getSharedHistory(repository) {
   if (!sharedHistories.has(repository))
     sharedHistories.set(repository, buildSharedHistory(repository));
   return sharedHistories.get(repository);
@@ -156,14 +165,14 @@ async function buildSharedHistory(repository) {
     await editJson(join(remote, "workflow.config.json"), (value) => {
       value.controllerRepository = repository;
     });
-  git(remote, "init", "--quiet", "--initial-branch=main");
+  runGitCommand(remote, "init", "--quiet", "--initial-branch=main");
   configureGitIdentity(remote, "Release Gate Test");
   await appendFile(join(remote, ".git/info/exclude"), "\nnode_modules\n");
   await symlink(modules, join(remote, "node_modules"));
   const { version } = JSON.parse(await readFile(join(remote, "package.json"), "utf8"));
   await setVersion(remote, "0.0.1");
   // A minimum below every version these histories use, so only the cases that edit it vary it.
-  await setMinimum(remote, "0.0.1");
+  await setMinimumCliVersion(remote, "0.0.1");
   commitAll(remote, "Previous release");
   await setVersion(remote, version);
   commitAll(remote, "Current release");
@@ -179,7 +188,7 @@ async function buildSharedHistory(repository) {
  *   receive the major of the current release. `branch` selects the checked-out
  *   branch, `origin` overrides its remote URL, and `actionsRepository` sets GITHUB_REPOSITORY.
  */
-export async function fixture(
+export async function createReleaseGateFixture(
   t,
   {
     merged = [],
@@ -197,8 +206,8 @@ export async function fixture(
   const directory = await mkdtemp(join(tmpdir(), "grait-release-gate-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const remote = join(directory, "remote");
-  const base = await sharedHistory(repository);
-  git(directory, "clone", "--quiet", pathToFileURL(base.remote).href, remote);
+  const base = await getSharedHistory(repository);
+  runGitCommand(directory, "clone", "--quiet", pathToFileURL(base.remote).href, remote);
   configureGitIdentity(remote, "Release Gate Test");
   await appendFile(join(remote, ".git/info/exclude"), "\nnode_modules\n");
   await symlink(base.modules, join(remote, "node_modules"));
@@ -207,13 +216,13 @@ export async function fixture(
     await changes[name](remote);
     commitAll(remote, `Merge ${name} without a release`);
   }
-  git(remote, "switch", "--quiet", "-c", "candidate");
+  runGitCommand(remote, "switch", "--quiet", "-c", "candidate");
   for (const name of candidate) await changes[name](remote);
-  if (bumped) await bump(remote);
+  if (bumped) await incrementMajorVersion(remote);
   if (candidateVersion) await setVersion(remote, candidateVersion(major, version));
   if (bumped || candidateVersion) await addChangelogEntry(remote);
   commitAll(remote, "Candidate");
-  git(remote, "switch", "--quiet", "main");
+  runGitCommand(remote, "switch", "--quiet", "main");
   const mainTip = mainVersion?.(major, version) ?? version;
   if (mainVersion) {
     await setVersion(remote, mainTip);
@@ -222,7 +231,7 @@ export async function fixture(
 
   const root = join(directory, "checkout");
   const remoteUrl = pathToFileURL(remote).href;
-  git(
+  runGitCommand(
     directory,
     "clone",
     "--quiet",
@@ -233,10 +242,16 @@ export async function fixture(
     root,
   );
   configureGitIdentity(root, "Release Gate Test");
-  git(root, "remote", "set-url", "origin", origin ?? `https://github.com/${repository}.git`);
+  runGitCommand(
+    root,
+    "remote",
+    "set-url",
+    "origin",
+    origin ?? `https://github.com/${repository}.git`,
+  );
   await appendFile(join(root, ".git/info/exclude"), "\nnode_modules\n");
   await symlink(modules, join(root, "node_modules"));
-  if (shallow) assert.equal(git(root, "rev-parse", "--is-shallow-repository"), "true");
+  if (shallow) assert.equal(runGitCommand(root, "rev-parse", "--is-shallow-repository"), "true");
 
   // Network Git commands resolve the repository URL to the local remote; nothing leaves the disk.
   const bin = join(directory, "bin");
@@ -268,7 +283,7 @@ exec "${realGit}" "$@"
     GIT_TERMINAL_PROMPT: "0",
   });
   // CI builds the local bundle before it runs the checks.
-  run(root, process.execPath, ["scripts/bundle.mjs"], env);
+  runProgramInDirectory(root, process.execPath, ["scripts/bundle.mjs"], env);
   const result = spawnSync("npm", ["run", "check"], { cwd: root, env, encoding: "utf8" });
   return { status: result.status, output: `${result.stdout}\n${result.stderr}`, version, mainTip };
 }

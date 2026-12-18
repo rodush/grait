@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import {
   sourceRoot,
-  validationFixture,
+  createValidationFixture,
   isOutsideWorktree,
   advertisedDiagnostics,
 } from "./helpers/validate-local.mjs";
@@ -13,7 +13,7 @@ import {
 const checks = ["check", "bundle:check", "format:check", "lint:md"];
 
 test("local validation reports concurrent mixed results and keeps full diagnostics", async (t) => {
-  const fixture = await validationFixture(t);
+  const fixture = await createValidationFixture(t);
   fixture.env.GRAIT_VALIDATION_SCENARIO = "mixed";
   // Resolve the outer npm using the real PATH. Its validate:local script sees the test npm.
   const npm = execFileSync("which", ["npm"], { encoding: "utf8" }).trim();
@@ -63,7 +63,7 @@ test("local validation reports concurrent mixed results and keeps full diagnosti
 });
 
 test("opt-in dry-run packaging works with an unusable caller npm cache and log path", async (t) => {
-  const fixture = await validationFixture(t);
+  const fixture = await createValidationFixture(t);
   const unusable = join(fixture.directory, "not-a-directory");
   await writeFile(unusable, "");
   fixture.env.npm_config_cache = join(unusable, "cache");
@@ -89,7 +89,7 @@ test("opt-in dry-run packaging works with an unusable caller npm cache and log p
 });
 
 test("local validation reports the check cause after an incidental npm warning", async (t) => {
-  const fixture = await validationFixture(t);
+  const fixture = await createValidationFixture(t);
   fixture.env.GRAIT_VALIDATION_SCENARIO = "warning-before-check-failure";
   const result = spawnSync(
     process.execPath,

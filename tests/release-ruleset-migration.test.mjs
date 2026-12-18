@@ -4,13 +4,13 @@ import {
   humanBypass,
   formerCreation,
   formerImmutability,
-  scenario,
+  createRulesetMigrationScenario,
   assertContinuouslyProtected,
   assertConsolidated,
 } from "./helpers/release-ruleset-migration.mjs";
 
 test("setup migrates both legacy release rules without any enforcement gap and reuses the result", async () => {
-  const f = scenario();
+  const f = createRulesetMigrationScenario();
   await assert.doesNotReject(f.run);
   assertContinuouslyProtected(f.snapshots);
   const id = assertConsolidated(f.policies, humanBypass);
@@ -20,7 +20,7 @@ test("setup migrates both legacy release rules without any enforcement gap and r
 });
 
 test("activation migrates legacy staged rules using the configured release App", async () => {
-  const f = scenario({ phase: "activate", releaseApp: "456" });
+  const f = createRulesetMigrationScenario({ phase: "activate", releaseApp: "456" });
   await assert.doesNotReject(f.run);
   assertContinuouslyProtected(f.snapshots);
   assertConsolidated(f.policies, [
@@ -29,7 +29,7 @@ test("activation migrates legacy staged rules using the configured release App",
 });
 
 test("a failed consolidated write retains both existing protections for a retry", async () => {
-  const f = scenario();
+  const f = createRulesetMigrationScenario();
   f.failNext(({ body }) => body?.name === "Release tag protections");
   await assert.rejects(f.run, { code: "RULESET_SETUP_PENDING" });
   assert.deepEqual(
@@ -46,7 +46,7 @@ test("a failed consolidated write retains both existing protections for a retry"
 });
 
 test("a retry after legacy cleanup fails keeps the consolidated ruleset active and removes remnants", async () => {
-  const f = scenario();
+  const f = createRulesetMigrationScenario();
   f.failNext(({ method }) => method === "DELETE");
   await assert.rejects(f.run, { code: "RULESET_SETUP_PENDING" });
   assertContinuouslyProtected(f.snapshots);

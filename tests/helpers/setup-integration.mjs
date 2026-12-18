@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { setupFixture } from "./setup-fixture.mjs";
+import { createSetupServiceFixture } from "./setup-fixture.mjs";
 
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 
@@ -49,8 +49,8 @@ export const rules = [
   enforcement: name.toLowerCase().includes("release") ? "active" : "disabled",
 }));
 
-export async function fixture(t, overrides = {}) {
-  const f = await setupFixture({
+export async function createSetupIntegrationFixture(t, overrides = {}) {
+  const f = await createSetupServiceFixture({
     configured: true,
     localApps: installedApps,
     variables,

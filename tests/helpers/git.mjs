@@ -13,7 +13,7 @@ const IDENTITY_SUFFIX = / Test$/;
  * @param {...string} args - Git arguments.
  * @returns {string} Trimmed standard output.
  */
-export function git(cwd, ...args) {
+export function runGitCommand(cwd, ...args) {
   return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 }
 
@@ -24,7 +24,7 @@ export function git(cwd, ...args) {
  * @param {...string} args - Git arguments.
  * @returns {string} Trimmed standard output.
  */
-export function gitWithEnvironment(cwd, env, ...args) {
+export function runGitCommandWithEnvironment(cwd, env, ...args) {
   const result = spawnSync("git", args, {
     cwd,
     env,
@@ -43,9 +43,9 @@ export function gitWithEnvironment(cwd, env, ...args) {
  */
 export function configureGitIdentity(directory, name) {
   const email = `${name.replace(IDENTITY_SUFFIX, "").toLowerCase().replaceAll(" ", "-")}@example.test`;
-  git(directory, "config", "user.name", name);
-  git(directory, "config", "user.email", email);
-  git(directory, "config", "commit.gpgsign", "false");
+  runGitCommand(directory, "config", "user.name", name);
+  runGitCommand(directory, "config", "user.email", email);
+  runGitCommand(directory, "config", "commit.gpgsign", "false");
 }
 
 /**
@@ -58,7 +58,7 @@ export function configureGitIdentity(directory, name) {
 export async function commitFile(directory, path, content) {
   await mkdir(dirname(join(directory, path)), { recursive: true });
   await writeFile(join(directory, path), content);
-  git(directory, "add", "--", path);
-  git(directory, "commit", "-m", `Update ${path}`);
-  return git(directory, "rev-parse", "HEAD");
+  runGitCommand(directory, "add", "--", path);
+  runGitCommand(directory, "commit", "-m", `Update ${path}`);
+  return runGitCommand(directory, "rev-parse", "HEAD");
 }

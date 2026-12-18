@@ -10,7 +10,7 @@ import {
   assertMinimumRequired,
   assertPassed,
   assertStillGated,
-  fixture,
+  createReleaseGateFixture,
   sourceRepository,
 } from "./helpers/release-gate.mjs";
 
@@ -185,4 +185,4 @@ const cases = [
 ];
 
 for (const [name, options, verify] of cases)
-  test(`the release gate ${name}`, async (t) => verify(await fixture(t, options)));
+  test(`the release gate ${name}`, async (t) => verify(await createReleaseGateFixture(t, options)));

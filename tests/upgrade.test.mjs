@@ -11,14 +11,14 @@ import {
   applicationPath,
   agentInstructions,
   fetchedCliOutput,
-  installedFixture,
+  createInstalledFixture,
 } from "./helpers/upgrade.mjs";
 
 await ensureBuiltCLI();
 
 const recordPath = ".grait/installation.json";
 test("an unpinned upgrade previews the verified Git package revision without writing", async (t) => {
-  const f = await installedFixture(t);
+  const f = await createInstalledFixture(t);
   const before = await f.snapshot();
   const preview = f.run("upgrade", "--plan");
   assert.equal(preview.status, 0);
@@ -30,7 +30,7 @@ test("an unpinned upgrade previews the verified Git package revision without wri
 });
 
 test("an unpinned registry upgrade uses the verified release and requires confirmation", async (t) => {
-  const f = await installedFixture(t, { registry: { publishedRevision: newRevision } });
+  const f = await createInstalledFixture(t, { registry: { publishedRevision: newRevision } });
   const before = await f.snapshot();
   const version = f.run("--version").output.trim();
   assert.equal(f.upgrade("--plan").status, 0, "The explicit pin verifies against the same release");
@@ -53,7 +53,7 @@ test("an unpinned registry upgrade uses the verified release and requires confir
 });
 
 test("a CI-built registry release migrates the existing adopter validation check to the exact package", async (t) => {
-  const f = await installedFixture(t, {
+  const f = await createInstalledFixture(t, {
     registry: { ciBuild: true, publishedRevision: newRevision },
   });
   const before = await f.read(workflowPath);
@@ -81,7 +81,7 @@ test("a CI-built registry release migrates the existing adopter validation check
 });
 
 test("an unpinned upgrade gives recovery guidance when running provenance is missing", async (t) => {
-  const f = await installedFixture(t, { runtimeRevision: null });
+  const f = await createInstalledFixture(t, { runtimeRevision: null });
   const before = await f.snapshot();
   const failed = f.run("upgrade", "--yes");
   assert.notEqual(failed.status, 0);
@@ -93,7 +93,7 @@ test("an unpinned upgrade gives recovery guidance when running provenance is mis
 });
 
 test("an unpinned upgrade rejects registry metadata that differs from the published release", async (t) => {
-  const f = await installedFixture(t, { registry: { publishedRevision: oldRevision } });
+  const f = await createInstalledFixture(t, { registry: { publishedRevision: oldRevision } });
   const before = await f.snapshot();
   const failed = f.run("upgrade", "--yes");
   assert.notEqual(failed.status, 0);
@@ -105,7 +105,7 @@ test("an unpinned upgrade rejects registry metadata that differs from the publis
 });
 
 test("an inferred revision must match the pending upgrade before recovery", async (t) => {
-  const f = await installedFixture(t, {
+  const f = await createInstalledFixture(t, {
     runtimeRevision: oldRevision,
     fetchedRevision: newRevision,
   });
@@ -127,7 +127,7 @@ test("an inferred revision must match the pending upgrade before recovery", asyn
 });
 
 test("a pinned upgrade previews and applies new managed artifacts and ownership, then repeats unchanged", async (t) => {
-  const f = await installedFixture(t);
+  const f = await createInstalledFixture(t);
   const before = await f.snapshot();
   const head = f.git("rev-parse", "HEAD");
   const version = f.run("--version").output.trim();
@@ -187,7 +187,7 @@ test("a pinned upgrade previews and applies new managed artifacts and ownership,
 });
 
 test("a pinned upgrade preserves local text outside managed blocks and project-owned files", async (t) => {
-  const f = await installedFixture(t);
+  const f = await createInstalledFixture(t);
   const projectInstructions = "# Revised application instructions\n\nRun the project CI checks.\n";
   const additionalInstructions = "\n## Project note\n\nRetain the local deployment procedure.\n";
   const codexModel = 'model = "project-model"\n\n';
@@ -225,7 +225,7 @@ test("a pinned upgrade preserves local text outside managed blocks and project-o
 });
 
 test("a pinned upgrade reports drift inside a managed block before writing", async (t) => {
-  const f = await installedFixture(t);
+  const f = await createInstalledFixture(t);
   const changed = (await f.read("AGENTS.md")).replace(
     "Workflow policy for Service.",
     "Locally changed managed text.",
@@ -245,7 +245,7 @@ test("a pinned upgrade reports drift inside a managed block before writing", asy
 });
 
 test("an upgrade can preview a requested Git revision from a checkout", async (t) => {
-  const f = await installedFixture(t, {
+  const f = await createInstalledFixture(t, {
     runtimeRevision: null,
     fetchedRevision: newRevision,
   });
@@ -260,7 +260,7 @@ test("an upgrade can preview a requested Git revision from a checkout", async (t
 });
 
 test("an older GRAIT package delegates an upgrade pinned to a Git prefix", async (t) => {
-  const f = await installedFixture(t, {
+  const f = await createInstalledFixture(t, {
     runtimeRevision: oldRevision,
     fetchedRevision: newRevision,
   });
@@ -285,7 +285,7 @@ test("an older GRAIT package delegates an upgrade pinned to a Git prefix", async
 });
 
 test("an explicit upgrade prefix resolves the exact published CI package and uses its full SHA", async (t) => {
-  const f = await installedFixture(t, {
+  const f = await createInstalledFixture(t, {
     runtimeRevision: oldRevision,
     fetchedRelease: { sourceRevision: newRevision },
   });
@@ -295,7 +295,7 @@ test("an explicit upgrade prefix resolves the exact published CI package and use
   assert.equal(record.revision, newRevision);
   assert.ok((await f.read(workflowPath)).includes("@rodush/grait@" + record.version));
 
-  const wrongRelease = await installedFixture(t, {
+  const wrongRelease = await createInstalledFixture(t, {
     runtimeRevision: oldRevision,
     fetchedRelease: { resolvedRevision: newRevision, sourceRevision: oldRevision },
   });
@@ -306,7 +306,7 @@ test("an explicit upgrade prefix resolves the exact published CI package and use
 });
 
 test("an unavailable upgrade revision fails without writing the project", async (t) => {
-  const f = await installedFixture(t);
+  const f = await createInstalledFixture(t);
   const before = await f.snapshot();
   const result = f.run("upgrade", "--revision", oldRevision, "--yes");
   assert.notEqual(result.status, 0);
@@ -321,7 +321,7 @@ test("an unavailable upgrade revision fails without writing the project", async 
 });
 
 test("an upgrade refuses to run a fetched package with a mismatched Git revision", async (t) => {
-  const f = await installedFixture(t, {
+  const f = await createInstalledFixture(t, {
     runtimeRevision: null,
     fetchedRevision: oldRevision,
   });

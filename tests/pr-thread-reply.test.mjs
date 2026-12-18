@@ -14,18 +14,18 @@ import {
   ledgerComment,
   pull,
   reviewComment,
-  projectItems,
-  fixture,
+  createProjectItems,
+  createThreadReplyFixture,
   assertOnlyReplyWrites,
   assertRefused,
   assertPosted,
   writer,
   reviewer,
-  readSource,
+  readSourceFile,
 } from "./helpers/pr-thread-reply.mjs";
 
 test("github reply posts in the thread as the writer App and reports the recorded reply", async (t) => {
-  const f = await fixture(t);
+  const f = await createThreadReplyFixture(t);
   const result = await f.reply(writer);
   assertPosted(result, writer);
   assert.match(result.output, new RegExp(`\\b${replyId}\\b`));
@@ -34,7 +34,7 @@ test("github reply posts in the thread as the writer App and reports the recorde
 });
 
 test("orchestrator reply posts in the thread as the reviewer App and reports the recorded reply", async (t) => {
-  const f = await fixture(t);
+  const f = await createThreadReplyFixture(t);
   const result = await f.reply(reviewer);
   assertPosted(result, reviewer);
   assert.match(result.output, new RegExp(`\\b${replyId}\\b`));
@@ -43,23 +43,23 @@ test("orchestrator reply posts in the thread as the reviewer App and reports the
 });
 
 test("a reply ID is normalized to the root comment of its thread", async (t) => {
-  const f = await fixture(t);
+  const f = await createThreadReplyFixture(t);
   for (const command of commands) assertPosted(await f.reply(command, { comment: "502" }), command);
 });
 
 test("replies are allowed for claimed work in Review without Green evidence, a clean tree or the issue branch", async (t) => {
-  const f = await fixture(t);
+  const f = await createThreadReplyFixture(t);
   await writeFile(join(f.directory, "src/uncommitted.txt"), "local work");
   assert.notEqual(f.git(["branch", "--show-current"]), "agent/issue-1");
   for (const command of commands)
     assertPosted(
-      await f.reply(command, { changes: { projectItems: projectItems("In Review") } }),
+      await f.reply(command, { changes: { projectItems: createProjectItems("In Review") } }),
       command,
     );
 });
 
 test("a reviewer reply is independent of the review assignment and records no review round", async (t) => {
-  const f = await fixture(t);
+  const f = await createThreadReplyFixture(t);
   const pullLedger = [
     ledgerComment(799, {
       version: 1,
@@ -71,7 +71,7 @@ test("a reviewer reply is independent of the review assignment and records no re
 });
 
 test("replies fail when GitHub records an author other than the expected App bot user", async (t) => {
-  const f = await fixture(t);
+  const f = await createThreadReplyFixture(t);
   for (const command of commands) {
     const result = await f.reply(command, {
       changes: { replyAuthor: { id: 42, login: "operator", type: "User" } },
@@ -85,33 +85,33 @@ test("replies fail when GitHub records an author other than the expected App bot
 });
 
 test("replies refuse a non-positive or malformed PR number", async (t) => {
-  const f = await fixture(t);
+  const f = await createThreadReplyFixture(t);
   for (const pr of ["0", "-3", "abc", "99x"]) await assertRefused(f, { pr }, /--pr|PR number/i);
 });
 
 test("replies refuse a non-positive or malformed comment ID", async (t) => {
-  const f = await fixture(t);
+  const f = await createThreadReplyFixture(t);
   for (const comment of ["0", "-5", "abc", "501/../1"])
     await assertRefused(f, { comment }, /--comment|comment ID/i);
 });
 
 test("replies refuse a missing body file option", async (t) => {
-  const f = await fixture(t);
+  const f = await createThreadReplyFixture(t);
   await assertRefused(f, { body: null }, /body/i);
 });
 
 test("replies refuse an unreadable body file", async (t) => {
-  const f = await fixture(t);
+  const f = await createThreadReplyFixture(t);
   await assertRefused(f, { body: join(f.directory, ".git/absent.md") }, /body|absent\.md/i);
 });
 
 test("replies refuse a blank body file", async (t) => {
-  const f = await fixture(t);
+  const f = await createThreadReplyFixture(t);
   await assertRefused(f, { body: f.blankPath }, /blank|empty/i);
 });
 
 test("replies refuse a comment that does not exist", async (t) => {
-  const f = await fixture(t);
+  const f = await createThreadReplyFixture(t);
   await assertRefused(
     f,
     { comment: "555" },
@@ -120,7 +120,7 @@ test("replies refuse a comment that does not exist", async (t) => {
 });
 
 test("replies refuse a comment that belongs to another PR", async (t) => {
-  const f = await fixture(t);
+  const f = await createThreadReplyFixture(t);
   await assertRefused(
     f,
     { comment: "601" },
@@ -129,7 +129,7 @@ test("replies refuse a comment that belongs to another PR", async (t) => {
 });
 
 test("replies refuse a thread whose root comment belongs to another PR", async (t) => {
-  const f = await fixture(t);
+  const f = await createThreadReplyFixture(t);
   await assertRefused(
     f,
     {
@@ -143,12 +143,12 @@ test("replies refuse a thread whose root comment belongs to another PR", async (
 });
 
 test("replies refuse a PR that is not open", async (t) => {
-  const f = await fixture(t);
+  const f = await createThreadReplyFixture(t);
   await assertRefused(f, { changes: { pull: { ...pull, state: "closed" } } }, /open/i);
 });
 
 test("replies refuse a PR that is not admitted", async (t) => {
-  const f = await fixture(t);
+  const f = await createThreadReplyFixture(t);
   await assertRefused(
     f,
     {
@@ -165,7 +165,7 @@ test("replies refuse a PR that is not admitted", async (t) => {
 });
 
 test("replies refuse a PR without exactly one closing issue", async (t) => {
-  const f = await fixture(t);
+  const f = await createThreadReplyFixture(t);
   for (const body of ["No linked issue", "Closes #1\nCloses #2"])
     await assertRefused(
       f,
@@ -175,14 +175,14 @@ test("replies refuse a PR without exactly one closing issue", async (t) => {
 });
 
 test("replies refuse an issue without a recorded claim", async (t) => {
-  const f = await fixture(t);
+  const f = await createThreadReplyFixture(t);
   const unclaimed = { ...claimed, claim: undefined };
   await assertRefused(
     f,
     {
       changes: {
         issueComments: [ledgerComment(701, unclaimed)],
-        projectItems: projectItems("Ready"),
+        projectItems: createProjectItems("Ready"),
       },
     },
     /claim/i,
@@ -190,7 +190,7 @@ test("replies refuse an issue without a recorded claim", async (t) => {
 });
 
 test("replies refuse a PR head that is not the claimed branch in this repository", async (t) => {
-  const f = await fixture(t);
+  const f = await createThreadReplyFixture(t);
   for (const changedHead of [
     { ...pull.head, ref: "feature/unrelated" },
     { ...pull.head, repo: { full_name: "stranger/service" } },
@@ -203,7 +203,7 @@ test("replies refuse a PR head that is not the claimed branch in this repository
 });
 
 test("replies refuse a PR carrying a pause or needs-human label", async (t) => {
-  const f = await fixture(t);
+  const f = await createThreadReplyFixture(t);
   for (const name of [f.config.labels.paused, f.config.labels.needsHuman])
     await assertRefused(
       f,
@@ -213,7 +213,7 @@ test("replies refuse a PR carrying a pause or needs-human label", async (t) => {
 });
 
 test("replies refuse an issue carrying a pause or needs-human label", async (t) => {
-  const f = await fixture(t);
+  const f = await createThreadReplyFixture(t);
   for (const name of [f.config.labels.paused, f.config.labels.needsHuman])
     await assertRefused(
       f,
@@ -223,7 +223,7 @@ test("replies refuse an issue carrying a pause or needs-human label", async (t) 
 });
 
 test("replies refuse a pause recorded in the issue ledger", async (t) => {
-  const f = await fixture(t);
+  const f = await createThreadReplyFixture(t);
   await assertRefused(
     f,
     { changes: { issueComments: [ledgerComment(701, { ...claimed, paused: true })] } },
@@ -232,7 +232,7 @@ test("replies refuse a pause recorded in the issue ledger", async (t) => {
 });
 
 test("replies refuse a pause recorded in the PR ledger", async (t) => {
-  const f = await fixture(t);
+  const f = await createThreadReplyFixture(t);
   await assertRefused(
     f,
     { changes: { pullLedger: [ledgerComment(799, { version: 1, number: 99, paused: true })] } },
@@ -241,16 +241,16 @@ test("replies refuse a pause recorded in the PR ledger", async (t) => {
 });
 
 test("replies refuse work whose triage is no longer current", async (t) => {
-  const f = await fixture(t);
+  const f = await createThreadReplyFixture(t);
   await assertRefused(f, { changes: { issue: { ...issue, body: "Changed scope" } } }, /triage/i);
 });
 
 test("replies refuse claimed work outside In Progress and Review", async (t) => {
-  const f = await fixture(t);
+  const f = await createThreadReplyFixture(t);
   for (const status of ["Ready", "Done"])
     await assertRefused(
       f,
-      { changes: { projectItems: projectItems(status) } },
+      { changes: { projectItems: createProjectItems(status) } },
       /claim|status|In Progress/i,
     );
 });
@@ -277,12 +277,12 @@ const policySources = [
 
 test("policy and skills assign review thread resolution to the human operator", async () => {
   for (const path of policySources)
-    assert.match(await readSource(path), humanResolves, `${path} names who resolves threads`);
+    assert.match(await readSourceFile(path), humanResolves, `${path} names who resolves threads`);
 });
 
 test("policy and skills contain no step for an agent to resolve threads or report resolution pending", async () => {
   for (const path of policySources)
-    assert.doesNotMatch(await readSource(path), agentResolutionSteps, path);
+    assert.doesNotMatch(await readSourceFile(path), agentResolutionSteps, path);
 });
 
 test("policy and skills direct thread replies through the reply commands", async () => {
@@ -291,7 +291,7 @@ test("policy and skills direct thread replies through the reply commands", async
     ["automation/skills/grait-fix/SKILL.md", ["github"]],
     ["automation/skills/grait-review/SKILL.md", ["orchestrator"]],
   ]) {
-    const text = await readSource(path);
+    const text = await readSourceFile(path);
     for (const namespace of namespaces)
       assert.ok(text.includes(`grait ${namespace} reply`), `${path}: grait ${namespace} reply`);
   }

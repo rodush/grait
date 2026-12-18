@@ -1,5 +1,5 @@
-import { git, configureGitIdentity, commitFile } from "./git.mjs";
-import { scratchDirectory } from "./files.mjs";
+import { runGitCommand, configureGitIdentity, commitFile } from "./git.mjs";
+import { createScratchDirectory } from "./files.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -33,12 +33,12 @@ export const stateChanging = [
 export const readOnly = ["orchestrator status", "github checks"];
 
 export async function initRepository(directory) {
-  git(directory, "init", "--initial-branch=main");
+  runGitCommand(directory, "init", "--initial-branch=main");
   configureGitIdentity(directory, "Freshness Test");
 }
 
 /** Maps the GitHub URL of the repository to a local Git repository. */
-export function localRemote(root, remote) {
+export function createLocalRemoteRunner(root, remote) {
   return (program, args, options) =>
     command(
       program,
@@ -47,18 +47,18 @@ export function localRemote(root, remote) {
     );
 }
 
-export async function branchFixture(t) {
-  const directory = await scratchDirectory(t, "grait-freshness-");
+export async function createBranchFixture(t) {
+  const directory = await createScratchDirectory(t, "grait-freshness-");
   const remote = join(directory, "remote");
   const root = join(directory, "checkout");
   await mkdir(remote);
   await initRepository(remote);
   const base = await commitFile(remote, "README.md", "base\n");
-  git(directory, "clone", "--quiet", remote, root);
-  git(root, "config", "user.name", "Freshness Test");
-  git(root, "config", "user.email", "freshness@example.test");
-  git(root, "config", "commit.gpgsign", "false");
-  const run = localRemote(root, remote);
+  runGitCommand(directory, "clone", "--quiet", remote, root);
+  runGitCommand(root, "config", "user.name", "Freshness Test");
+  runGitCommand(root, "config", "user.email", "freshness@example.test");
+  runGitCommand(root, "config", "commit.gpgsign", "false");
+  const run = createLocalRemoteRunner(root, remote);
   const check = () =>
     freshness.assertDefaultBranchCurrent({ root, repo, defaultBranch: "main", git: run });
   return { remote, root, base, check };
@@ -74,8 +74,8 @@ export function runCli(script, args, cwd) {
   });
 }
 
-export async function adopter(t, pin) {
-  const root = await scratchDirectory(t, "grait-freshness-");
+export async function createAdopterFixture(t, pin) {
+  const root = await createScratchDirectory(t, "grait-freshness-");
   await mkdir(join(root, ".grait"));
   await writeFile(join(root, ".grait/installation.json"), JSON.stringify(pin));
   return root;
@@ -85,7 +85,7 @@ export const sourceRemoteUrl = "https://github.com/rodush/grait.git";
 
 /** Loads the gate from a copy of the source scripts inside its own Git repository. */
 export async function copiedGate(t, origin) {
-  const directory = await scratchDirectory(t, "grait-freshness-");
+  const directory = await createScratchDirectory(t, "grait-freshness-");
   const remote = join(directory, "remote");
   const root = join(directory, "copy");
   await mkdir(remote);
@@ -95,9 +95,9 @@ export async function copiedGate(t, origin) {
   await initRepository(root);
   await cp(join(sourceRoot, "scripts"), join(root, "scripts"), { recursive: true });
   await cp(join(sourceRoot, "package.json"), join(root, "package.json"));
-  git(root, "add", "--all");
-  git(root, "commit", "-m", "Copy scripts");
-  if (origin) git(root, "remote", "add", "origin", origin);
+  runGitCommand(root, "add", "--all");
+  runGitCommand(root, "commit", "-m", "Copy scripts");
+  if (origin) runGitCommand(root, "remote", "add", "origin", origin);
   const { gateCliFreshness } = await import(
     pathToFileURL(join(root, "scripts/lib/freshness.mjs")).href
   );
@@ -133,8 +133,8 @@ export const sourceManifest = (version, extra = {}) =>
  * Creates a rodush/grait-like remote and a checkout of it that runs its own copied scripts.
  * The source repository URL resolves to the local remote, so no test reaches the network.
  */
-export async function sourceCheckout(t) {
-  const directory = await scratchDirectory(t, "grait-freshness-");
+export async function createSourceCheckout(t) {
+  const directory = await createScratchDirectory(t, "grait-freshness-");
   const remote = join(directory, "remote");
   const root = join(directory, "checkout");
   await mkdir(remote);
@@ -145,13 +145,13 @@ export async function sourceCheckout(t) {
     join(remote, "workflow.config.json"),
     JSON.stringify({ controllerRepository: "rodush/grait" }),
   );
-  git(remote, "add", "--all");
-  git(remote, "commit", "-m", "Source main");
-  git(directory, "clone", "--quiet", remote, root);
-  git(root, "config", "user.name", "Freshness Test");
-  git(root, "config", "user.email", "freshness@example.test");
-  git(root, "config", "commit.gpgsign", "false");
-  git(root, "remote", "set-url", "origin", sourceRemoteUrl);
+  runGitCommand(remote, "add", "--all");
+  runGitCommand(remote, "commit", "-m", "Source main");
+  runGitCommand(directory, "clone", "--quiet", remote, root);
+  runGitCommand(root, "config", "user.name", "Freshness Test");
+  runGitCommand(root, "config", "user.email", "freshness@example.test");
+  runGitCommand(root, "config", "commit.gpgsign", "false");
+  runGitCommand(root, "remote", "set-url", "origin", sourceRemoteUrl);
   const { gateCliFreshness } = await import(
     pathToFileURL(join(root, "scripts/lib/freshness.mjs")).href
   );
@@ -179,8 +179,8 @@ export async function sourceCheckout(t) {
  *   the checked-out revision, and whether every history-deepening fetch fails as a transient
  *   network error would.
  */
-export async function shallowSourceClone(t, shape, { version, failDeepening = false } = {}) {
-  const directory = await scratchDirectory(t, "grait-freshness-");
+export async function createShallowSourceClone(t, shape, { version, failDeepening = false } = {}) {
+  const directory = await createScratchDirectory(t, "grait-freshness-");
   const remote = join(directory, "remote");
   const root = join(directory, "checkout");
   await mkdir(remote);
@@ -191,35 +191,35 @@ export async function shallowSourceClone(t, shape, { version, failDeepening = fa
     join(remote, "workflow.config.json"),
     JSON.stringify({ controllerRepository: "rodush/grait" }),
   );
-  git(remote, "add", "--all");
-  git(remote, "commit", "-m", "Source main");
-  git(remote, "switch", "--quiet", "-c", "story");
+  runGitCommand(remote, "add", "--all");
+  runGitCommand(remote, "commit", "-m", "Source main");
+  runGitCommand(remote, "switch", "--quiet", "-c", "story");
   await commitFile(remote, "docs/story.md", "story work\n");
-  git(remote, "switch", "--quiet", "main");
+  runGitCommand(remote, "switch", "--quiet", "main");
   await commitFile(remote, "docs/main-1.md", "main moved\n");
   const tip = await commitFile(remote, "docs/main-2.md", "main moved again\n");
   let checkout;
   if (shape === "merge") {
-    git(remote, "switch", "--quiet", "-c", "pull/1/merge");
-    git(remote, "merge", "--quiet", "--no-ff", "--no-edit", "story");
+    runGitCommand(remote, "switch", "--quiet", "-c", "pull/1/merge");
+    runGitCommand(remote, "merge", "--quiet", "--no-ff", "--no-edit", "story");
     checkout = "pull/1/merge";
   } else if (shape === "descendant") {
-    git(remote, "switch", "--quiet", "-c", "rebased-story");
+    runGitCommand(remote, "switch", "--quiet", "-c", "rebased-story");
     await commitFile(remote, "docs/story.md", "story work\n");
     await commitFile(remote, "docs/more.md", "more story work\n");
     checkout = "rebased-story";
   } else checkout = "story";
   if (version) {
-    git(remote, "switch", "--quiet", checkout);
+    runGitCommand(remote, "switch", "--quiet", checkout);
     await commitFile(remote, "package.json", sourceManifest(version));
   }
-  git(remote, "switch", "--quiet", "main");
-  const head = git(remote, "rev-parse", checkout);
+  runGitCommand(remote, "switch", "--quiet", "main");
+  const head = runGitCommand(remote, "rev-parse", checkout);
   const fileUrl = pathToFileURL(remote).href;
-  git(directory, "clone", "--quiet", "--depth", "1", "--branch", checkout, fileUrl, root);
-  assert.equal(git(root, "rev-parse", "--is-shallow-repository"), "true");
-  assert.equal(git(root, "rev-parse", "HEAD"), head);
-  git(root, "remote", "set-url", "origin", sourceRemoteUrl);
+  runGitCommand(directory, "clone", "--quiet", "--depth", "1", "--branch", checkout, fileUrl, root);
+  assert.equal(runGitCommand(root, "rev-parse", "--is-shallow-repository"), "true");
+  assert.equal(runGitCommand(root, "rev-parse", "HEAD"), head);
+  runGitCommand(root, "remote", "set-url", "origin", sourceRemoteUrl);
   const { gateCliFreshness } = await import(
     pathToFileURL(join(root, "scripts/lib/freshness.mjs")).href
   );
@@ -268,7 +268,7 @@ export const printedWarnings = () =>
 
 /** Loads the gate as a packaged runtime outside any checkout, aimed at the given target repository. */
 export async function packagedGate(t, targetRepository) {
-  const directory = await scratchDirectory(t, "grait-freshness-");
+  const directory = await createScratchDirectory(t, "grait-freshness-");
   const remote = join(directory, "remote");
   const root = join(directory, "target");
   const installed = join(directory, "package");
@@ -286,7 +286,7 @@ export async function packagedGate(t, targetRepository) {
     "workflow.config.json",
     JSON.stringify({ controllerRepository: targetRepository }),
   );
-  git(root, "remote", "add", "origin", `https://github.com/${targetRepository}.git`);
+  runGitCommand(root, "remote", "add", "origin", `https://github.com/${targetRepository}.git`);
   await cp(join(sourceRoot, "scripts"), join(installed, "dist"), { recursive: true });
   for (const path of ["package.json", "dist/package.json"])
     await writeFile(join(installed, path), sourceManifest(sourceVersion));
@@ -344,37 +344,37 @@ export class LocalOrchestrator {
 }
 
 export async function nextRefusal(t, shape) {
-  const directory = await scratchDirectory(t, "grait-freshness-");
+  const directory = await createScratchDirectory(t, "grait-freshness-");
   const remote = join(directory, "remote");
   const root = join(directory, "checkout");
   const branch = "agent/issue-1";
   await mkdir(remote);
   await initRepository(remote);
-  git(remote, "config", "uploadpack.allowAnySHA1InWant", "true");
+  runGitCommand(remote, "config", "uploadpack.allowAnySHA1InWant", "true");
   const base = await commitFile(remote, "README.md", "base\n");
-  git(remote, "switch", "--quiet", "-c", branch);
+  runGitCommand(remote, "switch", "--quiet", "-c", branch);
   const green = await commitFile(remote, "green.md", "green\n");
-  git(directory, "clone", "--quiet", "--branch", branch, remote, root);
+  runGitCommand(directory, "clone", "--quiet", "--branch", branch, remote, root);
   // Every fetch of the repository URL or of origin stays on disk.
-  git(root, "remote", "set-url", "origin", remoteUrl);
-  git(root, "config", `url.${remote}.insteadOf`, remoteUrl);
+  runGitCommand(root, "remote", "set-url", "origin", remoteUrl);
+  runGitCommand(root, "config", `url.${remote}.insteadOf`, remoteUrl);
   let localHead = green;
   if (shape === "unpushed") {
-    git(root, "config", "user.name", "Freshness Test");
-    git(root, "config", "user.email", "freshness@example.test");
-    git(root, "config", "commit.gpgsign", "false");
+    runGitCommand(root, "config", "user.name", "Freshness Test");
+    runGitCommand(root, "config", "user.email", "freshness@example.test");
+    runGitCommand(root, "config", "commit.gpgsign", "false");
     localHead = await commitFile(root, "local.md", "not pushed\n");
   } else if (shape === "update-branch") {
-    git(remote, "switch", "--quiet", "main");
+    runGitCommand(remote, "switch", "--quiet", "main");
     await commitFile(remote, "main.md", "main moved\n");
-    git(remote, "switch", "--quiet", branch);
-    git(remote, "merge", "--quiet", "--no-edit", "main");
+    runGitCommand(remote, "switch", "--quiet", branch);
+    runGitCommand(remote, "merge", "--quiet", "--no-edit", "main");
   } else {
-    git(remote, "reset", "--quiet", "--hard", base);
+    runGitCommand(remote, "reset", "--quiet", "--hard", base);
     await commitFile(remote, "rewritten.md", "rewritten\n");
   }
-  const remoteHead = git(remote, "rev-parse", "HEAD");
-  git(remote, "update-ref", "refs/pull/7/head", remoteHead);
+  const remoteHead = runGitCommand(remote, "rev-parse", "HEAD");
+  runGitCommand(remote, "update-ref", "refs/pull/7/head", remoteHead);
   const state = {
     tdd: { issue: 1, branch, head: green, phase: "review", owner: null, evidence: ["green"] },
   };
@@ -437,7 +437,7 @@ export async function nextRefusal(t, shape) {
     delete globalThis[Symbol.for(nextKey)];
   }
   assert.ok(message, "next must refuse");
-  assert.equal(git(root, "rev-parse", "HEAD"), localHead);
+  assert.equal(runGitCommand(root, "rev-parse", "HEAD"), localHead);
   assert.equal(state.tdd.head, green);
   assert.deepEqual(saved, []);
   return { message, green };

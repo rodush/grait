@@ -1,1 +1,1 @@
-export const value = (args, flag) => args[args.indexOf(flag) + 1];
+export const readFlagValue = (args, flag) => args[args.indexOf(flag) + 1];

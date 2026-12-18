@@ -5,7 +5,7 @@ import { join } from "node:path";
 import {
   requiredCheck,
   runLink,
-  fixture,
+  createPullRequestPublicationFixture,
   assertNoPullCreated,
   publishValidatedCandidate,
   approveCandidate,
@@ -14,7 +14,7 @@ import {
 } from "./helpers/pr-publication.mjs";
 
 test("publisher opens a normal issue-linked PR by default after accepted Green for the exact head", async (t) => {
-  const f = await fixture(t);
+  const f = await createPullRequestPublicationFixture(t);
   const result = await f.publish();
   assert.equal(result.status, 0);
   const state = await f.state();
@@ -29,7 +29,7 @@ test("publisher opens a normal issue-linked PR by default after accepted Green f
 });
 
 test("check lookup reports the exact PR head with compact names conclusions and run links", async (t) => {
-  const f = await fixture(t);
+  const f = await createPullRequestPublicationFixture(t);
   const pending = await f.run("github.mjs", ["checks", "--pr", "99"]);
   assert.equal(pending.status, 0, pending.output);
   const pendingReport = JSON.parse(pending.output);
@@ -217,7 +217,7 @@ test("a failed required CI check authorizes a tester-first correction and fresh 
 });
 
 test("a distinct same-head branch success leaves a required PR merge failure ineligible for review", async (t) => {
-  const f = await fixture(t);
+  const f = await createPullRequestPublicationFixture(t);
   const original = (await f.state()).checkRuns[0];
   await f.update({
     checkRuns: [
@@ -243,14 +243,14 @@ test("a distinct same-head branch success leaves a required PR merge failure ine
 });
 
 test("publisher opens a normal PR for an accepted TDD exemption without Green evidence", async (t) => {
-  const f = await fixture(t, { tdd: "missing", exempt: true });
+  const f = await createPullRequestPublicationFixture(t, { tdd: "missing", exempt: true });
   const result = await f.publish();
   assert.equal(result.status, 0);
   assert.equal((await f.state()).pullRequests[0].draft, false);
 });
 
 test("publisher permits an explicit draft for requested work in progress before Green", async (t) => {
-  const f = await fixture(t, { tdd: "implementation" });
+  const f = await createPullRequestPublicationFixture(t, { tdd: "implementation" });
   const result = await f.publish(["--draft"]);
   assert.equal(result.status, 0);
   assert.equal((await f.state()).pullRequests[0].draft, true);
@@ -258,7 +258,7 @@ test("publisher permits an explicit draft for requested work in progress before 
 
 test("publisher rejects normal PR creation without current-head accepted Green", async (t) => {
   for (const tdd of ["missing", "implementation", "stale"]) {
-    const f = await fixture(t, { tdd });
+    const f = await createPullRequestPublicationFixture(t, { tdd });
     const result = await f.publish();
     assert.notEqual(result.status, 0);
     assertNoPullCreated(await f.state());
@@ -267,7 +267,7 @@ test("publisher rejects normal PR creation without current-head accepted Green",
 
 test("publisher rejects a remote head mismatch for normal and explicit draft PRs", async (t) => {
   for (const extra of [[], ["--draft"]]) {
-    const f = await fixture(t);
+    const f = await createPullRequestPublicationFixture(t);
     await f.update({ remoteHead: "c".repeat(40) });
     const result = await f.publish(extra);
     assert.notEqual(result.status, 0);
@@ -276,7 +276,7 @@ test("publisher rejects a remote head mismatch for normal and explicit draft PRs
 });
 
 test("publisher still rejects dirty claimed branches before opening a PR", async (t) => {
-  const f = await fixture(t);
+  const f = await createPullRequestPublicationFixture(t);
   await writeFile(join(f.directory, "unrelated-user-work.txt"), "Preserve this work\n");
   const result = await f.publish();
   assert.notEqual(result.status, 0);
@@ -284,7 +284,7 @@ test("publisher still rejects dirty claimed branches before opening a PR", async
 });
 
 test("publisher still rejects a checkout outside the claimed branch", async (t) => {
-  const f = await fixture(t);
+  const f = await createPullRequestPublicationFixture(t);
   f.git(["switch", "main"]);
   const result = await f.publish();
   assert.notEqual(result.status, 0);

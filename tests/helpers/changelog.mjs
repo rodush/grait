@@ -1,4 +1,4 @@
-import { git, configureGitIdentity } from "./git.mjs";
+import { runGitCommand, configureGitIdentity } from "./git.mjs";
 import { setVersion } from "./files.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -30,15 +30,21 @@ export const mainVersion = "1.2.3";
 
 export const bumpedVersion = "1.3.0";
 
-export const section = (version, body) => `## ${version}\n\n${body}\n`;
+export const formatChangelogSection = (version, body) => `## ${version}\n\n${body}\n`;
 
-export const changelog = (...sections) => ["# Changelog\n", ...sections].join("\n");
+export const formatChangelog = (...sections) => ["# Changelog\n", ...sections].join("\n");
 
-export const olderSection = section("1.2.0", "The older release added a status command.");
+export const olderSection = formatChangelogSection(
+  "1.2.0",
+  "The older release added a status command.",
+);
 
-export const mainSection = section(mainVersion, "The current release fixed claim output.");
+export const mainSection = formatChangelogSection(
+  mainVersion,
+  "The current release fixed claim output.",
+);
 
-export const mainChangelog = changelog(mainSection, olderSection);
+export const mainChangelog = formatChangelog(mainSection, olderSection);
 
 export const notes = {
   mixed: [
@@ -61,7 +67,7 @@ const changelogManifestFields = { graitMinCliVersion: "0.0.1" };
  * @param {object} t - Test context.
  * @param {string} [version] - Candidate package version.
  */
-export async function fixture(t, version = mainVersion) {
+export async function createChangelogFixture(t, version = mainVersion) {
   const directory = await mkdtemp(join(tmpdir(), "grait-changelog-test-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const remote = join(directory, "remote");
@@ -70,20 +76,20 @@ export async function fixture(t, version = mainVersion) {
     filter: (path) => !excluded.has(relative(sourceRoot, path)),
   });
   const modules = join(sourceRoot, "node_modules");
-  git(remote, "init", "--quiet", "--initial-branch=main");
+  runGitCommand(remote, "init", "--quiet", "--initial-branch=main");
   configureGitIdentity(remote, "Changelog Test");
   await appendFile(join(remote, ".git/info/exclude"), "\nnode_modules\n");
   await setVersion(remote, mainVersion, changelogManifestFields);
   await writeFile(join(remote, changelogPath), mainChangelog);
-  git(remote, "add", "--all");
-  git(remote, "commit", "--quiet", "-m", "Current release");
+  runGitCommand(remote, "add", "--all");
+  runGitCommand(remote, "commit", "--quiet", "-m", "Current release");
 
   const root = join(directory, "checkout");
   const remoteUrl = pathToFileURL(remote).href;
-  git(directory, "clone", "--quiet", remoteUrl, root);
+  runGitCommand(directory, "clone", "--quiet", remoteUrl, root);
   configureGitIdentity(root, "Changelog Test");
-  git(root, "switch", "--quiet", "-c", "candidate");
-  git(root, "remote", "set-url", "origin", `https://github.com/${sourceRepository}.git`);
+  runGitCommand(root, "switch", "--quiet", "-c", "candidate");
+  runGitCommand(root, "remote", "set-url", "origin", `https://github.com/${sourceRepository}.git`);
   await appendFile(join(root, ".git/info/exclude"), "\nnode_modules\n");
   await symlink(modules, join(root, "node_modules"));
   if (version !== mainVersion) await setVersion(root, version, changelogManifestFields);
@@ -140,7 +146,7 @@ exec "${realGit}" "$@"
 }
 
 /** Returns the body of each section with the given version heading. */
-export function sectionsOf(text, version) {
+export function splitChangelogSections(text, version) {
   return text
     .split(/^## /m)
     .slice(1)
@@ -148,23 +154,23 @@ export function sectionsOf(text, version) {
     .map((part) => part.slice(part.indexOf("\n") + 1));
 }
 
-export async function renderEntry(t, input) {
-  const checkout = await fixture(t, bumpedVersion);
+export async function renderChangelogEntry(t, input) {
+  const checkout = await createChangelogFixture(t, bumpedVersion);
   const result = await checkout.render(input);
   assert.equal(result.status, 0, result.output);
   const text = await checkout.read();
-  const bodies = sectionsOf(text, bumpedVersion);
+  const bodies = splitChangelogSections(text, bumpedVersion);
   assert.equal(bodies.length, 1, "exactly one section for the package version");
   return { checkout, text, body: bodies[0] };
 }
 
-export function assertRejected({ status, output }, version) {
+export function assertChangelogRejected({ status, output }, version) {
   assert.notEqual(status, 0, "npm run check fails");
   assert.match(output, /changelog/i, "the failure names the changelog");
   assert.ok(output.includes(version), "the failure names the version");
 }
 
-export const readSource = (path) => readFile(join(sourceRoot, path), "utf8");
+export const readSourceFile = (path) => readFile(join(sourceRoot, path), "utf8");
 
-export const markdownSection = (text, heading) =>
+export const findMarkdownSectionByHeading = (text, heading) =>
   text.split(/^(?=#{2,3} )/m).find((part) => heading.test(part.split("\n", 1)[0])) ?? "";

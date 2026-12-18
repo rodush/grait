@@ -2,10 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createRelease } from "../scripts/lib/release.mjs";
 import { repositoryRules } from "../scripts/lib/bootstrap.mjs";
-import { canonicalRuleset, releaseFixture } from "./helpers/security.mjs";
+import { canonicalRuleset, createReleaseFixture } from "./helpers/security.mjs";
 
 test("an existing release tag is rejected without changing it or publishing a release", async () => {
-  const { api, calls } = releaseFixture({ exists: true });
+  const { api, calls } = createReleaseFixture({ exists: true });
   await assert.rejects(
     () => createRelease(api, "org/repo", "v1.2.3", "verified"),
     /already exists/,
@@ -30,7 +30,7 @@ test("release creates a fresh validated tag with or without a visible bypass lis
       bypass_actors: [{ actor_id: 42, actor_type: "User", bypass_mode: "always" }],
     },
   ]) {
-    const { api, calls } = releaseFixture({ ruleset });
+    const { api, calls } = createReleaseFixture({ ruleset });
     await assert.doesNotReject(createRelease(api, "org/repo", "v1.2.3", "verified"));
     assert.deepEqual(calls.find((call) => call.path.endsWith("/git/refs")).options.body, {
       ref: "refs/tags/v1.2.3",
@@ -44,7 +44,7 @@ test("release creates a fresh validated tag with or without a visible bypass lis
 
 test("release refuses to publish unless the fresh tag directly resolves to validated CI commit", async () => {
   for (const resolution of [{ tagSha: "changed" }, { tagType: "tag" }]) {
-    const { api, calls } = releaseFixture(resolution);
+    const { api, calls } = createReleaseFixture(resolution);
     await assert.rejects(
       () => createRelease(api, "org/repo", "v1.2.3", "verified"),
       /validated commit/,
@@ -78,7 +78,7 @@ test("release refuses to create a tag without active, repository-owned, complete
       rules: canonicalRuleset.rules.filter((rule) => rule.type !== type),
     })),
   ]) {
-    const { api, calls } = releaseFixture({ ruleset });
+    const { api, calls } = createReleaseFixture({ ruleset });
     await assert.rejects(() => createRelease(api, "org/repo", "v1.2.3", "verified"));
     assert.ok(calls.every(({ options }) => !options?.method));
   }

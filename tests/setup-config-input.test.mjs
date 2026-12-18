@@ -5,14 +5,14 @@ import { join } from "node:path";
 import {
   rules,
   args,
-  fixture,
+  createSetupConfigInputFixture,
   editConfig,
   assertNoSetupMutation,
 } from "./helpers/setup-config-input.mjs";
 
 for (const staging of ["unstaged", "staged", "mixed"]) {
   test(`setup includes ${staging} tracked config input in its configuration PR without an intermediate user commit`, async (t) => {
-    const f = await fixture(t);
+    const f = await createSetupConfigInputFixture(t);
     const before = f.git(["rev-parse", "HEAD"]);
     const intended = await editConfig(f, staging);
     const result = await f.run("setup.mjs", args);
@@ -32,7 +32,7 @@ for (const staging of ["unstaged", "staged", "mixed"]) {
 }
 
 test("config input still requires the overall setup confirmation before provisioning", async (t) => {
-  const f = await fixture(t);
+  const f = await createSetupConfigInputFixture(t);
   await editConfig(f);
   const original = await f.read("workflow.config.json");
   const result = await f.run("setup.mjs", ["--repo", "acme/service", "--no-browser"]);
@@ -43,7 +43,7 @@ test("config input still requires the overall setup confirmation before provisio
 });
 
 test("config input and its staged snapshot remain intact on ordinary setup failure", async (t) => {
-  const f = await fixture(t, { nativeStatusCode: 1 });
+  const f = await createSetupConfigInputFixture(t, { nativeStatusCode: 1 });
   await editConfig(f, "mixed");
   const original = await f.read("workflow.config.json");
   const indexed = f.git(["show", ":workflow.config.json"]);
@@ -56,7 +56,7 @@ test("config input and its staged snapshot remain intact on ordinary setup failu
 });
 
 test("config input survives a deliberate ruleset pause and resumes without a halfway commit", async (t) => {
-  const f = await fixture(t);
+  const f = await createSetupConfigInputFixture(t);
   await editConfig(f, "mixed");
   const original = await f.read("workflow.config.json");
   const indexed = f.git(["show", ":workflow.config.json"]);
@@ -88,7 +88,7 @@ globalThis.fetch = (url, options) => new URL(url).pathname === '/repos/acme/serv
 
 test("setup rejects unrelated staged unstaged and untracked paths before provisioning", async (t) => {
   for (const kind of ["staged", "unstaged", "untracked"]) {
-    const f = await fixture(t);
+    const f = await createSetupConfigInputFixture(t);
     await editConfig(f);
     const path = kind === "untracked" ? "unrelated notes\nwith newline.txt" : "preload.mjs";
     await writeFile(join(f.directory, path), "Unrelated user work\n");
@@ -105,7 +105,7 @@ test("setup rejects unrelated staged unstaged and untracked paths before provisi
 
 test("setup rejects deleted renamed symlinked or untracked config before provisioning", async (t) => {
   for (const kind of ["deleted", "renamed", "symlinked", "staged-symlink", "untracked"]) {
-    const f = await fixture(t);
+    const f = await createSetupConfigInputFixture(t);
     const path = join(f.directory, "workflow.config.json");
     if (kind === "deleted") await rm(path);
     if (kind === "renamed") await rename(path, join(f.directory, "renamed-config.json"));

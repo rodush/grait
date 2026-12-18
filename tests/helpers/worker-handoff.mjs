@@ -39,7 +39,7 @@ export const privateFixturePath = "acceptance/private-fixture.test.mjs";
 
 export const unrelatedComment = "Unrelated issue conversation from another worker";
 
-export async function workerFixture(t, acceptedIssue = issue) {
+export async function createWorkerFixture(t, acceptedIssue = issue) {
   const acceptanceDigest = issueDigest(acceptedIssue);
   const directory = await realpath(await mkdtemp(join(tmpdir(), "grait-worker-handoff-")));
   t.after(() => rm(directory, { recursive: true, force: true }));

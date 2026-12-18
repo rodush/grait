@@ -7,7 +7,7 @@ export const baseline = "b".repeat(40);
 
 export const acceptanceDigest = "c".repeat(64);
 
-export function config() {
+export function createTddConfig() {
   return {
     allowedWritePaths: ["tests/**", "src/**", "assets/**"],
     protectedPaths: [".github/", "src/security-policy.json"],
@@ -22,7 +22,7 @@ export function config() {
   };
 }
 
-export function handoff(overrides = {}) {
+export function createHandoffInput(overrides = {}) {
   return tdd.createHandoff({
     issue: 12,
     branch: "agent/issue-12",
@@ -33,7 +33,7 @@ export function handoff(overrides = {}) {
   });
 }
 
-export function evidence(overrides = {}) {
+export function createTddEvidence(overrides = {}) {
   return {
     issue: 12,
     acceptanceDigest,

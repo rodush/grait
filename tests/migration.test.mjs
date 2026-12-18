@@ -19,12 +19,12 @@ import {
   legacyDependency,
   codexSettings,
   application,
-  fixture,
+  createMigrationFixture,
   assertSuccess,
 } from "./helpers/migration.mjs";
 
 test("migration previews and applies verified template removals and a pinned installation", async (t) => {
-  const f = await fixture(t);
+  const f = await createMigrationFixture(t);
   const preview = f.migrate("--plan");
   assertSuccess(preview);
   assert.match(preview.output, /scripts\/setup\.mjs/);
@@ -65,7 +65,7 @@ test("migration previews and applies verified template removals and a pinned ins
 
 test("migration retains customized legacy files and files absent from the template pin", async (t) => {
   const customSettings = 'approval_policy = "never"\nsandbox_mode = "workspace-write"\n';
-  const f = await fixture(t, {
+  const f = await createMigrationFixture(t, {
     customized: {
       "AGENTS.md": "# Application instructions\n\nRun python -m unittest.\n",
       "scripts/bootstrap.mjs": "export const projectBootstrap = true;\n",
@@ -100,7 +100,7 @@ for (const [mode, flags] of [
   ["the requested patch", ["--show-diff"]],
 ]) {
   test(`migration renders ${mode} after recovering an interrupted transaction`, async (t) => {
-    const f = await fixture(t);
+    const f = await createMigrationFixture(t);
     const interrupted = f.interruptMigration();
     assert.equal(
       interrupted.status,
@@ -130,7 +130,7 @@ for (const [mode, flags] of [
 }
 
 test("migration preserves a retained CI command or rejects the migration before changing artifacts", async (t) => {
-  const f = await fixture(t, {
+  const f = await createMigrationFixture(t, {
     customized: {
       "package.json":
         JSON.stringify({
@@ -157,7 +157,7 @@ test("migration preserves a retained CI command or rejects the migration before 
 });
 
 test("migration preserves existing Codex settings that match the template", async (t) => {
-  const f = await fixture(t);
+  const f = await createMigrationFixture(t);
   const before = await f.read(codexSettings);
 
   assertSuccess(f.migrate("--yes"));
@@ -168,7 +168,7 @@ test("migration preserves existing Codex settings that match the template", asyn
 });
 
 test("migration refuses to preview a full target SHA without verified package pin metadata", async (t) => {
-  const f = await fixture(t, { verifiedPackage: false });
+  const f = await createMigrationFixture(t, { verifiedPackage: false });
   const preview = f.migrate("--plan");
 
   assert.notEqual(
@@ -184,7 +184,7 @@ test("migration refuses to preview a full target SHA without verified package pi
 });
 
 test("migration keeps the script used relative to a retained CI working directory", async (t) => {
-  const f = await fixture(t, {
+  const f = await createMigrationFixture(t, {
     customized: {
       ".github/workflows/application.yml": `name: Application CI
 on: [push]
@@ -213,7 +213,7 @@ jobs:
 });
 
 test("migration keeps application tests invoked by stock CI or stops before changing artifacts", async (t) => {
-  const f = await fixture(t, {
+  const f = await createMigrationFixture(t, {
     stockWorkflow: true,
     customized: {
       "package.json":
@@ -248,7 +248,7 @@ test("application check", () => assert.equal(process.version.startsWith("v"), tr
 
 test("migration protects application tests selected by the unmodified template test command", async (t) => {
   const applicationTest = "tests/project-behavior.test.mjs";
-  const f = await fixture(t, {
+  const f = await createMigrationFixture(t, {
     stockWorkflow: true,
     customized: {
       "package.json": await readFile(join(source, "package.json"), "utf8"),
@@ -296,7 +296,7 @@ test("runs project behavior from the inherited test glob", async () => {
 for (const [stackName, stack] of Object.entries(applicationStacks)) {
   test(`Git-pinned CLI migrates the ${stackName} and preserves its application checks`, async (t) => {
     const distribution = await gitPinnedDistribution(t);
-    const f = await fixture(t, { distribution, stack });
+    const f = await createMigrationFixture(t, { distribution, stack });
     const values = {
       GIT_PIN: distribution.initial,
       TEMPLATE_SHA: f.legacyRevision,

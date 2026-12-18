@@ -10,7 +10,7 @@ import {
   artifactPath,
   checkProfile,
   profilesFor,
-  templateFixture,
+  createTemplateFixture,
 } from "./helpers/role-profiles.mjs";
 
 const base = JSON.parse(await readFile(new URL("workflow.config.json", root), "utf8"));
@@ -20,7 +20,7 @@ const roleProfiles = Object.fromEntries(engines.map((engine) => [engine, profile
 
 for (const engine of engines) {
   test(`template applies independent ${engine} role profiles only to the selected harness`, async (t) => {
-    const generate = await templateFixture(t);
+    const generate = await createTemplateFixture(t);
     const defaultFiles = await generate({ ...base, engine });
     const configuredFiles = await generate({ ...base, engine, roleProfiles });
     for (const role of roles) {
@@ -54,7 +54,7 @@ for (const engine of engines) {
 }
 
 test("missing role fields inherit legacy settings and documented defaults independently", async (t) => {
-  const generate = await templateFixture(t);
+  const generate = await createTemplateFixture(t);
   const config = structuredClone(base);
   config.engine = "codex";
   config.orchestrator.reasoning = "low";

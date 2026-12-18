@@ -11,7 +11,7 @@ const JSON_INDENT = 2;
  * @param {string} [prefix] - Directory name prefix.
  * @returns {Promise<string>} The directory path.
  */
-export async function scratchDirectory(t, prefix = DEFAULT_SCRATCH_PREFIX) {
+export async function createScratchDirectory(t, prefix = DEFAULT_SCRATCH_PREFIX) {
   const directory = await mkdtemp(join(tmpdir(), prefix));
   t.after(() => rm(directory, { recursive: true, force: true }));
   return directory;

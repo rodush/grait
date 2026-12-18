@@ -3,7 +3,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { issueDigest } from "../../scripts/lib/policy.mjs";
-import { setupFixture } from "./setup-fixture.mjs";
+import { createSetupServiceFixture } from "./setup-fixture.mjs";
 
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 
@@ -103,7 +103,7 @@ export const reviewComment = (id, prNumber = 99, extra = {}) => ({
   ...extra,
 });
 
-export const projectItems = (status) => [
+export const createProjectItems = (status) => [
   {
     id: "project-issue-1",
     isArchived: false,
@@ -112,7 +112,7 @@ export const projectItems = (status) => [
   },
 ];
 
-function scenario() {
+function createThreadReplyScenario() {
   return {
     calls: [],
     replies: [],
@@ -126,7 +126,7 @@ function scenario() {
       reviewComment(502, 99, { in_reply_to_id: 501 }),
       reviewComment(601, 98),
     ],
-    projectItems: projectItems("In Progress"),
+    projectItems: createProjectItems("In Progress"),
   };
 }
 
@@ -170,8 +170,8 @@ globalThis.fetch = async (url, options = {}) => {
   return Response.json(response, { status });
 };`;
 
-export async function fixture(t) {
-  const f = await setupFixture({
+export async function createThreadReplyFixture(t) {
+  const f = await createSetupServiceFixture({
     configured: true,
     localEnabled: true,
     localApps: apps,
@@ -188,7 +188,7 @@ export async function fixture(t) {
     { entry },
     { pr = "99", comment = "501", body = bodyPath, changes = {} } = {},
   ) => {
-    await f.update({ ...scenario(), ...changes });
+    await f.update({ ...createThreadReplyScenario(), ...changes });
     const args = ["reply", `--pr=${pr}`, `--comment=${comment}`];
     if (body !== null) args.push(`--body-file=${body}`);
     const result = await f.run(entry, args, {
@@ -236,4 +236,4 @@ export function assertPosted(result, { role }, target = 501) {
 
 export const [writer, reviewer] = commands;
 
-export const readSource = (path) => readFile(new URL(`../../${path}`, import.meta.url), "utf8");
+export const readSourceFile = (path) => readFile(new URL(`../../${path}`, import.meta.url), "utf8");
