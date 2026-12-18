@@ -43,6 +43,8 @@ const userCustomSkill =
 const userClaudeSettingsPath = ".claude/settings.json";
 const userClaudeSettings = '{ "permissions": { "allow": [] } }\n';
 const editInsideManagedBlock = "Hand-written line inside the managed block";
+const validationWorkflowPath = `${REPOSITORY_FILES.WORKFLOWS_DIRECTORY}/${REPOSITORY_FILES.INSTALLER_WORKFLOW}`;
+const editInValidationWorkflow = "\n# Hand-written line in the pinned validation workflow\n";
 const editInsideGeneratedFile = "\nHand-written line appended to a generated file\n";
 const followUpGuidance = [/grait activate/, /commit|pull request|\bPR\b/i, /new[^\n]*session/i];
 const implementerClaudeProfile = { model: "claude-sonnet-4-5", reasoning: "high" };
@@ -385,4 +387,56 @@ test("a switch interrupted partway is finished by retrying it", async (t) => {
   await assertSwitchedKeepingPreviousFiles(project, "claude", previousFiles);
   assert.equal(await project.readProjectFile(userClaudeSettingsPath), userClaudeSettings);
   assert.equal((await project.readSetupState()).artifactTransaction, undefined);
+});
+
+test("drift in a managed file the switch does not regenerate is still reported by validate afterwards", async (t) => {
+  const project = await createInstalledProject(t, { harness: "codex" });
+  await project.writeProjectFile(
+    validationWorkflowPath,
+    (await project.readProjectFile(validationWorkflowPath)) + editInValidationWorkflow,
+  );
+
+  const switched = project.runGrait(["harness", "switch", "claude", "--yes"]);
+
+  assert.equal(switched.status, 0, switched.output);
+  assert.equal(
+    await project
+      .readProjectFile(validationWorkflowPath)
+      .then((text) => text.endsWith(editInValidationWorkflow)),
+    true,
+    "A switch leaves the validation workflow as it was",
+  );
+  const validation = project.runGrait(["validate"]);
+  assert.notEqual(validation.status, 0, "The switch must not accept earlier drift as its baseline");
+  assert.ok(validation.output.includes(validationWorkflowPath), validation.output);
+});
+
+test("the refusal for an unusable target profile value does not end a sentence twice", async (t) => {
+  const project = await createInstalledProject(t, { harness: "codex" });
+  await project.updateWorkflowConfig((config) => {
+    config.tdd.profiles.tester.reasoning = "ultra";
+  });
+
+  const refused = project.runGrait(["harness", "switch", "claude", "--plan"]);
+
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.output, /ultra/);
+  assert.ok(!refused.output.includes(".."), refused.output);
+});
+
+test("upgrade after a switch at the same version keeps the previous harness's files and removes nothing", async (t) => {
+  const project = await createInstalledProject(t, { harness: "codex" });
+  assert.equal(project.runGrait(["harness", "switch", "claude", "--yes"]).status, 0);
+  const codexPaths = listHarnessSpecificPaths("codex", await listFreshPathsByHarness(project));
+  const codexFilesBefore = await readHarnessSpecificFiles(project, "codex");
+
+  const plan = project.runGrait(["upgrade", "--plan"]);
+
+  assert.equal(plan.status, 0, plan.output);
+  const groups = parsePlanPathGroups(plan.output);
+  assert.deepEqual(groups.Removed, [], "An upgrade removes nothing after a switch");
+  for (const path of codexPaths)
+    for (const [group, paths] of Object.entries(groups))
+      assert.ok(!paths.includes(path), `Leave the inactive ${path} out of ${group}`);
+  assert.deepEqual(await readHarnessSpecificFiles(project, "codex"), codexFilesBefore);
 });

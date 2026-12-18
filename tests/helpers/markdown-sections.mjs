@@ -28,3 +28,16 @@ export function findChangelogEntryMentioning(changelog, text) {
   }
   return null;
 }
+
+/**
+ * Lists the sentences of a Markdown text that match a pattern.
+ * @param {string} markdown - Text to search.
+ * @param {RegExp} pattern - Pattern a sentence must match.
+ * @returns {string[]} Matching sentences with line breaks collapsed.
+ */
+export function listSentencesMentioning(markdown, pattern) {
+  return markdown
+    .replace(/\s*\n\s*/g, " ")
+    .split(/(?<=\.)\s+/)
+    .filter((sentence) => pattern.test(sentence));
+}

@@ -13,6 +13,7 @@ import {
 import {
   extractMarkdownSection,
   findChangelogEntryMentioning,
+  listSentencesMentioning,
 } from "./helpers/markdown-sections.mjs";
 
 await ensureBuiltCLI();
@@ -25,6 +26,18 @@ const keptFilesPattern =
   /\b(?:keeps?|preserves?|does not (?:delete|remove)|never (?:deletes?|removes?))\b/i;
 const manualsReadBeforeInstalling = [new URL("../docs/installation.md", import.meta.url)];
 const firstGeneratingSectionHeading = /^## Guided configuration$/m;
+const generatedFileNamePatterns = [
+  /grait-\*/,
+  /\.claude\/skills\/grait-\*/,
+  /\.claude\/agents\/grait-\*/,
+];
+const sharedFilesKeepingOutsideText = [
+  "CLAUDE.md",
+  ".github/copilot-instructions.md",
+  ".codex/config.toml",
+];
+const outsideBlockSafetyClaimPattern =
+  /outside[^.]*blocks?[^.]*\b(?:safe|kept|keeps?)\b|\b(?:safe|kept|keeps?)\b[^.]*outside[^.]*blocks?/i;
 const changelogFile = new URL("../docs/changelog.md", import.meta.url);
 
 test("init for another harness points to grait harness switch, and a revision change still points to grait upgrade", async (t) => {
@@ -96,6 +109,51 @@ for (const manual of manualsReadBeforeInstalling)
     assert.ok(beforeGeneration.includes("grait upgrade"), "Name grait upgrade");
     assert.ok(beforeGeneration.includes("grait harness switch"), "Name grait harness switch");
     assert.match(beforeGeneration, /outside[^\n]*(?:block|managed)/i, "Say where edits are safe");
+  });
+
+for (const manual of manualsReadBeforeInstalling)
+  test(`${manual.pathname.split("/").at(-1)} tells users up front never to edit the grait-* generated skill and role files`, async () => {
+    const text = await readFile(manual, "utf8");
+
+    const beforeGeneration = text.split(firstGeneratingSectionHeading)[0];
+
+    for (const pattern of generatedFileNamePatterns)
+      assert.match(beforeGeneration, pattern, `Name the generated files as ${pattern}`);
+    assert.match(beforeGeneration, /(?:do not|must not|never)[^\n]*\bedit/i, "Forbid editing them");
+    assert.match(
+      beforeGeneration,
+      /regenerate[^\n]*\bin full|entirely|whole/i,
+      "Say they are rebuilt whole",
+    );
+    assert.match(beforeGeneration, /\blost\b/i, "Say that changes are lost");
+    assert.match(beforeGeneration, /not preserved|never preserved|are not kept/i);
+    assert.ok(beforeGeneration.includes("AGENTS.md"), "Point customizations to AGENTS.md");
+    assert.match(beforeGeneration, /your own skills?|separate (?:skills?|files?)/i);
+  });
+
+for (const manual of manualsReadBeforeInstalling)
+  test(`${manual.pathname.split("/").at(-1)} limits the outside-the-block guarantee to shared files`, async () => {
+    const text = await readFile(manual, "utf8");
+    const beforeGeneration = text.split(firstGeneratingSectionHeading)[0];
+    const switchSection = extractMarkdownSection(text, /switch[^\n]*harness|harness[^\n]*switch/i);
+
+    for (const [label, part] of [
+      ["the up-front warning", beforeGeneration],
+      ["the switch section", switchSection],
+    ]) {
+      const outsideBlockClaims = listSentencesMentioning(part, outsideBlockSafetyClaimPattern);
+      for (const sentence of outsideBlockClaims)
+        assert.ok(
+          sharedFilesKeepingOutsideText.some((sharedFile) => sentence.includes(sharedFile)) ||
+            /shared files?/i.test(sentence),
+          `${label} must limit "${sentence}" to shared files such as CLAUDE.md`,
+        );
+    }
+    assert.match(
+      switchSection,
+      /(?:skill and role|generated skill|grait-\*)[^\n]*(?:replaced|regenerated)[^\n]*(?:entirely|in full|whole)/i,
+      "Say skill and role files are replaced entirely",
+    );
   });
 
 test("the changelog announces the harness commands in a release newer than 0.15.0", async () => {
