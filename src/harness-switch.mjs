@@ -174,15 +174,19 @@ async function buildHarnessSwitch({ root, target }) {
   delete generated[REPOSITORY_FILES.AGENTS_INSTRUCTIONS];
   const configText = `${JSON.stringify({ ...JSON.parse(before[WORKFLOW_CONFIG_FILE]), engine: target }, null, 2)}\n`;
   const artifacts = { ...before, ...generated, [WORKFLOW_CONFIG_FILE]: configText };
-  // Ownership follows the current content, so hand-edited files of other harnesses stay valid.
+  // Ownership is recomputed only for rewritten paths; other entries stay as recorded so earlier drift remains reportable.
+  const rewrittenPaths = new Set([...Object.keys(generated), WORKFLOW_CONFIG_FILE]);
   const switched = {
     ...record,
     harness: target,
-    artifacts: Object.fromEntries(
-      Object.entries(artifacts)
-        .filter(([, content]) => content !== null)
-        .map(([path, content]) => [path, artifactOwnership(path, content)]),
-    ),
+    artifacts: {
+      ...record.artifacts,
+      ...Object.fromEntries(
+        [...rewrittenPaths]
+          .filter((path) => artifacts[path] !== null)
+          .map((path) => [path, artifactOwnership(path, artifacts[path])]),
+      ),
+    },
   };
   before[INSTALLATION_FILE] = await readArtifact(root, INSTALLATION_FILE);
   artifacts[INSTALLATION_FILE] = `${JSON.stringify(switched, null, 2)}\n`;

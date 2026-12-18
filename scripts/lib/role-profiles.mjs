@@ -20,6 +20,9 @@ const nativeEffortKeys = {
 };
 const legacyRoles = { test: ROLES.TESTER, implement: ROLES.IMPLEMENTER, fix: ROLES.IMPLEMENTER };
 
+/** Final period of a message that the caller punctuates itself. */
+const TRAILING_PERIOD = /\.$/;
+
 /**
  * Extracts configured agent profile entries.
  * @param {*} value Candidate role profile object.
@@ -126,7 +129,7 @@ export function validateCarryOverProfiles(config, engine) {
         assertNative(engine, settings[field], path);
       } catch (error) {
         throw new Error(
-          `Cannot use ${path}.${field} (${JSON.stringify(settings[field])}) with the ${engine} harness. ${error.message}. Update workflow.config.json before switching.`,
+          `Cannot use ${path}.${field} (${JSON.stringify(settings[field])}) with the ${engine} harness. ${error.message.replace(TRAILING_PERIOD, "")}. Update workflow.config.json before switching.`,
         );
       }
     }
