@@ -7,9 +7,9 @@ const args = process.argv.slice(2);
 const [, command] = args;
 const checks = ["check", "bundle:check", "format:check", "lint:md"];
 const trace = process.env.GRAIT_VALIDATION_TRACE;
-const record = (event, name) => appendFile(trace, JSON.stringify({ event, name }) + "\n");
+const recordTraceEvent = (event, name) => appendFile(trace, JSON.stringify({ event, name }) + "\n");
 const hasFlag = (name) => args.includes(name) || args.includes(`${name}=true`);
-const option = (name) => {
+const readOptionValue = (name) => {
   const withValue = args.find((arg) => arg.startsWith(`${name}=`));
   return withValue ? withValue.slice(name.length + 1) : args[args.indexOf(name) + 1];
 };
@@ -18,22 +18,22 @@ if (args.includes("pack")) {
   if (!hasFlag("--dry-run") || !hasFlag("--ignore-scripts"))
     throw new Error("Packaging must use dry-run and suppress lifecycle scripts");
   const cache = args.some((arg) => arg === "--cache" || arg.startsWith("--cache="))
-    ? option("--cache")
+    ? readOptionValue("--cache")
     : (process.env.npm_config_cache ?? process.env.NPM_CONFIG_CACHE);
   const logs = args.some((arg) => arg === "--logs-dir" || arg.startsWith("--logs-dir="))
-    ? option("--logs-dir")
+    ? readOptionValue("--logs-dir")
     : (process.env.npm_config_logs_dir ?? process.env.NPM_CONFIG_LOGS_DIR ?? join(cache, "_logs"));
   try {
     await mkdir(cache, { recursive: true });
     await mkdir(logs, { recursive: true });
     await writeFile(join(logs, "probe.log"), "npm can write its packaging log\n");
-    await record("pack", logs);
+    await recordTraceEvent("pack", logs);
   } catch (error) {
     console.error(`npm error ${error.code}: cannot write packaging logs at ${logs}`);
     process.exitCode = 1;
   }
 } else if (args[0] === "run" && checks.includes(command)) {
-  await record("start", command);
+  await recordTraceEvent("start", command);
   if (process.env.GRAIT_VALIDATION_SCENARIO === "mixed") {
     const deadline = Date.now() + 5000;
     while (
@@ -76,7 +76,7 @@ if (args.includes("pack")) {
     console.error("Broken local link: docs/missing-guide.md");
     process.exitCode = 1;
   }
-  await record("finish", command);
+  await recordTraceEvent("finish", command);
 } else {
   throw new Error(`Unexpected npm invocation ${JSON.stringify(args)}`);
 }

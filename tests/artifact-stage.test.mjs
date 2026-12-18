@@ -1,52 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  access,
-  mkdtemp,
-  mkdir,
-  readFile,
-  readdir,
-  rm,
-  symlink,
-  writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-
-const moduleUrl = new URL("../src/artifact-stage.mjs", import.meta.url);
-
-async function api() {
-  assert.equal(
-    await access(moduleUrl).then(
-      () => true,
-      () => false,
-    ),
-    true,
-    "The public staged-artifact API must exist",
-  );
-  return import(moduleUrl.href);
-}
-
-async function workspace(t) {
-  const directory = await mkdtemp(join(tmpdir(), "grait-artifact-acceptance-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const root = join(directory, "project");
-  const stateDirectory = join(directory, "private");
-  await mkdir(root);
-  return { root, stateDirectory, directory };
-}
-
-async function contents(root, path) {
-  return readFile(join(root, path), "utf8").catch((error) => {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  });
-}
+import { applyArtifacts, recoverArtifacts, stageArtifacts } from "../src/artifact-stage.mjs";
+import { moduleUrl, createArtifactWorkspace, readFileOrNull } from "./helpers/artifact-stage.mjs";
 
 test("artifact staging previews additions changes and deletions without touching the project", async (t) => {
-  const { stageArtifacts } = await api();
-  const { root, stateDirectory } = await workspace(t);
+  const { root, stateDirectory } = await createArtifactWorkspace(t);
   await writeFile(join(root, "policy.md"), "user policy\n");
   await writeFile(join(root, "obsolete.md"), "old\n");
   const artifacts = { "policy.md": "new policy\n", "new.md": "new\n", "obsolete.md": null };
@@ -64,30 +25,28 @@ test("artifact staging previews additions changes and deletions without touching
     ],
   );
   assert.deepEqual((await readdir(root)).sort(), ["obsolete.md", "policy.md"]);
-  assert.equal(await contents(root, "policy.md"), "user policy\n");
-  assert.equal(await contents(root, "obsolete.md"), "old\n");
+  assert.equal(await readFileOrNull(root, "policy.md"), "user policy\n");
+  assert.equal(await readFileOrNull(root, "obsolete.md"), "old\n");
 });
 
 test("artifact application applies the reviewed result and repeats without changes", async (t) => {
-  const { stageArtifacts, applyArtifacts } = await api();
-  const { root, stateDirectory } = await workspace(t);
+  const { root, stateDirectory } = await createArtifactWorkspace(t);
   await writeFile(join(root, "old.md"), "old\n");
   await writeFile(join(root, "app.txt"), "application\n");
   const artifacts = { "nested/policy.md": "policy\n", "old.md": null };
   const plan = await stageArtifacts({ root, stateDirectory, artifacts });
   await applyArtifacts({ root, stateDirectory, id: plan.id });
-  assert.equal(await contents(root, "nested/policy.md"), "policy\n");
-  assert.equal(await contents(root, "old.md"), null);
-  assert.equal(await contents(root, "app.txt"), "application\n");
+  assert.equal(await readFileOrNull(root, "nested/policy.md"), "policy\n");
+  assert.equal(await readFileOrNull(root, "old.md"), null);
+  assert.equal(await readFileOrNull(root, "app.txt"), "application\n");
   const repeat = await stageArtifacts({ root, stateDirectory, artifacts });
   assert.deepEqual(repeat.changes, []);
   await applyArtifacts({ root, stateDirectory, id: repeat.id });
-  assert.equal(await contents(root, "app.txt"), "application\n");
+  assert.equal(await readFileOrNull(root, "app.txt"), "application\n");
 });
 
 test("artifact application rejects intervening target edits before writing any artifact", async (t) => {
-  const { stageArtifacts, applyArtifacts } = await api();
-  const { root, stateDirectory } = await workspace(t);
+  const { root, stateDirectory } = await createArtifactWorkspace(t);
   await writeFile(join(root, "first.md"), "before first\n");
   await writeFile(join(root, "second.md"), "before second\n");
   const plan = await stageArtifacts({
@@ -97,13 +56,12 @@ test("artifact application rejects intervening target edits before writing any a
   });
   await writeFile(join(root, "second.md"), "user intervened\n");
   await assert.rejects(applyArtifacts({ root, stateDirectory, id: plan.id }));
-  assert.equal(await contents(root, "first.md"), "before first\n");
-  assert.equal(await contents(root, "second.md"), "user intervened\n");
+  assert.equal(await readFileOrNull(root, "first.md"), "before first\n");
+  assert.equal(await readFileOrNull(root, "second.md"), "user intervened\n");
 });
 
 test("artifact application restores earlier writes after an injected write failure", async (t) => {
-  const { stageArtifacts, applyArtifacts, recoverArtifacts } = await api();
-  const { root, stateDirectory } = await workspace(t);
+  const { root, stateDirectory } = await createArtifactWorkspace(t);
   await writeFile(join(root, "first.md"), "before first\n");
   await writeFile(join(root, "second.md"), "before second\n");
   const plan = await stageArtifacts({
@@ -124,13 +82,12 @@ test("artifact application restores earlier writes after an injected write failu
     }),
   );
   await recoverArtifacts({ root, stateDirectory, id: plan.id });
-  assert.equal(await contents(root, "first.md"), "before first\n");
-  assert.equal(await contents(root, "second.md"), "before second\n");
+  assert.equal(await readFileOrNull(root, "first.md"), "before first\n");
+  assert.equal(await readFileOrNull(root, "second.md"), "before second\n");
 });
 
 test("artifact recovery rolls back an application interrupted by process exit", async (t) => {
-  const { stageArtifacts, recoverArtifacts } = await api();
-  const { root, stateDirectory } = await workspace(t);
+  const { root, stateDirectory } = await createArtifactWorkspace(t);
   await writeFile(join(root, "first.md"), "before first\n");
   await writeFile(join(root, "second.md"), "before second\n");
   const plan = await stageArtifacts({
@@ -148,15 +105,14 @@ await applyArtifacts({...JSON.parse(process.argv[1]), writeFile:async(path,conte
   );
   assert.equal(child.status, 71, "application must reach the injected process interruption");
   await recoverArtifacts({ root, stateDirectory, id: plan.id });
-  assert.equal(await contents(root, "first.md"), "before first\n");
-  assert.equal(await contents(root, "second.md"), "before second\n");
+  assert.equal(await readFileOrNull(root, "first.md"), "before first\n");
+  assert.equal(await readFileOrNull(root, "second.md"), "before second\n");
   await recoverArtifacts({ root, stateDirectory, id: plan.id });
-  assert.equal(await contents(root, "first.md"), "before first\n");
+  assert.equal(await readFileOrNull(root, "first.md"), "before first\n");
 });
 
 test("artifact staging rejects private storage inside the project and unsafe artifact paths", async (t) => {
-  const { stageArtifacts } = await api();
-  const { root, stateDirectory, directory } = await workspace(t);
+  const { root, stateDirectory, directory } = await createArtifactWorkspace(t);
   await assert.rejects(
     stageArtifacts({
       root,
@@ -170,12 +126,11 @@ test("artifact staging rejects private storage inside the project and unsafe art
     );
   }
   assert.deepEqual(await readdir(root), []);
-  assert.equal(await contents(directory, "escaped.md"), null);
+  assert.equal(await readFileOrNull(directory, "escaped.md"), null);
 });
 
 test("artifact staging and application refuse symlink targets", async (t) => {
-  const { stageArtifacts, applyArtifacts } = await api();
-  const { root, stateDirectory, directory } = await workspace(t);
+  const { root, stateDirectory, directory } = await createArtifactWorkspace(t);
   const outside = join(directory, "outside");
   await mkdir(outside);
   await writeFile(join(outside, "policy.md"), "outside\n");
@@ -194,8 +149,7 @@ test("artifact staging and application refuse symlink targets", async (t) => {
 });
 
 test("artifact failure rollback preserves concurrent edits and retains recoverable conflict state", async (t) => {
-  const { stageArtifacts, applyArtifacts, recoverArtifacts } = await api();
-  const { root, stateDirectory } = await workspace(t);
+  const { root, stateDirectory } = await createArtifactWorkspace(t);
   await writeFile(join(root, "first.md"), "before first\n");
   await writeFile(join(root, "second.md"), "before second\n");
   const plan = await stageArtifacts({
@@ -218,22 +172,21 @@ test("artifact failure rollback preserves concurrent edits and retains recoverab
       },
     }),
   );
-  assert.equal(await contents(root, "first.md"), "concurrent user edit\n");
-  assert.equal(await contents(root, "second.md"), "before second\n");
+  assert.equal(await readFileOrNull(root, "first.md"), "concurrent user edit\n");
+  assert.equal(await readFileOrNull(root, "second.md"), "before second\n");
   for (let attempt = 0; attempt < 2; attempt++) {
     await assert.rejects(recoverArtifacts({ root, stateDirectory, id: plan.id }));
-    assert.equal(await contents(root, "first.md"), "concurrent user edit\n");
+    assert.equal(await readFileOrNull(root, "first.md"), "concurrent user edit\n");
   }
   // An operator explicitly reconciles the conflict to the known applied content.
   await writeFile(join(root, "first.md"), "after first\n");
   await recoverArtifacts({ root, stateDirectory, id: plan.id });
-  assert.equal(await contents(root, "first.md"), "before first\n");
-  assert.equal(await contents(root, "second.md"), "before second\n");
+  assert.equal(await readFileOrNull(root, "first.md"), "before first\n");
+  assert.equal(await readFileOrNull(root, "second.md"), "before second\n");
 });
 
 test("artifact recovery removes default-writer temporary files after interruption before rename", async (t) => {
-  const { stageArtifacts, recoverArtifacts } = await api();
-  const { root, stateDirectory } = await workspace(t);
+  const { root, stateDirectory } = await createArtifactWorkspace(t);
   await writeFile(join(root, "app.txt"), "application\n");
   const plan = await stageArtifacts({
     root,
@@ -259,7 +212,7 @@ await applyArtifacts({...JSON.parse(process.argv[1]),beforeRename:async({path,te
   );
   await recoverArtifacts({ root, stateDirectory, id: plan.id });
   assert.deepEqual(await readdir(root), ["app.txt"]);
-  assert.equal(await contents(root, "app.txt"), "application\n");
+  assert.equal(await readFileOrNull(root, "app.txt"), "application\n");
   await recoverArtifacts({ root, stateDirectory, id: plan.id });
   assert.deepEqual(await readdir(root), ["app.txt"]);
 });

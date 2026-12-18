@@ -1,73 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
+import { cp, lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import {
+  digest,
+  expected,
+  createVerificationRepository,
+  adapter,
+} from "./helpers/verification.mjs";
 
 const sourceRoot =
   process.env.GRAIT_TEST_SOURCE_ROOT || fileURLToPath(new URL("..", import.meta.url));
 const { verifyCommits } = await import(
   pathToFileURL(resolve(sourceRoot, "scripts/lib/verification.mjs"))
 );
-const digest = "a".repeat(64);
-const expected = ["accepted behavior"];
-
-function git(root, args) {
-  const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
-  assert.equal(result.status, 0, "Synthetic committed repository command must succeed");
-  return result.stdout.trim();
-}
-
-async function repository(t) {
-  const root = await mkdtemp(join(tmpdir(), "grait-verification-test-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  git(root, ["init", "--quiet"]);
-  await writeFile(join(root, "adapter.mjs"), adapter);
-  const logPath = join(root, "execution-log.jsonl");
-  await writeFile(join(root, ".gitignore"), "execution-log.jsonl\n");
-  async function commit(report, { exit, output } = {}) {
-    await writeFile(join(root, "report.json"), JSON.stringify({ report, exit, output }));
-    git(root, ["add", "--all"]);
-    git(root, [
-      "-c",
-      "user.name=GRAIT Acceptance",
-      "-c",
-      "user.email=acceptance@example.invalid",
-      "commit",
-      "--quiet",
-      "--allow-empty",
-      "-m",
-      "test: commit verification state",
-    ]);
-    return git(root, ["rev-parse", "HEAD"]);
-  }
-  return {
-    root,
-    logPath,
-    commit,
-    args(head, baseline, phase = "red", expectedFailures = expected) {
-      return {
-        root,
-        head,
-        baseline,
-        phase,
-        expectedFailures,
-        issue: 12,
-        acceptanceDigest: digest,
-        runner: { install: [], command: [process.execPath, "adapter.mjs", logPath] },
-      };
-    },
-    async logs() {
-      return (await readFile(logPath, "utf8"))
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line));
-    },
-  };
-}
-
 const passing = { passed: ["existing behavior"], failed: [], infrastructureErrors: [] };
 const failing = {
   passed: ["existing behavior"],
@@ -90,16 +37,8 @@ const green = {
   infrastructureErrors: [],
 };
 
-const adapter = `
-import { appendFileSync, readFileSync } from "node:fs";
-const value = JSON.parse(readFileSync("report.json", "utf8"));
-appendFileSync(process.argv[2], JSON.stringify({ cwd: process.cwd(), home: process.env.HOME, userprofile: process.env.USERPROFILE, gitCredential: !!process.env.GH_TOKEN, modelCredential: !!process.env.OPENAI_API_KEY, projectCredential: !!process.env.PROJECT_TOKEN, codexHome: !!process.env.CODEX_HOME }) + "\\n");
-process.stdout.write(value.output === undefined ? JSON.stringify(value.report) : value.output);
-process.exitCode = value.exit === undefined ? (value.report.failed.length || value.report.infrastructureErrors.length ? 1 : 0) : value.exit;
-`;
-
 test("local verification runs exact committed Red and Green snapshots with bound sanitized evidence", async (t) => {
-  const f = await repository(t);
+  const f = await createVerificationRepository(t);
   const baseline = await f.commit(passing);
   const red = await f.commit(failing);
   const implementation = await f.commit(green);
@@ -138,7 +77,7 @@ test("local verification runs exact committed Red and Green snapshots with bound
 });
 
 test("local verification tells operators how to configure a missing application runner", async (t) => {
-  const fixture = await repository(t);
+  const fixture = await createVerificationRepository(t);
   const baseline = await fixture.commit(passing);
   const candidate = await fixture.commit(failing);
   await assert.rejects(
@@ -153,7 +92,7 @@ test("local verification tells operators how to configure a missing application 
 });
 
 test("local verification strips credentials and native session homes from both snapshots", async (t) => {
-  const f = await repository(t);
+  const f = await createVerificationRepository(t);
   const baseline = await f.commit(passing);
   const red = await f.commit(failing);
   const names = ["GH_TOKEN", "PROJECT_TOKEN", "OPENAI_API_KEY", "CODEX_HOME", "HOME"];
@@ -201,7 +140,7 @@ test("local verification rejects infrastructure errors, wrong Red failures and i
     { report: failing, exit: 2 },
     { report: failing, output: "private-multiline-test-output\nnot-json" },
   ]) {
-    const f = await repository(t);
+    const f = await createVerificationRepository(t);
     const baseline = await f.commit(passing);
     const red = await f.commit(scenario.report, scenario);
     await assert.rejects(
@@ -214,7 +153,7 @@ test("local verification rejects infrastructure errors, wrong Red failures and i
 });
 
 test("Green verification reproduces accepted Red and cannot omit accepted test identities", async (t) => {
-  const f = await repository(t);
+  const f = await createVerificationRepository(t);
   const baseline = await f.commit(passing);
   const red = await f.commit(failing);
   const missingAccepted = await f.commit(passing);
@@ -232,7 +171,7 @@ test("Green verification reproduces accepted Red and cannot omit accepted test i
 });
 
 test("a valid empty baseline can precede the first acceptance test", async (t) => {
-  const f = await repository(t);
+  const f = await createVerificationRepository(t);
   const empty = await f.commit({ passed: [], failed: [], infrastructureErrors: [] });
   const red = await f.commit({
     passed: [],
@@ -245,7 +184,7 @@ test("a valid empty baseline can precede the first acceptance test", async (t) =
 });
 
 test("the Node adapter keeps acceptance identities stable across temporary committed paths", async (t) => {
-  const f = await repository(t);
+  const f = await createVerificationRepository(t);
   await mkdir(join(f.root, "scripts/adapters"), { recursive: true });
   for (const filename of ["node-suite.mjs", "node-test-reporter.mjs", "test-observation.mjs"])
     await cp(

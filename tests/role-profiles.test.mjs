@@ -1,83 +1,26 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { parse as parseToml } from "smol-toml";
-import { parse as parseYaml } from "yaml";
-import { generateHarnessFiles } from "../scripts/lib/harnesses.mjs";
+import { readFile } from "node:fs/promises";
 import { validateConfig } from "../scripts/lib/policy.mjs";
 import { generateProjectArtifacts } from "../src/project-policy.mjs";
+import {
+  root,
+  roles,
+  nativeFields,
+  artifactPath,
+  checkProfile,
+  profilesFor,
+  createTemplateFixture,
+} from "./helpers/role-profiles.mjs";
 
-const root = new URL("../", import.meta.url);
 const base = JSON.parse(await readFile(new URL("workflow.config.json", root), "utf8"));
-const roles = ["orchestrator", "triage", "test", "implement", "review", "fix"];
-const nativeFields = {
-  codex: { effort: "model_reasoning_effort", extended: "xhigh" },
-  claude: { effort: "effort", extended: "max" },
-  copilot: { effort: "reasoningEffort", extended: "xhigh" },
-};
 const engines = Object.keys(nativeFields);
-
-function artifactPath(engine, role) {
-  return {
-    codex: `.codex/agents/grait-${role}.toml`,
-    claude: `.claude/agents/grait-${role}.md`,
-    copilot: `.github/agents/grait-${role}.agent.md`,
-  }[engine];
-}
-
-function nativeAgent(engine, text) {
-  if (engine === "codex") return parseToml(text);
-  const frontmatter = text.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
-  assert.ok(frontmatter, "The agent must begin with native frontmatter");
-  return parseYaml(frontmatter[1]);
-}
-
-function checkProfile(engine, role, text, expected = {}) {
-  assert.equal(typeof text, "string", `${engine} ${role} artifact`);
-  const agent = nativeAgent(engine, text);
-  assert.equal(agent.model, expected.model, `${engine} ${role} model`);
-  for (const [provider, { effort }] of Object.entries(nativeFields)) {
-    assert.equal(
-      agent[effort],
-      engine === provider ? expected.reasoning : undefined,
-      `${engine} ${role} ${effort}`,
-    );
-  }
-}
-
-function profilesFor(engine) {
-  return Object.fromEntries(
-    roles.map((role, index) => [
-      role,
-      {
-        model: `${engine}-${role}-model`,
-        reasoning: index % 2 === 0 ? "low" : nativeFields[engine].extended,
-      },
-    ]),
-  );
-}
 
 const roleProfiles = Object.fromEntries(engines.map((engine) => [engine, profilesFor(engine)]));
 
-async function templateFixture(t) {
-  const path = await mkdtemp(join(tmpdir(), "grait-role-profiles-"));
-  t.after(() => rm(path, { recursive: true, force: true }));
-  await Promise.all(
-    ["automation", "config"].map((directory) =>
-      cp(new URL(directory, root), join(path, directory), { recursive: true }),
-    ),
-  );
-  return async (config) => {
-    await writeFile(join(path, "workflow.config.json"), JSON.stringify(config));
-    return generateHarnessFiles(path);
-  };
-}
-
 for (const engine of engines) {
   test(`template applies independent ${engine} role profiles only to the selected harness`, async (t) => {
-    const generate = await templateFixture(t);
+    const generate = await createTemplateFixture(t);
     const defaultFiles = await generate({ ...base, engine });
     const configuredFiles = await generate({ ...base, engine, roleProfiles });
     for (const role of roles) {
@@ -111,7 +54,7 @@ for (const engine of engines) {
 }
 
 test("missing role fields inherit legacy settings and documented defaults independently", async (t) => {
-  const generate = await templateFixture(t);
+  const generate = await createTemplateFixture(t);
   const config = structuredClone(base);
   config.engine = "codex";
   config.orchestrator.reasoning = "low";

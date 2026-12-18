@@ -8,6 +8,7 @@ These rules apply across programming languages. Add stack-specific rules beside 
 - Keep modules focused and interfaces explicit. Prefer the simplest design that handles the known requirements.
 - Reuse existing code and dependencies when appropriate. Introduce an abstraction when it removes real duplication or isolates a meaningful boundary.
 - Keep unrelated refactors out of functional changes, unless refactoring is needed to simplify current codebase, or to account for new functionality. Preserve public behavior unless the issue authorizes changing it.
+- Follow the boy-scout rule: leave the place in better shape than you found it. Keep improving code based on new instructions and learnings. When working in legacy code, follow the current rules and better style instead of repeating the old style.
 - Handle invalid input, empty states, resource lifetimes, concurrency, and failure paths deliberately.
 - Avoid duplicates in the files. Refactor code if needed to extract repeated static configuration variables or helper functions.
 - Avoid using "magic constants" (hardcoded digits and strings) inside function bodies. Exempt import specifiers, encodings such as `"utf8"`, and self-explanatory one-off arguments.

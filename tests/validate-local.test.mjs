@@ -1,69 +1,19 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { delimiter, isAbsolute, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import test from "node:test";
+import {
+  sourceRoot,
+  createValidationFixture,
+  isOutsideWorktree,
+  advertisedDiagnostics,
+} from "./helpers/validate-local.mjs";
 
-const sourceRoot = fileURLToPath(new URL("..", import.meta.url));
-const npmMock = fileURLToPath(new URL("./helpers/validation-npm.mjs", import.meta.url));
 const checks = ["check", "bundle:check", "format:check", "lint:md"];
 
-async function validationFixture(t) {
-  const directory = await realpath(await mkdtemp(join(tmpdir(), "grait-local-validation-")));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const bin = join(directory, "bin");
-  const trace = join(directory, "npm.jsonl");
-  await mkdir(bin);
-  await writeFile(trace, "");
-  await writeFile(join(bin, "npm"), `#!/bin/sh\nexec "${process.execPath}" "${npmMock}" "$@"\n`, {
-    mode: 0o700,
-  });
-  const env = {
-    PATH: [bin, process.env.PATH].join(delimiter),
-    HOME: directory,
-    TMPDIR: directory,
-    GRAIT_VALIDATION_TRACE: trace,
-  };
-  return {
-    directory,
-    env,
-    options: { cwd: sourceRoot, env, encoding: "utf8", timeout: 15000, maxBuffer: 1024 * 1024 },
-    async events() {
-      return (await readFile(trace, "utf8")).trim().split("\n").filter(Boolean).map(JSON.parse);
-    },
-  };
-}
-
-function isOutsideWorktree(path) {
-  const relativePath = relative(sourceRoot, resolve(path));
-  return relativePath.startsWith("../") || isAbsolute(relativePath);
-}
-
-async function diagnosticText(path) {
-  const metadata = await stat(path).catch(() => undefined);
-  if (metadata?.isFile()) return readFile(path, "utf8");
-  if (metadata?.isDirectory()) {
-    const entries = await readdir(path, { withFileTypes: true });
-    return (
-      await Promise.all(
-        entries
-          .filter((entry) => entry.isFile())
-          .map((entry) => readFile(join(path, entry.name), "utf8")),
-      )
-    ).join("\n");
-  }
-  return "";
-}
-
-async function advertisedDiagnostics(output) {
-  const paths = [...new Set(output.match(/\/[^\s`"'<>()[\],;]+/g) || [])].filter(isOutsideWorktree);
-  return (await Promise.all(paths.map(diagnosticText))).join("\n");
-}
-
 test("local validation reports concurrent mixed results and keeps full diagnostics", async (t) => {
-  const fixture = await validationFixture(t);
+  const fixture = await createValidationFixture(t);
   fixture.env.GRAIT_VALIDATION_SCENARIO = "mixed";
   // Resolve the outer npm using the real PATH. Its validate:local script sees the test npm.
   const npm = execFileSync("which", ["npm"], { encoding: "utf8" }).trim();
@@ -113,7 +63,7 @@ test("local validation reports concurrent mixed results and keeps full diagnosti
 });
 
 test("opt-in dry-run packaging works with an unusable caller npm cache and log path", async (t) => {
-  const fixture = await validationFixture(t);
+  const fixture = await createValidationFixture(t);
   const unusable = join(fixture.directory, "not-a-directory");
   await writeFile(unusable, "");
   fixture.env.npm_config_cache = join(unusable, "cache");
@@ -139,7 +89,7 @@ test("opt-in dry-run packaging works with an unusable caller npm cache and log p
 });
 
 test("local validation reports the check cause after an incidental npm warning", async (t) => {
-  const fixture = await validationFixture(t);
+  const fixture = await createValidationFixture(t);
   fixture.env.GRAIT_VALIDATION_SCENARIO = "warning-before-check-failure";
   const result = spawnSync(
     process.execPath,
