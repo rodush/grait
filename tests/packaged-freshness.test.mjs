@@ -10,7 +10,6 @@ import {
   version,
   stateChanging,
   readOnly,
-  configure,
   sourceRemote,
   cloneTarget,
   packaged,
@@ -23,7 +22,7 @@ import {
   remoteWithMinimum,
   assertMinimumRejected,
 } from "./helpers/packaged-freshness.mjs";
-import { git } from "./helpers/git.mjs";
+import { git, configureGitIdentity } from "./helpers/git.mjs";
 
 test("a packaged CLI built from the source default-branch tip passes for every command", async (t) => {
   const f = await sourceRemote(t);
@@ -355,7 +354,7 @@ test("source scripts whose revision the default branch contains but that lack it
   const f = await sourceRemote(t);
   const root = join(f.directory, "source");
   git(f.directory, "clone", "--quiet", f.remote, root);
-  configure(root);
+  configureGitIdentity(root, "Freshness Test");
   git(root, "reset", "--quiet", "--hard", f.release);
   await cp(join(sourceRoot, "scripts"), join(root, "scripts"), { recursive: true });
   await writeFile(

@@ -9,25 +9,11 @@ import { generateHarnessFiles } from "../../scripts/lib/harnesses.mjs";
 
 export const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 
-const cliFormModule = new URL("../../scripts/lib/cli-form.mjs", import.meta.url);
-
 const sharedDirectories = ["docs", "automation"];
 
 const sharedRootFiles = ["AGENTS.md", "CONTRIBUTING.md"];
 
 const roleDefinitionPattern = /^\.(?:claude|codex|github)\/agents\//;
-
-/**
- * Loads the CLI form checker, turning a missing module into an assertion failure.
- * @returns {Promise<object>} The checker module exports.
- */
-export async function loadCliForm() {
-  try {
-    return await import(cliFormModule);
-  } catch (error) {
-    assert.fail(`scripts/lib/cli-form.mjs is unavailable: ${error.code || error.message}`);
-  }
-}
 
 /**
  * Builds a document from lines so line numbers in assertions stay explicit.

@@ -98,8 +98,6 @@ export async function selectCopilot(f, { implementationProfile = false } = {}) {
   f.git(["commit", "-m", "test: select native Copilot harness"]);
 }
 
-export const nativeValue = (args, flag) => args[args.indexOf(flag) + 1];
-
 export const publishingIdVariables = variables.filter(
   ({ name }) => name.endsWith("_ID") && name !== "PROJECT_ID",
 );

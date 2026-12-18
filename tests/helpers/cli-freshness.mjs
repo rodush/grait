@@ -1,21 +1,17 @@
-import { git } from "./git.mjs";
+import { git, configureGitIdentity, commitFile } from "./git.mjs";
+import { scratchDirectory } from "./files.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { command } from "../../scripts/lib/setup-process.mjs";
 
-// A missing module or export must surface as an assertion failure, not as an import error.
-export const freshness = await import("../../scripts/lib/freshness.mjs").catch(() => ({}));
+import * as freshness from "../../scripts/lib/freshness.mjs";
 
-export const exported = (name) => {
-  assert.equal(typeof freshness[name], "function", `scripts/lib/freshness.mjs exports ${name}`);
-  return freshness[name];
-};
+export { freshness };
 
 const sourceRoot = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -36,25 +32,9 @@ export const stateChanging = [
 
 export const readOnly = ["orchestrator status", "github checks"];
 
-export async function scratch(t) {
-  const directory = await mkdtemp(join(tmpdir(), "grait-freshness-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  return directory;
-}
-
 export async function initRepository(directory) {
   git(directory, "init", "--initial-branch=main");
-  git(directory, "config", "user.name", "Freshness Test");
-  git(directory, "config", "user.email", "freshness@example.test");
-  git(directory, "config", "commit.gpgsign", "false");
-}
-
-export async function commitFile(directory, path, content) {
-  await mkdir(dirname(join(directory, path)), { recursive: true });
-  await writeFile(join(directory, path), content);
-  git(directory, "add", "--", path);
-  git(directory, "commit", "-m", `Update ${path}`);
-  return git(directory, "rev-parse", "HEAD");
+  configureGitIdentity(directory, "Freshness Test");
 }
 
 /** Maps the GitHub URL of the repository to a local Git repository. */
@@ -68,7 +48,7 @@ export function localRemote(root, remote) {
 }
 
 export async function branchFixture(t) {
-  const directory = await scratch(t);
+  const directory = await scratchDirectory(t, "grait-freshness-");
   const remote = join(directory, "remote");
   const root = join(directory, "checkout");
   await mkdir(remote);
@@ -80,7 +60,7 @@ export async function branchFixture(t) {
   git(root, "config", "commit.gpgsign", "false");
   const run = localRemote(root, remote);
   const check = () =>
-    exported("assertDefaultBranchCurrent")({ root, repo, defaultBranch: "main", git: run });
+    freshness.assertDefaultBranchCurrent({ root, repo, defaultBranch: "main", git: run });
   return { remote, root, base, check };
 }
 
@@ -95,7 +75,7 @@ export function runCli(script, args, cwd) {
 }
 
 export async function adopter(t, pin) {
-  const root = await scratch(t);
+  const root = await scratchDirectory(t, "grait-freshness-");
   await mkdir(join(root, ".grait"));
   await writeFile(join(root, ".grait/installation.json"), JSON.stringify(pin));
   return root;
@@ -105,7 +85,7 @@ export const sourceRemoteUrl = "https://github.com/rodush/grait.git";
 
 /** Loads the gate from a copy of the source scripts inside its own Git repository. */
 export async function copiedGate(t, origin) {
-  const directory = await scratch(t);
+  const directory = await scratchDirectory(t, "grait-freshness-");
   const remote = join(directory, "remote");
   const root = join(directory, "copy");
   await mkdir(remote);
@@ -154,7 +134,7 @@ export const sourceManifest = (version, extra = {}) =>
  * The source repository URL resolves to the local remote, so no test reaches the network.
  */
 export async function sourceCheckout(t) {
-  const directory = await scratch(t);
+  const directory = await scratchDirectory(t, "grait-freshness-");
   const remote = join(directory, "remote");
   const root = join(directory, "checkout");
   await mkdir(remote);
@@ -200,7 +180,7 @@ export async function sourceCheckout(t) {
  *   network error would.
  */
 export async function shallowSourceClone(t, shape, { version, failDeepening = false } = {}) {
-  const directory = await scratch(t);
+  const directory = await scratchDirectory(t, "grait-freshness-");
   const remote = join(directory, "remote");
   const root = join(directory, "checkout");
   await mkdir(remote);
@@ -288,7 +268,7 @@ export const printedWarnings = () =>
 
 /** Loads the gate as a packaged runtime outside any checkout, aimed at the given target repository. */
 export async function packagedGate(t, targetRepository) {
-  const directory = await scratch(t);
+  const directory = await scratchDirectory(t, "grait-freshness-");
   const remote = join(directory, "remote");
   const root = join(directory, "target");
   const installed = join(directory, "package");
@@ -364,7 +344,7 @@ export class LocalOrchestrator {
 }
 
 export async function nextRefusal(t, shape) {
-  const directory = await scratch(t);
+  const directory = await scratchDirectory(t, "grait-freshness-");
   const remote = join(directory, "remote");
   const root = join(directory, "checkout");
   const branch = "agent/issue-1";

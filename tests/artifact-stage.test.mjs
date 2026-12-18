@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { moduleUrl, api, workspace, contents } from "./helpers/artifact-stage.mjs";
+import { applyArtifacts, recoverArtifacts, stageArtifacts } from "../src/artifact-stage.mjs";
+import { moduleUrl, workspace, contents } from "./helpers/artifact-stage.mjs";
 
 test("artifact staging previews additions changes and deletions without touching the project", async (t) => {
-  const { stageArtifacts } = await api();
   const { root, stateDirectory } = await workspace(t);
   await writeFile(join(root, "policy.md"), "user policy\n");
   await writeFile(join(root, "obsolete.md"), "old\n");
@@ -30,7 +30,6 @@ test("artifact staging previews additions changes and deletions without touching
 });
 
 test("artifact application applies the reviewed result and repeats without changes", async (t) => {
-  const { stageArtifacts, applyArtifacts } = await api();
   const { root, stateDirectory } = await workspace(t);
   await writeFile(join(root, "old.md"), "old\n");
   await writeFile(join(root, "app.txt"), "application\n");
@@ -47,7 +46,6 @@ test("artifact application applies the reviewed result and repeats without chang
 });
 
 test("artifact application rejects intervening target edits before writing any artifact", async (t) => {
-  const { stageArtifacts, applyArtifacts } = await api();
   const { root, stateDirectory } = await workspace(t);
   await writeFile(join(root, "first.md"), "before first\n");
   await writeFile(join(root, "second.md"), "before second\n");
@@ -63,7 +61,6 @@ test("artifact application rejects intervening target edits before writing any a
 });
 
 test("artifact application restores earlier writes after an injected write failure", async (t) => {
-  const { stageArtifacts, applyArtifacts, recoverArtifacts } = await api();
   const { root, stateDirectory } = await workspace(t);
   await writeFile(join(root, "first.md"), "before first\n");
   await writeFile(join(root, "second.md"), "before second\n");
@@ -90,7 +87,6 @@ test("artifact application restores earlier writes after an injected write failu
 });
 
 test("artifact recovery rolls back an application interrupted by process exit", async (t) => {
-  const { stageArtifacts, recoverArtifacts } = await api();
   const { root, stateDirectory } = await workspace(t);
   await writeFile(join(root, "first.md"), "before first\n");
   await writeFile(join(root, "second.md"), "before second\n");
@@ -116,7 +112,6 @@ await applyArtifacts({...JSON.parse(process.argv[1]), writeFile:async(path,conte
 });
 
 test("artifact staging rejects private storage inside the project and unsafe artifact paths", async (t) => {
-  const { stageArtifacts } = await api();
   const { root, stateDirectory, directory } = await workspace(t);
   await assert.rejects(
     stageArtifacts({
@@ -135,7 +130,6 @@ test("artifact staging rejects private storage inside the project and unsafe art
 });
 
 test("artifact staging and application refuse symlink targets", async (t) => {
-  const { stageArtifacts, applyArtifacts } = await api();
   const { root, stateDirectory, directory } = await workspace(t);
   const outside = join(directory, "outside");
   await mkdir(outside);
@@ -155,7 +149,6 @@ test("artifact staging and application refuse symlink targets", async (t) => {
 });
 
 test("artifact failure rollback preserves concurrent edits and retains recoverable conflict state", async (t) => {
-  const { stageArtifacts, applyArtifacts, recoverArtifacts } = await api();
   const { root, stateDirectory } = await workspace(t);
   await writeFile(join(root, "first.md"), "before first\n");
   await writeFile(join(root, "second.md"), "before second\n");
@@ -193,7 +186,6 @@ test("artifact failure rollback preserves concurrent edits and retains recoverab
 });
 
 test("artifact recovery removes default-writer temporary files after interruption before rename", async (t) => {
-  const { stageArtifacts, recoverArtifacts } = await api();
   const { root, stateDirectory } = await workspace(t);
   await writeFile(join(root, "app.txt"), "application\n");
   const plan = await stageArtifacts({

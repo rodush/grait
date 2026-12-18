@@ -1,3 +1,4 @@
+import { gitWithEnvironment } from "./git.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -31,13 +32,6 @@ export function run(cwd, env, command, args) {
   return result;
 }
 
-/** Run Git without repository-global settings, hooks, or credentials. */
-export function git(cwd, env, ...args) {
-  const result = run(cwd, env, "git", args);
-  assert.equal(result.status, 0, result.stderr);
-  return result.stdout.trim();
-}
-
 /** Create a scratch repository and environment without real npm or GitHub credentials. */
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), "grait-public-npm-"));
@@ -58,7 +52,7 @@ async function fixture(t) {
     GIT_ALLOW_PROTOCOL: "file",
     FIXTURE_LOG: join(root, "commands.jsonl"),
   };
-  git(checkout, env, "init", "-q", "-b", "main");
+  gitWithEnvironment(checkout, env, "init", "-q", "-b", "main");
   return { root, bin, checkout, env };
 }
 
@@ -154,7 +148,7 @@ export async function releaseCheckout(t) {
     writeManifest("7.8.8"),
   ]);
   const commit = (message, ...options) =>
-    git(
+    gitWithEnvironment(
       checkout,
       env,
       "-c",
@@ -167,13 +161,13 @@ export async function releaseCheckout(t) {
       "-m",
       message,
     );
-  git(checkout, env, "add", ".");
+  gitWithEnvironment(checkout, env, "add", ".");
   commit("Previous version");
   await writeManifest(version);
-  git(checkout, env, "add", "package.json");
+  gitWithEnvironment(checkout, env, "add", "package.json");
   commit("Release version");
   await symlink(join(source, "scripts"), join(checkout, "scripts"));
-  const sha = git(checkout, env, "rev-parse", "HEAD");
+  const sha = gitWithEnvironment(checkout, env, "rev-parse", "HEAD");
   Object.assign(env, {
     FIXTURE_RELEASE: version,
     GITHUB_REPOSITORY: canonicalRepository,

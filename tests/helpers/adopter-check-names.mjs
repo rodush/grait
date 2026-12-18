@@ -2,8 +2,7 @@ import { git } from "./git.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -16,7 +15,9 @@ const source = fileURLToPath(new URL("../..", import.meta.url));
 
 const repository = "acme/service";
 
-export const upstream = "https://github.com/rodush/grait.git";
+const upstreamRepository = "rodush/grait";
+
+export const upstream = `https://github.com/${upstreamRepository}.git`;
 
 export const targetPin = "b2".repeat(20);
 
@@ -32,12 +33,6 @@ export async function put(root, path, content) {
   const full = join(root, path);
   await mkdir(dirname(full), { recursive: true });
   await writeFile(full, content);
-}
-
-export async function scratch(t) {
-  const directory = await mkdtemp(join(tmpdir(), "grait-adopter-check-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  return directory;
 }
 
 export function commit(cwd) {

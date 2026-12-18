@@ -1,31 +1,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { git } from "./git.mjs";
+import { scratchDirectory } from "./files.mjs";
 
 export const digest = "a".repeat(64);
 
 export const expected = ["accepted behavior"];
 
-function git(root, args) {
-  const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
-  assert.equal(result.status, 0, "Synthetic committed repository command must succeed");
-  return result.stdout.trim();
-}
-
 export async function repository(t) {
-  const root = await mkdtemp(join(tmpdir(), "grait-verification-test-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  git(root, ["init", "--quiet"]);
+  const root = await scratchDirectory(t, "grait-verification-test-");
+  git(root, "init", "--quiet");
   await writeFile(join(root, "adapter.mjs"), adapter);
   const logPath = join(root, "execution-log.jsonl");
   await writeFile(join(root, ".gitignore"), "execution-log.jsonl\n");
   async function commit(report, { exit, output } = {}) {
     await writeFile(join(root, "report.json"), JSON.stringify({ report, exit, output }));
-    git(root, ["add", "--all"]);
-    git(root, [
+    git(root, "add", "--all");
+    git(
+      root,
       "-c",
       "user.name=GRAIT Acceptance",
       "-c",
@@ -35,8 +29,8 @@ export async function repository(t) {
       "--allow-empty",
       "-m",
       "test: commit verification state",
-    ]);
-    return git(root, ["rev-parse", "HEAD"]);
+    );
+    return git(root, "rev-parse", "HEAD");
   }
   return {
     root,

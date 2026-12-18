@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import * as constants from "../../scripts/lib/constants.mjs";
 
 export const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -10,26 +11,10 @@ export const scriptsDirectory = join(repositoryRoot, "scripts");
 
 export const constantsModulePath = "scripts/lib/constants.mjs";
 
-const constantsModuleUrl = new URL(`../../${constantsModulePath}`, import.meta.url);
-
 function publicFailure(message, operator, expected, observed) {
   const error = new assert.AssertionError({ message, operator, expected, actual: observed });
   error.publicObservation = { operator, expected, observed };
   return error;
-}
-
-export async function loadConstantsModule() {
-  try {
-    return await import(constantsModuleUrl.href);
-  } catch (error) {
-    if (error?.code !== "ERR_MODULE_NOT_FOUND") throw error;
-    throw publicFailure(
-      `${constantsModulePath} must exist`,
-      "exists",
-      "project-wide constants module",
-      "module not found",
-    );
-  }
 }
 
 export function assertPublicEqual(observed, expected, message) {
@@ -290,7 +275,7 @@ export async function citedLiterals(valuesByModule) {
 }
 
 export async function assertExported(values, label) {
-  const exported = exportedValues(await loadConstantsModule());
+  const exported = exportedValues(constants);
   const missing = values.filter((value) => !exported.includes(value));
   assertPublicEqual(missing.join(", "), "", `${label} missing from constants exports`);
 }

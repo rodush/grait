@@ -10,11 +10,11 @@ import {
   updateNotice,
   startTime,
   globalUpdate,
-  scratch,
   registry,
   interactive,
   registryDocumentUrl,
 } from "./helpers/update-notice.mjs";
+import { scratchDirectory } from "./helpers/files.mjs";
 
 const sourceRoot = fileURLToPath(new URL("..", import.meta.url));
 const registryUrl = "https://registry.npmjs.org/@rodush%2fgrait";
@@ -224,7 +224,7 @@ test("a repository pinned by .grait/installation.json gets the project upgrade f
 test("the CLI keeps stdout and the exit code identical with and without the notice", async (t) => {
   const cli = await ensureBuiltCLI();
   const { version } = JSON.parse(await readFile(join(sourceRoot, "package.json"), "utf8"));
-  const directory = await scratch(t);
+  const directory = await scratchDirectory(t);
   const preload = join(directory, "interactive-registry.mjs");
   // Simulates an interactive terminal and a registry with a far newer release.
   await writeFile(

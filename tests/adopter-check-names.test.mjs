@@ -10,7 +10,6 @@ import {
   legacyCheck,
   currentCheck,
   put,
-  scratch,
   commit,
   setupPlan,
   installLegacyCheck,
@@ -19,18 +18,19 @@ import {
   activationFixture,
 } from "./helpers/adopter-check-names.mjs";
 import { git } from "./helpers/git.mjs";
+import { scratchDirectory } from "./helpers/files.mjs";
 
 const priorPin = "a1".repeat(20);
 const legacyPath = ".github/workflows/ci.yml";
 test("fresh init renders the distinct GRAIT configuration check", async (t) => {
-  const root = await scratch(t);
+  const root = await scratchDirectory(t);
   git(root, "init", "-q");
   const { artifacts } = await setupPlan(root);
   assertInstalledCheck(artifacts[workflowPath]);
 });
 
 test("migration distinguishes the GRAIT check from a retained legacy check", async (t) => {
-  const directory = await scratch(t);
+  const directory = await scratchDirectory(t);
   const template = join(directory, "template");
   const project = join(directory, "project");
   await mkdir(template);
@@ -66,7 +66,7 @@ test("migration distinguishes the GRAIT check from a retained legacy check", asy
 });
 
 test("upgrade installs the distinct GRAIT check over a previously installed legacy name", async (t) => {
-  const directory = await scratch(t);
+  const directory = await scratchDirectory(t);
   const project = join(directory, "project");
   await mkdir(project);
   git(project, "init", "-q");

@@ -15,13 +15,13 @@ import {
   cli,
   repository,
   packageManifest,
-  scratch,
-  git,
   runPublish,
   installedCLI,
   mockRegistry,
   mockSource,
 } from "./helpers/github-packages.mjs";
+import { scratchDirectory } from "./helpers/files.mjs";
+import { git } from "./helpers/git.mjs";
 
 await ensureBuiltCLI();
 
@@ -32,7 +32,7 @@ test("package metadata targets GitHub Packages and packs only the runnable distr
   assert.equal(manifest.repository.url, `git+${repository.url}`);
   assert.notEqual(manifest.private, true);
   assert.match(manifest.bin?.grait ?? "", /^(?:\.\/)?dist\/cli\.mjs$/);
-  const cache = await scratch(t);
+  const cache = await scratchDirectory(t);
   const packed = spawnSync(
     "npm",
     ["pack", "--dry-run", "--ignore-scripts", "--json", "--cache", cache],

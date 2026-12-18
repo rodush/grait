@@ -1,7 +1,7 @@
-import { git } from "./git.mjs";
+import { git, configureGitIdentity, commitFile } from "./git.mjs";
+import { scratchDirectory } from "./files.mjs";
 import assert from "node:assert/strict";
-import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { command } from "../../scripts/lib/setup-process.mjs";
@@ -36,31 +36,16 @@ export const readOnly = ["orchestrator status", "github checks"];
 const manifest = (value, extra = {}) =>
   JSON.stringify({ type: "module", version: value, ...extra });
 
-export function configure(directory) {
-  git(directory, "config", "user.name", "Freshness Test");
-  git(directory, "config", "user.email", "freshness@example.test");
-  git(directory, "config", "commit.gpgsign", "false");
-}
-
-async function commitFile(directory, path, content) {
-  await mkdir(join(directory, "docs"), { recursive: true });
-  await writeFile(join(directory, path), content);
-  git(directory, "add", "--", path);
-  git(directory, "commit", "-m", `Update ${path}`);
-  return git(directory, "rev-parse", "HEAD");
-}
-
 /**
  * A source-like remote: a release commit, two merges without a release, and a branch that
  * forked from the release commit and never merged.
  */
 export async function sourceRemote(t) {
-  const directory = await mkdtemp(join(tmpdir(), "grait-packaged-freshness-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await scratchDirectory(t, "grait-packaged-freshness-");
   const remote = join(directory, "remote");
   await mkdir(remote);
   git(remote, "init", "--initial-branch=main");
-  configure(remote);
+  configureGitIdentity(remote, "Freshness Test");
   const release = await commitFile(
     remote,
     "package.json",
@@ -89,7 +74,7 @@ export function cloneTarget(f, { branch = "main", shallow = false, origin = sour
     pathToFileURL(f.remote).href,
     root,
   );
-  configure(root);
+  configureGitIdentity(root, "Freshness Test");
   git(root, "remote", "set-url", "origin", origin);
   return root;
 }

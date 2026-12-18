@@ -3,9 +3,9 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { checkRepositoryCliForms, findCliFormMixes } from "../scripts/lib/cli-form.mjs";
 import {
   repositoryRoot,
-  loadCliForm,
   documentOf,
   locations,
   writeFiles,
@@ -21,7 +21,6 @@ const credentialedNpmCommand =
   /npm run (?:github -- (?:push|pr)|orchestrator -- (?:claim|ready|ready-pr|review|resume-review|sync|verify|handoff|next|worker|worktree|start))(?![\w-])/;
 
 test("every unmarked npm run command fails even when the file uses no other form", async () => {
-  const { findCliFormMixes } = await loadCliForm();
   const path = "automation/skills/example/SKILL.md";
   const findings = findCliFormMixes([
     documentOf(path, [
@@ -40,7 +39,6 @@ test("every unmarked npm run command fails even when the file uses no other form
 });
 
 test("a file using only the grait form passes", async () => {
-  const { findCliFormMixes } = await loadCliForm();
   const findings = findCliFormMixes([
     documentOf("docs/example.md", [
       "```sh",
@@ -53,7 +51,6 @@ test("a file using only the grait form passes", async () => {
 });
 
 test("an unexplained mix fails naming the file and line", async () => {
-  const { findCliFormMixes } = await loadCliForm();
   const findings = findCliFormMixes([
     documentOf("docs/mixed.md", [
       "# Mixed",
@@ -76,7 +73,6 @@ test("an unexplained mix fails naming the file and line", async () => {
 });
 
 test("grait is never the offending form, even after an unmarked npm run command", async () => {
-  const { findCliFormMixes } = await loadCliForm();
   const path = "automation/skills/example/SKILL.md";
   const findings = findCliFormMixes([
     documentOf(path, [
@@ -89,7 +85,6 @@ test("grait is never the offending form, even after an unmarked npm run command"
 });
 
 test("a marked exception on the same line passes", async () => {
-  const { findCliFormMixes } = await loadCliForm();
   const findings = findCliFormMixes([
     documentOf("docs/marked.md", [
       "Run `grait orchestrator status`.",
@@ -100,7 +95,6 @@ test("a marked exception on the same line passes", async () => {
 });
 
 test("a marked exception on the preceding line passes", async () => {
-  const { findCliFormMixes } = await loadCliForm();
   const findings = findCliFormMixes([
     documentOf("docs/marked.md", [
       "Run `grait orchestrator status`.",
@@ -116,7 +110,6 @@ test("a marked exception on the preceding line passes", async () => {
 });
 
 test("a marker two lines above does not excuse an npm run command", async () => {
-  const { findCliFormMixes } = await loadCliForm();
   const findings = findCliFormMixes([
     documentOf("docs/distant.md", [
       "# Distant",
@@ -129,7 +122,6 @@ test("a marker two lines above does not excuse an npm run command", async () => 
 });
 
 test("repository slugs, package names, and skill names are not CLI commands", async () => {
-  const { findCliFormMixes } = await loadCliForm();
   const findings = findCliFormMixes([
     documentOf("docs/names.md", [
       "The rodush/grait github App and the @rodush/grait github package are names.",
@@ -141,7 +133,6 @@ test("repository slugs, package names, and skill names are not CLI commands", as
 });
 
 test("the repository check scans docs, automation, AGENTS.md, and CONTRIBUTING.md", async (t) => {
-  const { checkRepositoryCliForms } = await loadCliForm();
   const root = await mkdtemp(join(tmpdir(), "grait-cli-form-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const unmarked = ["# Fixture", "Run `npm run github -- push --issue N`."];
@@ -164,7 +155,6 @@ test("the repository check scans docs, automation, AGENTS.md, and CONTRIBUTING.m
 });
 
 test("the repository's shared content has no unexplained CLI form mix", async () => {
-  const { checkRepositoryCliForms } = await loadCliForm();
   const findings = await checkRepositoryCliForms(repositoryRoot);
   assert.deepEqual(
     findings.map(({ message }) => message),
@@ -235,7 +225,6 @@ test("entry point guidance limits npm run to trying out branch code without cred
 });
 
 test("generated role definitions have no unmarked npm run orchestrator or github command", async () => {
-  const { findCliFormMixes } = await loadCliForm();
   const definitions = await generateRoleDefinitions();
   assert.deepEqual(
     findCliFormMixes(definitions.map(([path, text]) => ({ path, text }))).map(
@@ -256,7 +245,6 @@ test("generated role definitions direct roles to the installed grait CLI", async
 });
 
 test("the repository check scans generated role definitions of every harness", async (t) => {
-  const { checkRepositoryCliForms } = await loadCliForm();
   const root = await mkdtemp(join(tmpdir(), "grait-cli-form-roles-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   await writeFiles(root, {

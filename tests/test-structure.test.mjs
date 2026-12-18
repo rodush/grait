@@ -2,13 +2,15 @@ import assert from "node:assert/strict";
 import { basename } from "node:path";
 import test from "node:test";
 import {
+  findDuplicateHelpers,
   findHelperDefinitions,
+  listHelperFiles,
   listTestFiles,
+  markdownSection,
   readText,
-  validationSection,
 } from "./helpers/test-structure.mjs";
 
-const guidelinesUrl = new URL("../docs/coding-guidelines.md", import.meta.url);
+const developmentGuideUrl = new URL("../docs/grait-development.md", import.meta.url);
 
 test("the helper detector finds module-level helpers and ignores runner callbacks", () => {
   const source = [
@@ -32,6 +34,29 @@ test("the helper detector finds module-level helpers and ignores runner callback
   );
 });
 
+test("the duplicate detector reports helpers copied into more than one module, even when renamed", () => {
+  const modules = [
+    {
+      path: "a.mjs",
+      source: "export function copied(a) { return a + 1; }\nexport const onlyA = () => 1;",
+    },
+    { path: "b.mjs", source: "function renamed(a) {\n  return a + 1;\n}\nconst onlyB = () => 2;" },
+  ];
+  assert.deepEqual(findDuplicateHelpers(modules), [
+    { names: ["copied", "renamed"], paths: ["a.mjs", "b.mjs"] },
+  ]);
+});
+
+test("no helper function body is copied into more than one module under tests/helpers", async () => {
+  const modules = await Promise.all(
+    (await listHelperFiles()).map(async (path) => ({
+      path: basename(path),
+      source: await readText(path),
+    })),
+  );
+  assert.deepEqual(findDuplicateHelpers(modules), [], "duplicate helper definitions");
+});
+
 test("test files contain only test cases and import their helper functions from tests/helpers", async () => {
   const offenders = [];
   for (const path of await listTestFiles())
@@ -40,8 +65,8 @@ test("test files contain only test cases and import their helper functions from 
   assert.deepEqual(offenders, [], "helper definitions found in test files");
 });
 
-test("the coding guidelines Validation section requires test files to hold only test cases and helpers to live in tests/helpers", async () => {
-  const section = validationSection(await readText(guidelinesUrl));
+test("the GRAIT development guide Coding guidelines section requires test files to hold only test cases and helpers to live in tests/helpers", async () => {
+  const section = markdownSection(await readText(developmentGuideUrl), "Coding guidelines");
   const problems = [
     /\btest files?\b[^.\n]*\bonly test cases\b/i.test(section)
       ? ""
@@ -52,13 +77,13 @@ test("the coding guidelines Validation section requires test files to hold only 
   ].filter(Boolean);
   if (problems.length) {
     const error = new assert.AssertionError({
-      message: `docs/coding-guidelines.md Validation section lacks: ${problems.join("; ")}`,
+      message: `docs/grait-development.md Coding guidelines section lacks: ${problems.join("; ")}`,
       operator: "match",
     });
     error.publicObservation = {
       operator: "match",
       expected:
-        "Validation bullet stating test files contain only test cases, and that helper functions (fixtures, setup and teardown, builders, custom assertions) live in tests/helpers/ and are imported",
+        "A bullet in the Coding guidelines section of docs/grait-development.md stating test files contain only test cases, and that helper functions (fixtures, setup and teardown, builders, custom assertions) live in tests/helpers/ and are imported",
       observed: `missing: ${problems.join("; ")}`,
     };
     throw error;

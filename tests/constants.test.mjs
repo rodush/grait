@@ -1,4 +1,5 @@
 import test from "node:test";
+import * as constants from "../scripts/lib/constants.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
@@ -6,7 +7,6 @@ import {
   repositoryRoot,
   scriptsDirectory,
   constantsModulePath,
-  loadConstantsModule,
   assertPublicEqual,
   groupValues,
   listScriptModules,
@@ -71,7 +71,6 @@ for (const [exportName, expected] of Object.entries(expectedGroups)) {
   const shape = typeof expected === "string" ? "string" : `{ ${Object.keys(expected).join(", ")} }`;
 
   test(`constants module exports ${exportName} as ${shape} with the shared values`, async () => {
-    const constants = await loadConstantsModule();
     if (typeof expected === "string") {
       assertPublicEqual(constants[exportName], expected, `${exportName} value`);
       return;
@@ -95,13 +94,11 @@ for (const [exportName, expected] of Object.entries(expectedGroups)) {
 }
 
 test("TDD_ROLES is defined in the constants module", async () => {
-  const constants = await loadConstantsModule();
   assert.ok(Array.isArray(constants.TDD_ROLES));
   assert.deepEqual(constants.TDD_ROLES, ["tester", "implementer"]);
 });
 
 test("DEFAULT_MAX_READY is 5 in the constants module and lib/policy.mjs declares no numeric copy", async () => {
-  const constants = await loadConstantsModule();
   assertPublicEqual(constants.DEFAULT_MAX_READY, 5, "DEFAULT_MAX_READY value");
   const policySource = stripComments(
     await readFile(join(scriptsDirectory, "lib", "policy.mjs"), "utf8"),
@@ -114,7 +111,6 @@ test("DEFAULT_MAX_READY is 5 in the constants module and lib/policy.mjs declares
 });
 
 test("constants module exports SUPPORTED_HARNESSES in canonical order and no engine or AI harness names", async () => {
-  const constants = await loadConstantsModule();
   assertPublicEqual(
     Array.isArray(constants.SUPPORTED_HARNESSES),
     true,
@@ -139,7 +135,6 @@ test("constants module exports SUPPORTED_HARNESSES in canonical order and no eng
 });
 
 test("constants module exports the git credential helper arguments and no other scripts module inlines them", async () => {
-  const constants = await loadConstantsModule();
   assert.deepEqual(constants.NO_CREDENTIAL_HELPERS, ["-c", "credential.helper="]);
   assert.deepEqual(constants.TOKEN_CREDENTIAL_HELPER, [
     "-c",
@@ -159,7 +154,6 @@ test("no scripts module other than the constants module inlines the GitHub web U
 });
 
 test("no scripts module other than the constants module names a repository variable in a literal or REST path", async () => {
-  const constants = await loadConstantsModule();
   const names = Object.values(constants.REPOSITORY_VARIABLES ?? {});
   for (const name of Object.values(expectedGroups.REPOSITORY_VARIABLES))
     assertPublicEqual(names.includes(name), true, `REPOSITORY_VARIABLES includes ${name}`);
@@ -181,7 +175,6 @@ test("no scripts module other than the constants module names a repository varia
 });
 
 test("DEFAULT_MAX_CONCURRENT_WORKERS is 5 and setup and policy use no numeric worker literal", async () => {
-  const constants = await loadConstantsModule();
   assertPublicEqual(
     constants.DEFAULT_MAX_CONCURRENT_WORKERS,
     5,
@@ -251,7 +244,6 @@ const commandGroups = {
 
 for (const [groupName, { module, commands }] of Object.entries(commandGroups)) {
   test(`constants module exports ${groupName} with every ${module} task name`, async () => {
-    const constants = await loadConstantsModule();
     const group = constants[groupName];
     assertPublicEqual(typeof group, "object", `${groupName} must be an object`);
     for (const [key, value] of Object.entries(commands))
@@ -326,7 +318,6 @@ test("CLI modules read parsed option values only through computed constants", as
 });
 
 test("constants module defines every shared CLI option key exactly once as an exported value", async () => {
-  const constants = await loadConstantsModule();
   const exported = exportedValues(constants);
   const { constants: source } = await readToolingModules();
   const problems = sharedOptionKeys.filter(
@@ -357,7 +348,7 @@ const topLevelCommands = {
 };
 
 test("constants module exports CLI_COMMANDS with every top-level grait command", async () => {
-  const group = (await loadConstantsModule()).CLI_COMMANDS;
+  const group = constants.CLI_COMMANDS;
   for (const [key, value] of Object.entries(topLevelCommands))
     assertPublicEqual(group?.[key], value, `CLI_COMMANDS.${key} value`);
 });
@@ -423,7 +414,6 @@ const inlineNpmFlagSites = {
 };
 
 test("npm command flags are written inline where used, not grouped in the constants module", async () => {
-  const constants = await loadConstantsModule();
   const exported = exportedValues(constants).filter((value) => typeof value === "string");
   const problems = [
     "NPM_FLAGS" in constants ? "constants exports NPM_FLAGS" : "",
@@ -457,7 +447,6 @@ test("npm registry hosts are defined once in the constants module", async () => 
 });
 
 test("the npm scope is derived from PACKAGE_NAME and exported by the constants module", async () => {
-  const constants = await loadConstantsModule();
   assertPublicEqual(constants.PACKAGE_NAME, "@rodush/grait", "PACKAGE_NAME value");
   assertPublicEqual(exportedValues(constants).includes("@rodush"), true, "exported npm scope");
   assertPublicEqual(
@@ -468,7 +457,6 @@ test("the npm scope is derived from PACKAGE_NAME and exported by the constants m
 });
 
 test("the bare package name and packaged entry path are defined once in the constants module", async () => {
-  const constants = await loadConstantsModule();
   const exported = exportedValues(constants);
   assertPublicEqual(exported.includes("grait"), true, "exported bare package name");
   assertPublicEqual(exported.includes("dist/cli.mjs"), true, "exported packaged entry path");
@@ -510,7 +498,6 @@ const workflowRoleValues = {
 const decisionActionValues = { FIX: "fix", RETHINK: "rethink", REVIEW: "review", PAUSE: "pause" };
 
 test("constants module exports WORKFLOW_ROLES, WORKER_ROLES and DECISION_ACTIONS", async () => {
-  const constants = await loadConstantsModule();
   for (const [key, value] of Object.entries(workflowRoleValues))
     assertPublicEqual(constants.WORKFLOW_ROLES?.[key], value, `WORKFLOW_ROLES.${key} value`);
   for (const [key, value] of Object.entries(decisionActionValues))
@@ -559,7 +546,6 @@ const skillRoots = {
 };
 
 test("constants module maps each harness to its skill root and defines each root once", async () => {
-  const constants = await loadConstantsModule();
   const maps = Object.values(constants).filter(
     (group) =>
       group &&
@@ -631,7 +617,6 @@ test("setup exit codes 2 and 130 are named constants rather than inline numbers"
 const githubApiValues = ["https://api.github.com", "application/vnd.github+json", "2026-03-10"];
 
 test("the shared GitHub client owns the REST API URL, media type and version", async () => {
-  const constants = await loadConstantsModule();
   const { constants: constantsSource, others } = await readToolingModules();
   const clientSource =
     others.find(({ repositoryPath }) => repositoryPath === "scripts/lib/github.mjs")?.source ?? "";
@@ -722,7 +707,6 @@ const inlineErrorMessages = {
 };
 
 test("error messages are written inline at their use sites and the test file placeholder is shared", async () => {
-  const constants = await loadConstantsModule();
   const { constants: constantsSource } = await readToolingModules();
   const problems = [
     "ERROR_MESSAGES" in constants ? "constants exports ERROR_MESSAGES" : "",
@@ -741,7 +725,6 @@ test("error messages are written inline at their use sites and the test file pla
 });
 
 test("review-loop actions human-merge and wait-ci are defined once in the constants module", async () => {
-  const constants = await loadConstantsModule();
   assertPublicEqual(
     constants.DECISION_ACTIONS?.HUMAN_MERGE,
     "human-merge",
@@ -752,7 +735,6 @@ test("review-loop actions human-merge and wait-ci are defined once in the consta
 });
 
 test("constants module exports REVIEW_VERDICTS and defines each verdict once", async () => {
-  const constants = await loadConstantsModule();
   for (const verdict of ["APPROVE", "REQUEST_CHANGES", "COMMENT"])
     assertPublicEqual(constants.REVIEW_VERDICTS?.[verdict], verdict, `REVIEW_VERDICTS.${verdict}`);
   await assertSingleDefinition(["APPROVE", "REQUEST_CHANGES", "COMMENT"], "standalone", "verdicts");
@@ -828,7 +810,7 @@ test("harness-choice messages keep their text and list harnesses from SUPPORTED_
 });
 
 test("installer workflow paths are built from one workflow directory constant", async () => {
-  const exported = exportedValues(await loadConstantsModule());
+  const exported = exportedValues(constants);
   assertPublicEqual(
     exported.some((value) => value === ".github/workflows" || value === ".github/workflows/"),
     true,
@@ -902,7 +884,6 @@ test("the Git package source pattern derives from GITHUB_URL and SOURCE_REPOSITO
 });
 
 test("init re-invocation names its command and options through CLI_COMMANDS and CLI_OPTIONS", async () => {
-  const constants = await loadConstantsModule();
   assertPublicEqual(
     Object.values(constants.CLI_OPTIONS ?? {}).includes("cwd"),
     true,
@@ -916,7 +897,6 @@ test("init re-invocation names its command and options through CLI_COMMANDS and 
 });
 
 test("REVIEW_VERDICT_STATES maps each verdict to its review state and is the only mapping", async () => {
-  const constants = await loadConstantsModule();
   const expected = {
     APPROVE: "APPROVED",
     REQUEST_CHANGES: "CHANGES_REQUESTED",
@@ -949,7 +929,6 @@ test("REVIEW_VERDICT_STATES maps each verdict to its review state and is the onl
 });
 
 test("the installer workflow file is a REPOSITORY_FILES value shared with the freshness gate", async () => {
-  const constants = await loadConstantsModule();
   assertPublicEqual(
     constants.INSTALLER_WORKFLOW_PATH,
     ".github/workflows/grait.yml",
@@ -1003,7 +982,6 @@ test("config schema versions, execution mode and approved limits are shared cons
     1,
     "record schema",
   );
-  const constants = await loadConstantsModule();
   for (const [name, value] of Object.entries(configContractConstants))
     assertPublicEqual(constants[name], value, `${name} value`);
   for (const [key, value] of Object.entries(approvedLimits))
@@ -1213,7 +1191,6 @@ test("artifact operations name init through CLI_COMMANDS.INIT with unchanged mes
 });
 
 test("installation provenance kinds are one shared group", async () => {
-  const constants = await loadConstantsModule();
   const groups = Object.values(constants).filter(
     (value) =>
       value &&
@@ -1259,7 +1236,7 @@ const aliasingExports = {
 };
 
 test("no tooling module re-exports or aliases a constants module value", async () => {
-  const constantNames = new Set(Object.keys(await loadConstantsModule()));
+  const constantNames = new Set(Object.keys(constants));
   const problems = [];
   for (const [module, names] of Object.entries(aliasingExports)) {
     const exported = await import(`../${module}`);
@@ -1297,7 +1274,6 @@ test("the registry document URL encodes the scope separator inline", async () =>
 });
 
 test("GitHub ruleset enforcement values active and disabled come from one constants group", async () => {
-  const constants = await loadConstantsModule();
   const groups = Object.values(constants).filter(
     (value) =>
       value &&

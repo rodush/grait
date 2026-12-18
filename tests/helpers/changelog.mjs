@@ -1,4 +1,5 @@
-import { git } from "./git.mjs";
+import { git, configureGitIdentity } from "./git.mjs";
+import { setVersion } from "./files.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -53,28 +54,7 @@ export const notes = {
   internal: [{ audience: "internal", summary: "Extracted the ledger parser into its own module." }],
 };
 
-function configure(directory) {
-  git(directory, "config", "user.name", "Changelog Test");
-  git(directory, "config", "user.email", "changelog@example.test");
-  git(directory, "config", "commit.gpgsign", "false");
-}
-
-async function editJson(path, edit) {
-  const value = JSON.parse(await readFile(path, "utf8"));
-  edit(value);
-  await writeFile(path, `${JSON.stringify(value, null, 2)}\n`);
-}
-
-async function setVersion(directory, version) {
-  await editJson(join(directory, "package.json"), (value) => {
-    value.version = version;
-    value.graitMinCliVersion = "0.0.1";
-  });
-  await editJson(join(directory, "package-lock.json"), (value) => {
-    value.version = version;
-    value.packages[""].version = version;
-  });
-}
+const changelogManifestFields = { graitMinCliVersion: "0.0.1" };
 
 /**
  * Creates a checkout whose main has `mainVersion` and `mainChangelog`, on a candidate branch.
@@ -91,9 +71,9 @@ export async function fixture(t, version = mainVersion) {
   });
   const modules = join(sourceRoot, "node_modules");
   git(remote, "init", "--quiet", "--initial-branch=main");
-  configure(remote);
+  configureGitIdentity(remote, "Changelog Test");
   await appendFile(join(remote, ".git/info/exclude"), "\nnode_modules\n");
-  await setVersion(remote, mainVersion);
+  await setVersion(remote, mainVersion, changelogManifestFields);
   await writeFile(join(remote, changelogPath), mainChangelog);
   git(remote, "add", "--all");
   git(remote, "commit", "--quiet", "-m", "Current release");
@@ -101,12 +81,12 @@ export async function fixture(t, version = mainVersion) {
   const root = join(directory, "checkout");
   const remoteUrl = pathToFileURL(remote).href;
   git(directory, "clone", "--quiet", remoteUrl, root);
-  configure(root);
+  configureGitIdentity(root, "Changelog Test");
   git(root, "switch", "--quiet", "-c", "candidate");
   git(root, "remote", "set-url", "origin", `https://github.com/${sourceRepository}.git`);
   await appendFile(join(root, ".git/info/exclude"), "\nnode_modules\n");
   await symlink(modules, join(root, "node_modules"));
-  if (version !== mainVersion) await setVersion(root, version);
+  if (version !== mainVersion) await setVersion(root, version, changelogManifestFields);
 
   // Network Git commands resolve the repository URL to the local remote; nothing leaves the disk.
   const bin = join(directory, "bin");

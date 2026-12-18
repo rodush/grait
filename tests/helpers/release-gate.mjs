@@ -1,4 +1,5 @@
-import { git } from "./git.mjs";
+import { git, configureGitIdentity } from "./git.mjs";
+import { editJson, setVersion } from "./files.mjs";
 import { rmSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -26,32 +27,9 @@ export const adopterRepository = "acme/service";
 
 const excluded = new Set([".git", "node_modules", "dist", ".grait"]);
 
-function configure(directory) {
-  git(directory, "config", "user.name", "Release Gate Test");
-  git(directory, "config", "user.email", "release-gate@example.test");
-  git(directory, "config", "commit.gpgsign", "false");
-}
-
 function commitAll(directory, message) {
   git(directory, "add", "--all");
   git(directory, "commit", "--quiet", "--allow-empty", "-m", message);
-}
-
-async function editJson(path, edit) {
-  const value = JSON.parse(await readFile(path, "utf8"));
-  edit(value);
-  await writeFile(path, `${JSON.stringify(value, null, 2)}\n`);
-  return value;
-}
-
-async function setVersion(directory, version) {
-  await editJson(join(directory, "package.json"), (value) => {
-    value.version = version;
-  });
-  await editJson(join(directory, "package-lock.json"), (value) => {
-    value.version = version;
-    value.packages[""].version = version;
-  });
 }
 
 const setMinimum = (directory, minimum) =>
@@ -179,7 +157,7 @@ async function buildSharedHistory(repository) {
       value.controllerRepository = repository;
     });
   git(remote, "init", "--quiet", "--initial-branch=main");
-  configure(remote);
+  configureGitIdentity(remote, "Release Gate Test");
   await appendFile(join(remote, ".git/info/exclude"), "\nnode_modules\n");
   await symlink(modules, join(remote, "node_modules"));
   const { version } = JSON.parse(await readFile(join(remote, "package.json"), "utf8"));
@@ -221,7 +199,7 @@ export async function fixture(
   const remote = join(directory, "remote");
   const base = await sharedHistory(repository);
   git(directory, "clone", "--quiet", pathToFileURL(base.remote).href, remote);
-  configure(remote);
+  configureGitIdentity(remote, "Release Gate Test");
   await appendFile(join(remote, ".git/info/exclude"), "\nnode_modules\n");
   await symlink(base.modules, join(remote, "node_modules"));
   const { version, major, modules } = base;
@@ -254,7 +232,7 @@ export async function fixture(
     remoteUrl,
     root,
   );
-  configure(root);
+  configureGitIdentity(root, "Release Gate Test");
   git(root, "remote", "set-url", "origin", origin ?? `https://github.com/${repository}.git`);
   await appendFile(join(root, ".git/info/exclude"), "\nnode_modules\n");
   await symlink(modules, join(root, "node_modules"));

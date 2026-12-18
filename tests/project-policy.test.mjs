@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { access, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { generator, asObject, assertTriageLifecycle } from "./helpers/project-policy.mjs";
 
 const start = "<!-- grait:policy:start version=0.1.0 -->";
@@ -73,11 +73,6 @@ for (const harness of Object.keys(integrations)) {
 test("project policy includes the canonical shared engineering rules", async () => {
   const generate = await generator();
   const canonicalUrl = new URL("../automation/policy/shared.md", import.meta.url);
-  const canonicalExists = await access(canonicalUrl).then(
-    () => true,
-    () => false,
-  );
-  assert.ok(canonicalExists, "Shared policy must have a canonical source");
   const canonical = (await readFile(canonicalUrl, "utf8")).trim();
   assert.ok(canonical.length > 100);
   const files = asObject(await generate({ harness: "codex", version: "0.1.0" }));

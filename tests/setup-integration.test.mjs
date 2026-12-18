@@ -13,11 +13,11 @@ import {
   noCloudProvisioning,
   assertWriterStatusBinding,
   selectCopilot,
-  nativeValue,
   publishingIdVariables,
   assertPublishingIds,
   assertCleanSetupGuidance,
 } from "./helpers/setup-integration.mjs";
+import { value } from "./helpers/harness-runtime.mjs";
 
 test("setup reuses local Apps and Project then publishes a validated writer-authored configuration PR", async (t) => {
   const f = await fixture(t, {
@@ -456,10 +456,10 @@ test("the orchestrator starts a scrubbed local Copilot session with the orchestr
   assert.deepEqual(native[0].args, ["--version"]);
   const launch = native.find(({ args }) => args.includes("--interactive"));
   assert.ok(launch);
-  assert.equal(nativeValue(launch.args, "--agent"), "grait-orchestrator");
-  assert.equal(nativeValue(launch.args, "--model"), "auto");
-  assert.equal(nativeValue(launch.args, "--effort"), "medium");
-  assert.match(nativeValue(launch.args, "--interactive"), /grait-orchestrator/);
+  assert.equal(value(launch.args, "--agent"), "grait-orchestrator");
+  assert.equal(value(launch.args, "--model"), "auto");
+  assert.equal(value(launch.args, "--effort"), "medium");
+  assert.match(value(launch.args, "--interactive"), /grait-orchestrator/);
   assert.equal(launch.cwd, f.directory);
   assert.ok(native.every(({ credentialNames }) => credentialNames.length === 0));
   assert.ok(!state.calls.some(({ path }) => /app-manifests|dispatches/.test(path)));
@@ -530,10 +530,10 @@ test("Copilot implementation launches in the accepted shared issue worktree with
   );
   assert.ok(launch);
   assert.equal(launch.cwd, worktree);
-  assert.equal(nativeValue(launch.args, "--agent"), "grait-implement");
-  assert.equal(nativeValue(launch.args, "--model"), "gpt-5");
-  assert.equal(nativeValue(launch.args, "--effort"), "high");
-  assert.match(nativeValue(launch.args, "--interactive"), /claimed issue #1/);
+  assert.equal(value(launch.args, "--agent"), "grait-implement");
+  assert.equal(value(launch.args, "--model"), "gpt-5");
+  assert.equal(value(launch.args, "--effort"), "high");
+  assert.match(value(launch.args, "--interactive"), /claimed issue #1/);
   assert.equal(launch.credentialNames.length, 0);
   assert.ok(
     !state.commands.some(({ command, args }) => command === "git" && args.includes("fetch")),

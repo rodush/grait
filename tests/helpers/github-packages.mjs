@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, delimiter } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { releaseTarball } from "./release-tarball.mjs";
+import { git } from "./git.mjs";
+import { scratchDirectory } from "./files.mjs";
 
 export const source = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -85,23 +86,9 @@ if (command === "view") {
 }
 `;
 
-/** Allocate and clean a scratch directory owned by the test. */
-export async function scratch(t) {
-  const folder = await mkdtemp(join(tmpdir(), "grait-package-"));
-  t.after(() => rm(folder, { recursive: true, force: true }));
-  return folder;
-}
-
-/** Execute a local Git command and return its stdout. */
-export function git(cwd, args) {
-  const result = spawnSync("git", args, { cwd, encoding: "utf8" });
-  assert.equal(result.status, 0, result.stderr);
-  return result.stdout.trim();
-}
-
 /** Exercise the publish entry point in a committed local checkout. */
 export async function runPublish(t, status) {
-  const root = await scratch(t);
+  const root = await scratchDirectory(t, "grait-package-");
   const npm = join(root, "bin", "npm");
   const calls = join(root, "registry.jsonl");
   const checkout = join(root, "checkout");
@@ -123,10 +110,11 @@ export async function runPublish(t, status) {
     writeFile(join(checkout, "LICENSE"), "Test license\n"),
     copyFile(entry, join(checkout, script)),
   ]);
-  git(checkout, ["init", "-q", "-b", "main"]);
-  git(checkout, ["remote", "add", "origin", repository.url]);
-  git(checkout, ["add", "."]);
-  git(checkout, [
+  git(checkout, "init", "-q", "-b", "main");
+  git(checkout, "remote", "add", "origin", repository.url);
+  git(checkout, "add", ".");
+  git(
+    checkout,
     "-c",
     "user.name=GRAIT Tests",
     "-c",
@@ -136,8 +124,8 @@ export async function runPublish(t, status) {
     "commit",
     "-qm",
     "Publish fixture",
-  ]);
-  const sha = git(checkout, ["rev-parse", "HEAD"]);
+  );
+  const sha = git(checkout, "rev-parse", "HEAD");
   const tarball = await releaseTarball(root, {
     manifest: packageManifest,
     executable: cli,
@@ -172,7 +160,7 @@ export async function runPublish(t, status) {
 
 /** Create a scoped package as npm would place it under an install prefix. */
 export async function installedCLI(t, manifest) {
-  const root = await scratch(t);
+  const root = await scratchDirectory(t, "grait-package-");
   const cliPath = join(root, "node_modules", npmName, "dist", "cli.mjs");
   const packageRoot = dirname(dirname(cliPath));
   await mkdir(dirname(cliPath), { recursive: true });
@@ -217,7 +205,7 @@ export async function mockRegistry(
   t,
   { root, unavailable = false, releaseManifest = packageManifest, executable = cli },
 ) {
-  const fixture = await scratch(t);
+  const fixture = await scratchDirectory(t, "grait-package-");
   const npm = join(fixture, "npm");
   await writeFile(npm, npmArchiveFixture, { mode: 0o755 });
   const variables = {

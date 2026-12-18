@@ -6,14 +6,11 @@ import { pathToFileURL } from "node:url";
 import { command } from "../scripts/lib/setup-process.mjs";
 import {
   freshness,
-  exported,
   repo,
   remoteUrl,
   stateChanging,
   readOnly,
-  scratch,
   initRepository,
-  commitFile,
   localRemote,
   branchFixture,
   runCli,
@@ -31,7 +28,8 @@ import {
   packagedGate,
   nextRefusal,
 } from "./helpers/cli-freshness.mjs";
-import { git } from "./helpers/git.mjs";
+import { git, commitFile } from "./helpers/git.mjs";
+import { scratchDirectory } from "./helpers/files.mjs";
 
 const revisionA = "a".repeat(40);
 const revisionB = "b".repeat(40);
@@ -52,13 +50,13 @@ test("the CLI freshness check orders versions numerically and fails closed on un
     [{ version: "1.2", revision: revisionA }, false],
   ]) {
     assert.equal(
-      exported("assessCliFreshness")({ running, required }).fresh,
+      freshness.assessCliFreshness({ running, required }).fresh,
       fresh,
       JSON.stringify(running),
     );
   }
   assert.equal(
-    exported("assessCliFreshness")({
+    freshness.assessCliFreshness({
       running: { version: "0.10.0", revision: revisionB },
       required: { version: "0.10.0" },
     }).fresh,
@@ -66,7 +64,7 @@ test("the CLI freshness check orders versions numerically and fails closed on un
     "A requirement without a revision compares versions only",
   );
   assert.equal(
-    exported("assessCliFreshness")({
+    freshness.assessCliFreshness({
       running: { version: "0.10.0", revision: revisionA },
       required: { version: "unreadable", revision: revisionA },
     }).fresh,
@@ -77,7 +75,6 @@ test("the CLI freshness check orders versions numerically and fails closed on un
 
 test("state-changing commands refuse a stale or unknown CLI and name both versions and the replacement command", () => {
   const required = { version: "0.10.0", revision: revisionB };
-  exported("enforceCliFreshness");
   for (const commandName of stateChanging) {
     for (const running of [
       { version: "0.4.0", revision: revisionA },
@@ -85,7 +82,7 @@ test("state-changing commands refuse a stale or unknown CLI and name both versio
       { version: "unknown", revision: revisionA },
     ]) {
       assert.throws(
-        () => exported("enforceCliFreshness")({ command: commandName, running, required, instead }),
+        () => freshness.enforceCliFreshness({ command: commandName, running, required, instead }),
         (error) => {
           const message = error.message;
           assert.ok(message.includes(running.version), `${commandName}: running version`);
@@ -104,7 +101,7 @@ test("state-changing commands refuse a stale or unknown CLI and name both versio
 test("state-changing commands proceed without a warning when the CLI is current", () => {
   const required = { version: "0.10.0", revision: revisionA };
   for (const commandName of stateChanging) {
-    const result = exported("enforceCliFreshness")({
+    const result = freshness.enforceCliFreshness({
       command: commandName,
       running: { version: "0.10.0", revision: revisionA },
       required,
@@ -121,7 +118,7 @@ test("read-only commands warn about a stale CLI and continue", () => {
       { version: "0.4.0", revision: revisionA },
       { version: undefined, revision: revisionA },
     ]) {
-      const result = exported("enforceCliFreshness")({
+      const result = freshness.enforceCliFreshness({
         command: commandName,
         running,
         required,
@@ -132,7 +129,7 @@ test("read-only commands warn about a stale CLI and continue", () => {
       assert.ok(result.warning.includes(instead), commandName);
     }
     assert.ok(
-      !exported("enforceCliFreshness")({
+      !freshness.enforceCliFreshness({
         command: commandName,
         running: { version: "0.10.0", revision: revisionB },
         required,
@@ -144,23 +141,23 @@ test("read-only commands warn about a stale CLI and continue", () => {
 });
 
 test("the installation pin is read from .grait/installation.json", async (t) => {
-  const root = await scratch(t);
-  assert.equal(await exported("readInstallationPin")(root), null);
+  const root = await scratchDirectory(t);
+  assert.equal(await freshness.readInstallationPin(root), null);
   await mkdir(join(root, ".grait"));
   await writeFile(
     join(root, ".grait/installation.json"),
     JSON.stringify({ version: "0.10.0", revision: revisionA, harness: "codex" }),
   );
-  assert.deepEqual(await exported("readInstallationPin")(root), {
+  assert.deepEqual(await freshness.readInstallationPin(root), {
     version: "0.10.0",
     revision: revisionA,
   });
   await writeFile(join(root, ".grait/installation.json"), "{not json");
-  await assert.rejects(() => exported("readInstallationPin")(root), /installation/i);
+  await assert.rejects(() => freshness.readInstallationPin(root), /installation/i);
 });
 
 test("the trusted default-branch CLI is read from the remote without credentials", async (t) => {
-  const directory = await scratch(t);
+  const directory = await scratchDirectory(t);
   const remote = join(directory, "remote");
   const root = join(directory, "checkout");
   await mkdir(remote);
@@ -173,7 +170,7 @@ test("the trusted default-branch CLI is read from the remote without credentials
     "package.json",
     JSON.stringify({ name: "x", version: "0.12.0" }),
   );
-  const required = await exported("trustedDefaultBranchCli")({
+  const required = await freshness.trustedDefaultBranchCli({
     root,
     repo,
     defaultBranch: "main",
@@ -215,7 +212,7 @@ test("stale-Green guidance names resume-review only when the recorded head is an
   const recordedHead = await commitFile(f.root, "green.md", "green\n");
   const head = await commitFile(f.root, "later.md", "later\n");
   const run = localRemote(f.root, f.remote);
-  const advanced = await exported("missingGreenMessage")({
+  const advanced = await freshness.missingGreenMessage({
     root: f.root,
     git: run,
     pr: 115,
@@ -228,7 +225,7 @@ test("stale-Green guidance names resume-review only when the recorded head is an
   git(f.root, "switch", "--quiet", "-c", "rewritten", f.base);
   const rewritten = await commitFile(f.root, "other.md", "other\n");
   for (const unrelated of [recordedHead, undefined, "c".repeat(40)]) {
-    const message = await exported("missingGreenMessage")({
+    const message = await freshness.missingGreenMessage({
       root: f.root,
       git: run,
       pr: 115,
@@ -301,10 +298,10 @@ test("an unknown running revision at the required version is current", () => {
   const required = { version: "0.10.0", revision: revisionA };
   for (const revision of [undefined, ""]) {
     const running = { version: "0.10.0", revision };
-    assert.equal(exported("assessCliFreshness")({ running, required }).fresh, true);
+    assert.equal(freshness.assessCliFreshness({ running, required }).fresh, true);
     for (const commandName of [...stateChanging, ...readOnly])
       assert.doesNotThrow(() => {
-        const result = exported("enforceCliFreshness")({
+        const result = freshness.enforceCliFreshness({
           command: commandName,
           running,
           required,
@@ -323,7 +320,7 @@ test("an unknown running revision does not excuse an older version or a known re
     { version: "0.10.0", revision: revisionB },
   ])
     assert.equal(
-      exported("assessCliFreshness")({ running, required }).fresh,
+      freshness.assessCliFreshness({ running, required }).fresh,
       false,
       JSON.stringify(running),
     );
@@ -591,7 +588,7 @@ for (const [name, args] of [
 }
 
 test("the public default-branch lookup disables credential helpers", async (t) => {
-  const directory = await scratch(t);
+  const directory = await scratchDirectory(t);
   const remote = join(directory, "remote");
   const root = join(directory, "checkout");
   await mkdir(remote);
@@ -601,7 +598,7 @@ test("the public default-branch lookup disables credential helpers", async (t) =
   await commitFile(remote, "package.json", sourceManifest("0.12.0"));
   const fetches = [];
   const run = localRemote(root, remote);
-  await exported("trustedDefaultBranchCli")({
+  await freshness.trustedDefaultBranchCli({
     root,
     repo,
     defaultBranch: "main",
@@ -626,11 +623,11 @@ test("the public default-branch lookup disables credential helpers", async (t) =
 });
 
 test("a failed default-branch lookup names the repository and branch", async (t) => {
-  const root = await scratch(t);
+  const root = await scratchDirectory(t);
   await initRepository(root);
   await assert.rejects(
     () =>
-      exported("assertDefaultBranchCurrent")({
+      freshness.assertDefaultBranchCurrent({
         root,
         repo,
         defaultBranch: "trunk",
@@ -646,7 +643,7 @@ test("a failed default-branch lookup names the repository and branch", async (t)
 
 test("stale-Green guidance omits resume-review when the head equals the recorded head", async (t) => {
   const f = await branchFixture(t);
-  const message = await exported("missingGreenMessage")({
+  const message = await freshness.missingGreenMessage({
     root: f.root,
     git: localRemote(f.root, f.remote),
     pr: 115,
