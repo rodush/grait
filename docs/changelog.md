@@ -6,8 +6,9 @@ Changes that affect you when you install or upgrade [`@rodush/grait`](https://ww
 
 [@rodush/grait 0.16.0 on npm](https://www.npmjs.com/package/@rodush/grait/v/0.16.0)
 
-- New `grait harness info` prints the selected harness, supported harnesses, CLI readiness, resolved role profiles, and managed paths without writing anything.
-- New `grait harness switch codex|claude|copilot` switches an installed repository to another native harness in one recoverable transaction, with `--plan`, `--show-diff`, and `--yes` as in `grait upgrade`. `grait init --harness` on an installed repository now points to it.
+- New `grait harness info` prints the active harness, its CLI readiness, resolved role profiles, and managed paths without writing anything.
+- New `grait harness switch codex|claude|copilot` makes another native harness the active one in one recoverable transaction. Nothing is deleted: other harnesses' files, `roleProfiles`, and `tdd.profiles` stay, missing target files are generated as `grait init --harness` would, and the target's managed blocks and generated files are regenerated, keeping text outside the blocks. It accepts `--plan`, `--show-diff`, and `--yes` as `grait upgrade` does. `grait init --harness` on an installed repository now points to it.
+  - Content inside managed blocks and generated files is overwritten by `grait upgrade` and `grait harness switch`; edits outside the blocks are safe.
   - Action: After merging the switch PR and passing default-branch validation, rerun `grait activate` and start a new session in the new harness.
 
 ## 0.15.0

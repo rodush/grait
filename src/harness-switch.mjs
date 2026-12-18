@@ -1,12 +1,7 @@
 import { realpath } from "node:fs/promises";
-import { isDeepStrictEqual, parseArgs } from "node:util";
+import { parseArgs } from "node:util";
 import { GitHub } from "../scripts/lib/github.mjs";
 import { humanToken, publishingVariableMap } from "../scripts/lib/local-auth.mjs";
-import {
-  hasPolicyMarker,
-  COMMENT_POLICY_BLOCK,
-  MARKDOWN_POLICY_BLOCK,
-} from "../scripts/lib/naming.mjs";
 import { Project } from "../scripts/lib/project.mjs";
 import { validateConfig } from "../scripts/lib/policy.mjs";
 import { validateCarryOverProfiles } from "../scripts/lib/role-profiles.mjs";
@@ -20,13 +15,9 @@ import {
   recoverArtifactTransaction,
 } from "./artifact-transaction.mjs";
 import { requireHarnessReady } from "./harness-readiness.mjs";
-import { MIGRATE_FIRST_MESSAGE } from "./harness-info.mjs";
+import { MIGRATE_FIRST_MESSAGE, readInstalledHarness } from "./harness-info.mjs";
 import { renderInstallationPlan } from "./installation-plan.mjs";
-import {
-  artifactOwnership,
-  readInstallation,
-  validateInstallation,
-} from "./installation-record.mjs";
+import { artifactOwnership, readInstallation } from "./installation-record.mjs";
 import { installedProvenance } from "./installation-revision.mjs";
 import { installerStore } from "./installer-services.mjs";
 import { generateProjectArtifacts } from "./project-policy.mjs";
@@ -37,6 +28,7 @@ import {
   HARNESS_CHOICES,
   HARNESS_SUBCOMMANDS,
   INSTALLATION_FILE,
+  REPOSITORY_FILES,
   REPOSITORY_VARIABLES,
   SUPPORTED_HARNESSES,
   WORKFLOW_CONFIG_FILE,
@@ -81,10 +73,9 @@ async function requireRecordedPackage(record, version) {
 /**
  * Lists stories that the Project reports as claimed for the repository.
  * @param {object} config - Validated workflow configuration.
- * @param {SetupState} store - Local setup state of the repository.
  * @returns {Promise<string[]>} Names of claimed issues.
  */
-async function remoteClaims(config, store) {
+async function remoteClaims(config) {
   const repo = config.controllerRepository;
   const api = new GitHub(await humanToken());
   const variables = publishingVariableMap(
@@ -120,7 +111,7 @@ async function inFlightWork(config, store) {
   );
   if (store.state.enabled) {
     try {
-      blockers.push(...(await remoteClaims(config, store)));
+      blockers.push(...(await remoteClaims(config)));
     } catch (error) {
       blockers.push(
         `active claims cannot be verified for this activated installation (${error.message})`,
@@ -130,95 +121,71 @@ async function inFlightWork(config, store) {
   return blockers;
 }
 
+/** Files that mix GRAIT's managed block with the user's own text, so a switch keeps the text around the block. */
+const SHARED_FILES = new Set([
+  REPOSITORY_FILES.CLAUDE_INSTRUCTIONS,
+  REPOSITORY_FILES.COPILOT_INSTRUCTIONS,
+  REPOSITORY_FILES.CODEX_CONFIG,
+]);
+
+/** Paths that follow from the regenerated harness files, so a plan lists them last. */
+const RECORD_PATHS = [INSTALLATION_FILE, WORKFLOW_CONFIG_FILE];
+
 /**
- * Removes the managed policy block, keeping any text the user wrote around it.
- * @param {string} content - Artifact text.
- * @returns {string} The user's remaining text.
+ * Orders a plan so regenerated harness files come before the configuration and installation record.
+ * @param {{changes: object[]}} plan - Planned changes.
+ * @returns {{changes: object[]}} The plan with record paths last.
  */
-function withoutManagedBlock(content) {
-  return content.replace(MARKDOWN_POLICY_BLOCK, "").replace(COMMENT_POLICY_BLOCK, "").trim();
+function listRecordPathsLast({ changes }) {
+  const isRecordPath = ({ path }) => RECORD_PATHS.includes(path);
+  const byRecordOrder = (first, second) =>
+    RECORD_PATHS.indexOf(first.path) - RECORD_PATHS.indexOf(second.path);
+  return {
+    changes: [
+      ...changes.filter((change) => !isRecordPath(change)),
+      ...changes.filter(isRecordPath).sort(byRecordOrder),
+    ],
+  };
 }
 
 /**
- * Decides what remains of a file used only by the previous harness.
- * @param {string} current - Current file text.
- * @param {string} generated - Text GRAIT generates for the file on its own.
- * @returns {string|null} Remaining user text, or null when GRAIT owned the whole file.
- */
-function remainderAfterRemoval(current, generated) {
-  const remainder = withoutManagedBlock(current);
-  return remainder === withoutManagedBlock(generated) ? null : `${remainder}\n`;
-}
-
-/**
- * Builds the artifact plan for switching to the target harness.
+ * Builds the artifact plan for switching to the target harness. Nothing is removed: the target harness's files are generated or regenerated, and every other recorded file keeps its content.
  * @param {object} options - Plan inputs.
  * @param {string} options.root - Target repository root.
  * @param {string} options.target - Harness to switch to.
  * @returns {Promise<{artifacts: Object.<string, (string|null)>, changes: object[], current: object}>} Planned artifacts, changes, and the current record.
  */
 async function buildHarnessSwitch({ root, target }) {
-  const { record, config, artifacts: before } = await validateInstallation(root);
+  const { record, config } = await readInstalledHarness(root);
   const { project, version } = record;
   const targetConfig = { ...config, engine: target };
   validateCarryOverProfiles(targetConfig, target);
   validateConfig(targetConfig);
-  const previous = await generateProjectArtifacts({
-    harness: record.harness,
-    project,
-    version,
-    config,
-  });
-  const fresh = await generateProjectArtifacts({
-    harness: target,
-    project,
-    version,
-    config: targetConfig,
-  });
-  for (const path of Object.keys(fresh)) {
-    if (Object.hasOwn(before, path)) continue;
-    before[path] = await readArtifact(root, path);
-    if (hasPolicyMarker(before[path] ?? ""))
-      throw new Error(`Unrecorded GRAIT policy conflicts with the harness switch: ${path}`);
+  const options = { harness: target, project, version, config: targetConfig };
+  const before = {};
+  for (const path of Object.keys(record.artifacts)) before[path] = await readArtifact(root, path);
+  const existing = {};
+  for (const path of Object.keys(await generateProjectArtifacts(options))) {
+    before[path] ??= await readArtifact(root, path);
+    if (before[path] !== null && SHARED_FILES.has(path)) existing[path] = before[path];
   }
-  const existing = Object.fromEntries(
-    Object.keys(fresh)
-      .filter((path) => before[path] !== null)
-      .map((path) => [path, before[path]]),
-  );
-  const generated = await generateProjectArtifacts({
-    harness: target,
-    project,
-    version,
-    config: targetConfig,
-    existing,
-  });
+  const generated = await generateProjectArtifacts({ ...options, existing });
+  // The shared AGENTS.md carries no harness-specific content, so a switch never rewrites it.
+  delete generated[REPOSITORY_FILES.AGENTS_INSTRUCTIONS];
   const configText = `${JSON.stringify({ ...JSON.parse(before[WORKFLOW_CONFIG_FILE]), engine: target }, null, 2)}\n`;
-  const artifacts = {
-    ...Object.fromEntries(Object.keys(record.artifacts).map((path) => [path, before[path]])),
-    ...generated,
-    [WORKFLOW_CONFIG_FILE]: configText,
-  };
-  for (const path of Object.keys(previous)) {
-    if (Object.hasOwn(generated, path)) continue;
-    artifacts[path] = remainderAfterRemoval(before[path], previous[path]);
-  }
-  const managed = Object.entries(artifacts).filter(
-    ([path, content]) =>
-      content !== null &&
-      (Object.hasOwn(generated, path) || Object.hasOwn(record.artifacts, path)) &&
-      !(Object.hasOwn(previous, path) && !Object.hasOwn(generated, path)),
-  );
+  const artifacts = { ...before, ...generated, [WORKFLOW_CONFIG_FILE]: configText };
+  // Ownership follows the current content, so hand-edited files of other harnesses stay valid.
   const switched = {
     ...record,
     harness: target,
     artifacts: Object.fromEntries(
-      managed.map(([path, content]) => [path, artifactOwnership(path, content)]),
+      Object.entries(artifacts)
+        .filter(([, content]) => content !== null)
+        .map(([path, content]) => [path, artifactOwnership(path, content)]),
     ),
   };
-  artifacts[INSTALLATION_FILE] = isDeepStrictEqual(switched, record)
-    ? before[INSTALLATION_FILE]
-    : `${JSON.stringify(switched, null, 2)}\n`;
+  before[INSTALLATION_FILE] = await readArtifact(root, INSTALLATION_FILE);
+  artifacts[INSTALLATION_FILE] = `${JSON.stringify(switched, null, 2)}\n`;
   const changes = Object.keys(artifacts)
     .sort()
     .filter((path) => artifacts[path] !== before[path])
@@ -271,7 +238,7 @@ export async function runHarnessSwitch({ args, cwd, version }) {
   const { values, target } = parseSwitchArguments(args);
   if (values[CLI_OPTIONS.HELP]) {
     console.log(
-      `grait ${CLI_COMMANDS.HARNESS} ${HARNESS_SUBCOMMANDS.SWITCH} codex|claude|copilot [--plan|--yes] [--show-diff]\nSwitch the installed harness only: it takes no --revision and needs the GRAIT version and revision the installation recorded. Plans show the current and target harness and the added, changed, and removed paths without writing. Add --show-diff to include the full artifact patch. Inspect the plan, then rerun without --plan to confirm or use --yes to apply it.`,
+      `grait ${CLI_COMMANDS.HARNESS} ${HARNESS_SUBCOMMANDS.SWITCH} codex|claude|copilot [--plan|--yes] [--show-diff]\nSwitch the installed harness only: it takes no --revision and needs the GRAIT version and revision the installation recorded. Plans show the current and target harness and the added and changed paths without writing. Add --show-diff to include the full artifact patch. Inspect the plan, then rerun without --plan to confirm or use --yes to apply it.`,
     );
     return 0;
   }
@@ -297,14 +264,15 @@ export async function runHarnessSwitch({ args, cwd, version }) {
     harness: { current: record.harness, target },
     showDiff: values[CLI_OPTIONS.SHOW_DIFF],
   };
-  const render = (plan) => renderInstallationPlan(plan, { ...display, current: plan.current });
+  const render = (plan) =>
+    renderInstallationPlan(listRecordPathsLast(plan), { ...display, current: plan.current });
   console.log(
     transaction
       ? "An interrupted harness switch needs recovery. A confirmed retry will recover its journal before previewing the remaining changes."
       : render(preview),
   );
-  const { config } = await validateInstallation(root).catch(() => ({}));
-  const blockers = config ? await inFlightWork(config, store) : [];
+  const { config } = await readInstalledHarness(root);
+  const blockers = await inFlightWork(config, store);
   if (values[CLI_OPTIONS.PLAN]) {
     if (blockers.length) console.log(`\nBlocked: ${blockers.join("; ")}.`);
     return 0;

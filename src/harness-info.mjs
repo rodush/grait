@@ -5,13 +5,13 @@ import { resolveRoleProfile, workflowRoles } from "../scripts/lib/role-profiles.
 import { readArtifact } from "./artifact-stage.mjs";
 import { inspectHarnessCli } from "./harness-readiness.mjs";
 import { readInstallation } from "./installation-record.mjs";
+import { generateProjectArtifacts } from "./project-policy.mjs";
 import { targetRoot } from "./runtime.mjs";
 import {
   CLI_COMMANDS,
   CLI_OPTIONS,
   HARNESS_SUBCOMMANDS,
   INSTALLATION_FILE,
-  SUPPORTED_HARNESSES,
   WORKFLOW_CONFIG_FILE,
 } from "../scripts/lib/constants.mjs";
 
@@ -37,12 +37,12 @@ export async function readInstalledHarness(root) {
 /**
  * Summarizes the selected harness for the operator.
  * @param {object} options - Installed harness details.
- * @param {object} options.record - Recorded installation.
+ * @param {string[]} options.paths - Managed paths of the active harness.
  * @param {object} options.config - Validated workflow configuration.
  * @param {{available: boolean, ready: boolean, detail: string}} options.cli - Inspected harness CLI.
  * @returns {string} Report text.
  */
-function renderHarnessInfo({ record, config, cli }) {
+function renderHarnessInfo({ config, cli, paths }) {
   const harness = config.engine;
   const readiness = cli.ready
     ? "available, ready"
@@ -53,11 +53,9 @@ function renderHarnessInfo({ record, config, cli }) {
     const { model, reasoning } = resolveRoleProfile(config, harness, role);
     return `  ${role}: model ${model ?? HARNESS_DEFAULT}, reasoning ${reasoning ?? HARNESS_DEFAULT}`;
   });
-  const paths = Object.keys(record.artifacts).sort();
   return [
     "GRAIT harness",
     `  Selected harness: ${harness}`,
-    `  Supported harnesses: ${SUPPORTED_HARNESSES.join(", ")}`,
     `  ${harness} CLI: ${readiness}`,
     "Role profiles:",
     ...profiles,
@@ -80,13 +78,22 @@ export async function runHarnessInfo({ args, cwd }) {
   });
   if (values[CLI_OPTIONS.HELP]) {
     console.log(
-      `grait harness ${HARNESS_SUBCOMMANDS.INFO}\nShow the selected harness, supported harnesses, CLI readiness, role profiles, and managed paths. Reads only; changes nothing.`,
+      `grait harness ${HARNESS_SUBCOMMANDS.INFO}\nShow the active harness, CLI readiness, role profiles, and managed paths. Reads only; changes nothing.`,
     );
     return 0;
   }
   const root = await realpath(await targetRoot(cwd));
   const { record, config } = await readInstalledHarness(root);
   const cli = await inspectHarnessCli(config.engine);
-  console.log(renderHarnessInfo({ record, config, cli }));
+  const generated = await generateProjectArtifacts({
+    harness: config.engine,
+    project: record.project,
+    version: record.version,
+    config,
+  });
+  const paths = Object.keys(generated)
+    .filter((path) => Object.hasOwn(record.artifacts, path))
+    .sort();
+  console.log(renderHarnessInfo({ config, cli, paths }));
   return 0;
 }

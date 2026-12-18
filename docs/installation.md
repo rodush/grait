@@ -10,6 +10,8 @@ Install GRAIT into a new or existing GitHub application repository with the preb
 
 Node.js and npm run the prebuilt CLI on the host. The application needs no GRAIT source checkout, npm manifest, GRAIT development dependencies, or local build.
 
+**Edit outside GRAIT's blocks.** Content inside GRAIT-managed blocks and generated files is overwritten by `grait upgrade` and `grait harness switch`. Put your own instructions and settings outside the managed blocks, or in files GRAIT does not generate. Edits outside the blocks are safe and are kept.
+
 ## New repository
 
 Create a regular GitHub repository and give it an initial default-branch commit. For example, choose your repository name and visibility, then run these commands from the parent directory:
@@ -394,16 +396,16 @@ Once the check prints the version, install or run that exact CI-built public rel
 
 ## Inspect or switch the installed harness
 
-`grait harness info` prints a read-only summary: the selected harness, the supported harnesses, whether its CLI is available and signed in, the resolved model and reasoning profile of each role, and the GRAIT-managed paths. It exits successfully even when the CLI is missing or signed out, and reports that state.
+`grait harness info` prints a read-only summary of the active harness only: whether its CLI is available and signed in, the resolved model and reasoning profile of each role, and its GRAIT-managed paths. It exits successfully even when the CLI is missing or signed out, and reports that state.
 
-`grait harness switch codex|claude|copilot` moves an installed repository to another native harness without reinstalling GRAIT. Run it on an integration branch with the same GRAIT version and Git revision that `.grait/installation.json` records. Otherwise it refuses and points to `grait upgrade`. It takes no `--revision` and changes nothing else about the installation.
+`grait harness switch codex|claude|copilot` makes another native harness the active one without reinstalling GRAIT. Run it on an integration branch with the same GRAIT version and Git revision that `.grait/installation.json` records. Otherwise it refuses and points to `grait upgrade`. It takes no `--revision` and changes nothing else about the installation.
 
 ```sh
 grait harness switch claude --plan --show-diff
 grait harness switch claude
 ```
 
-`--plan` shows the current and target harness and the added, changed, and removed paths without writing. `--show-diff` adds the artifact patch, and `--yes` applies without a prompt, as for `grait upgrade`. One recoverable transaction updates `engine` in `workflow.config.json`, `harness` in `.grait/installation.json`, and the recorded ownership. It generates the target skills, role adapters, and instruction files, and removes the files and managed sections that only the previous harness used. Files you own and the text you wrote around managed blocks stay. Conflicts with existing target files, hand-edited managed content, and unusable carry-over model or reasoning profiles are reported before any write. Fix `workflow.config.json` and retry. Repository and Project bindings, publishing Apps, maintainers, and unrelated configuration are unchanged. Selecting the installed harness changes nothing, and retrying an interrupted switch finishes it.
+`--plan` shows the current and target harness and the paths that would be added or changed, without writing. `--show-diff` adds the artifact patch, and `--yes` applies without a prompt, as for `grait upgrade`. One recoverable transaction updates `engine` in `workflow.config.json`, `harness` in `.grait/installation.json`, and the recorded ownership. Nothing is removed: the files of other harnesses are kept, and so are your `roleProfiles` and `tdd.profiles`, so switching back restores your earlier settings. Target-harness files that do not exist are generated as `grait init --harness` would. For files that exist, GRAIT regenerates its managed blocks and generated files for the installed version and keeps the text you wrote outside the blocks. Edits inside managed blocks are not preserved. `AGENTS.md` is not changed; harness-specific instructions live only in that harness's own files. Unusable carry-over model or reasoning values for the target harness are reported before any write. Fix `workflow.config.json` and retry. Repository and Project bindings, publishing Apps, maintainers, and unrelated configuration are unchanged. Selecting the active harness changes nothing, and retrying an interrupted switch finishes it.
 
 The switch refuses, and names the cause, while the repository has active claims (stories In Progress or Review) or unreleased worker or reviewer reservations, or when an activated installation's state cannot be verified. `--plan` stays available. The target harness's CLI must be installed and signed in. A checkout without an installation record, such as a template checkout, must [migrate first](#existing-template-based-repository).
 
