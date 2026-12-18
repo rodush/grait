@@ -1,8 +1,5 @@
 import { realpath } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { GitHub } from "../scripts/lib/github.mjs";
-import { humanToken, publishingVariableMap } from "../scripts/lib/local-auth.mjs";
-import { Project } from "../scripts/lib/project.mjs";
 import { validateConfig } from "../scripts/lib/policy.mjs";
 import { validateCarryOverProfiles } from "../scripts/lib/role-profiles.mjs";
 import { SetupState } from "../scripts/lib/setup-state.mjs";
@@ -29,7 +26,6 @@ import {
   HARNESS_SUBCOMMANDS,
   INSTALLATION_FILE,
   REPOSITORY_FILES,
-  REPOSITORY_VARIABLES,
   SUPPORTED_HARNESSES,
   WORKFLOW_CONFIG_FILE,
 } from "../scripts/lib/constants.mjs";
@@ -71,54 +67,14 @@ async function requireRecordedPackage(record, version) {
 }
 
 /**
- * Lists stories that the Project reports as claimed for the repository.
- * @param {object} config - Validated workflow configuration.
- * @returns {Promise<string[]>} Names of claimed issues.
- */
-async function remoteClaims(config) {
-  const repo = config.controllerRepository;
-  const api = new GitHub(await humanToken());
-  const variables = publishingVariableMap(
-    await api.list(`repos/${repo}/actions/variables`, "variables"),
-  );
-  const projectId = variables.get(REPOSITORY_VARIABLES.PROJECT_ID);
-  if (!projectId) throw new Error("The repository has no recorded Project binding");
-  const project = await new Project(
-    new GitHub(process.env.PROJECT_TOKEN || (await humanToken())),
-    projectId,
-    config.statuses,
-  ).load();
-  const claimedStatuses = [config.statuses.inProgress, config.statuses.review];
-  return project.items
-    .filter(
-      (item) =>
-        !item.isArchived &&
-        item.content?.repository?.nameWithOwner.toLowerCase() === repo.toLowerCase() &&
-        claimedStatuses.includes(item.status),
-    )
-    .map((item) => `issue #${item.content.number} is ${item.status}`);
-}
-
-/**
- * Collects the in-flight work that prevents a harness switch.
- * @param {object} config - Validated workflow configuration.
+ * Collects the live local reservations that prevent a harness switch.
  * @param {SetupState} store - Local setup state of the repository.
  * @returns {Promise<string[]>} Human-readable blockers; empty when the switch may proceed.
  */
-async function inFlightWork(config, store) {
-  const blockers = (await store.reservedIssues()).map(
+async function inFlightWork(store) {
+  return (await store.reservedIssues()).map(
     (issue) => `issue #${issue} holds a worker or reviewer reservation`,
   );
-  if (store.state.enabled) {
-    try {
-      blockers.push(...(await remoteClaims(config)));
-    } catch (error) {
-      blockers.push(
-        `active claims cannot be verified for this activated installation (${error.message})`,
-      );
-    }
-  }
-  return blockers;
 }
 
 /** Files that mix GRAIT's managed block with the user's own text, so a switch keeps the text around the block. */
@@ -275,8 +231,7 @@ export async function runHarnessSwitch({ args, cwd, version }) {
       ? "An interrupted harness switch needs recovery. A confirmed retry will recover its journal before previewing the remaining changes."
       : render(preview),
   );
-  const { config } = await readInstalledHarness(root);
-  const blockers = await inFlightWork(config, store);
+  const blockers = await inFlightWork(store);
   if (values[CLI_OPTIONS.PLAN]) {
     if (blockers.length) console.log(`\nBlocked: ${blockers.join("; ")}.`);
     return 0;
@@ -294,7 +249,7 @@ export async function runHarnessSwitch({ args, cwd, version }) {
   await store.acquire();
   try {
     if (transaction) await recoverArtifactTransaction({ root, store, transaction });
-    const lockedBlockers = await inFlightWork(config, store);
+    const lockedBlockers = await inFlightWork(store);
     if (lockedBlockers.length) throw blockedError(lockedBlockers);
     const current = await buildHarnessSwitch(input);
     if (transaction) {
@@ -321,11 +276,11 @@ export async function runHarnessSwitch({ args, cwd, version }) {
 
 /**
  * Builds the refusal for in-flight work.
- * @param {string[]} blockers - Named claims and reservations.
+ * @param {string[]} blockers - Named reservations.
  * @returns {Error} Error that names every blocker.
  */
 function blockedError(blockers) {
   return new Error(
-    `Cannot switch the harness while work is in flight: ${blockers.join("; ")}. Finish or release it, then retry. --plan stays available.`,
+    `Cannot switch the harness while a live worker, reviewer, or orchestrator session holds a reservation: ${blockers.join("; ")}. Finish or release it, then retry. --plan stays available.`,
   );
 }
