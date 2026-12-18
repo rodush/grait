@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { hasPolicyMarker } from "../scripts/lib/naming.mjs";
+import { hasPolicyMarker, MARKDOWN_POLICY_BLOCK } from "../scripts/lib/naming.mjs";
 import {
   AGENT_ROOTS,
   INSTALLATION_FILE,
@@ -16,12 +16,15 @@ import {
   applicationFileContent,
   applicationFilePath,
   assertProjectUnchanged,
-  assertSwitchedToFreshInstallation,
+  assertSwitchedKeepingPreviousFiles,
   createInstalledProject,
+  insertLineInsideManagedBlock,
+  listFreshPathsByHarness,
   listHarnessSpecificPaths,
   makeDirectoryReadOnly,
   makeDirectoryWritable,
   parsePlanPathGroups,
+  readHarnessSpecificFiles,
   recordPublishingApps,
 } from "./helpers/harness-switch-fixture.mjs";
 
@@ -32,24 +35,29 @@ const harnessPairs = SUPPORTED_HARNESSES.flatMap((from) =>
 );
 const userInstructionsNote = "\n## Project note\n\nRetain the local deployment procedure.\n";
 const userClaudeNotes = "# Claude notes\n\nPrefer small commits in this repository.\n";
+const userClaudeNotesAfterBlock = "\n# More Claude notes\n\nKeep the changelog tidy.\n";
 const userCodexSetting = 'model = "project-model"\n\n';
 const userCustomSkillPath = `${SKILL_ROOTS.codex}/project-skill/SKILL.md`;
 const userCustomSkill =
   "---\nname: project-skill\ndescription: Project-owned skill\n---\n\nUse it.\n";
 const userClaudeSettingsPath = ".claude/settings.json";
 const userClaudeSettings = '{ "permissions": { "allow": [] } }\n';
+const editInsideManagedBlock = "Hand-written line inside the managed block";
+const editInsideGeneratedFile = "\nHand-written line appended to a generated file\n";
 const followUpGuidance = [/grait activate/, /commit|pull request|\bPR\b/i, /new[^\n]*session/i];
 const implementerClaudeProfile = { model: "claude-sonnet-4-5", reasoning: "high" };
+const copilotImplementerProfile = { model: "gpt-5", reasoning: "low" };
 
 for (const [from, to] of harnessPairs)
-  test(`switching from ${from} to ${to} regenerates the target harness files and drops the previous ones`, async (t) => {
+  test(`switching from ${from} to ${to} generates the missing target harness files and keeps every previous one`, async (t) => {
     const project = await createInstalledProject(t, { harness: from });
     const head = project.runGit("rev-parse", "HEAD");
+    const previousFiles = await readHarnessSpecificFiles(project, from);
 
     const applied = project.runGrait(["harness", "switch", to, "--yes"]);
 
     assert.equal(applied.status, 0, applied.output);
-    await assertSwitchedToFreshInstallation(project, from, to);
+    await assertSwitchedKeepingPreviousFiles(project, to, previousFiles);
     assert.equal(
       project.runGit("rev-parse", "HEAD"),
       head,
@@ -59,14 +67,10 @@ for (const [from, to] of harnessPairs)
     assert.equal(await project.readProjectFile(applicationFilePath), applicationFileContent);
   });
 
-test("the plan names both harnesses and groups added, changed, and removed paths without writing", async (t) => {
+test("the plan names both harnesses and lists added and changed paths, never removed ones, without writing", async (t) => {
   const project = await createInstalledProject(t, { harness: "codex" });
   const before = await project.snapshotProject();
-  const pathsByHarness = {
-    codex: Object.keys(await project.planFreshInstallation("codex")),
-    claude: Object.keys(await project.planFreshInstallation("claude")),
-    copilot: Object.keys(await project.planFreshInstallation("copilot")),
-  };
+  const pathsByHarness = await listFreshPathsByHarness(project);
 
   const plan = project.runGrait(["harness", "switch", "claude", "--plan"]);
 
@@ -81,7 +85,8 @@ test("the plan names both harnesses and groups added, changed, and removed paths
   );
   const groups = parsePlanPathGroups(plan.output);
   assert.deepEqual(groups.Added.sort(), listHarnessSpecificPaths("claude", pathsByHarness).sort());
-  assert.deepEqual(groups.Removed.sort(), listHarnessSpecificPaths("codex", pathsByHarness).sort());
+  assert.deepEqual(groups.Removed, [], "Nothing is removed on a switch");
+  assert.doesNotMatch(plan.output, /^Removed:/m, "A plan has no Removed group");
   for (const path of [WORKFLOW_CONFIG_FILE, INSTALLATION_FILE])
     assert.ok(groups.Changed.includes(path), `Report that ${path} changes`);
   assert.doesNotMatch(plan.output, /^(?:--- |[+]{3} |@@)/m, "A plan shows no patch by default");
@@ -127,6 +132,10 @@ test("a switch changes only the harness and leaves bindings, Apps, maintainers, 
     config.maxConcurrentWorkers = 2;
     config.maxReady = 3;
     config.humanOperators = ["operator", "second-operator"];
+    config.roleProfiles = {
+      codex: { [WORKFLOW_ROLES.IMPLEMENT]: { model: "gpt-5-codex", reasoning: "low" } },
+      copilot: { [WORKFLOW_ROLES.IMPLEMENT]: copilotImplementerProfile },
+    };
   });
   const recordBefore = await project.readInstallationRecord();
   const configBefore = await project.readWorkflowConfig();
@@ -159,7 +168,7 @@ test("a switch changes only the harness and leaves bindings, Apps, maintainers, 
   assert.equal(stateAfter.artifactTransaction, undefined, "The transaction completes");
 });
 
-test("a switch keeps user-owned files and the user's text in shared files", async (t) => {
+test("a switch keeps user-owned files, the user's text in shared files, and the previous harness's files and managed blocks", async (t) => {
   const project = await createInstalledProject(t, {
     harness: "codex",
     userFiles: { [REPOSITORY_FILES.CLAUDE_INSTRUCTIONS]: userClaudeNotes },
@@ -179,6 +188,8 @@ test("a switch keeps user-owned files and the user's text in shared files", asyn
     ".github/CODEOWNERS",
     `/app/ @application-owner\n${await project.readProjectFile(".github/CODEOWNERS")}`,
   );
+  const agentsBefore = await project.readProjectFile("AGENTS.md");
+  const codexConfigBefore = await project.readProjectFile(codexConfigPath);
 
   const applied = project.runGrait(["harness", "switch", "claude", "--yes"]);
 
@@ -186,10 +197,16 @@ test("a switch keeps user-owned files and the user's text in shared files", asyn
   const claudeInstructions = await project.readProjectFile(REPOSITORY_FILES.CLAUDE_INSTRUCTIONS);
   assert.ok(claudeInstructions.includes(userClaudeNotes), "Keep the existing CLAUDE.md text");
   assert.ok(hasPolicyMarker(claudeInstructions), "Add the managed section to CLAUDE.md");
-  assert.ok((await project.readProjectFile("AGENTS.md")).endsWith(userInstructionsNote));
-  const codexConfig = await project.readOptionalProjectFile(codexConfigPath);
-  assert.ok(codexConfig?.includes(userCodexSetting.trim()), "Keep the user's Codex setting");
-  assert.ok(!hasPolicyMarker(codexConfig), "Remove only the managed Codex section");
+  assert.equal(
+    await project.readProjectFile("AGENTS.md"),
+    agentsBefore,
+    "Harness-specific instructions never go into AGENTS.md",
+  );
+  assert.equal(
+    await project.readProjectFile(codexConfigPath),
+    codexConfigBefore,
+    "Keep the Codex setting and its managed section",
+  );
   assert.equal(await project.readProjectFile(userCustomSkillPath), userCustomSkill);
   assert.equal(await project.readProjectFile(userClaudeSettingsPath), userClaudeSettings);
   assert.ok(
@@ -201,14 +218,78 @@ test("a switch keeps user-owned files and the user's text in shared files", asyn
   const revert = project.runGrait(["harness", "switch", "codex", "--yes"]);
 
   assert.equal(revert.status, 0, revert.output);
-  const restoredClaudeInstructions = await project.readOptionalProjectFile(
+  const restoredClaudeInstructions = await project.readProjectFile(
     REPOSITORY_FILES.CLAUDE_INSTRUCTIONS,
   );
-  assert.ok(restoredClaudeInstructions?.includes(userClaudeNotes), "Keep CLAUDE.md user text");
-  assert.ok(!hasPolicyMarker(restoredClaudeInstructions), "Remove the managed CLAUDE.md section");
-  assert.ok((await project.readProjectFile("AGENTS.md")).endsWith(userInstructionsNote));
+  assert.ok(restoredClaudeInstructions.includes(userClaudeNotes), "Keep CLAUDE.md user text");
+  assert.ok(hasPolicyMarker(restoredClaudeInstructions), "Keep the managed CLAUDE.md section");
+  assert.equal(await project.readProjectFile("AGENTS.md"), agentsBefore);
+  assert.equal(await project.readProjectFile(codexConfigPath), codexConfigBefore);
   assert.equal(await project.readProjectFile(userClaudeSettingsPath), userClaudeSettings);
   assert.equal(await project.readProjectFile(userCustomSkillPath), userCustomSkill);
+  assert.equal(project.runGrait(["validate"]).status, 0);
+});
+
+test("switching back regenerates the managed blocks and generated files, keeping the text outside the blocks", async (t) => {
+  const project = await createInstalledProject(t, { harness: "codex" });
+  assert.equal(project.runGrait(["harness", "switch", "claude", "--yes"]).status, 0);
+  const pathsByHarness = await listFreshPathsByHarness(project);
+  const claudePaths = listHarnessSpecificPaths("claude", pathsByHarness);
+  const generatedSkillPath = claudePaths.find((path) => path.startsWith(`${SKILL_ROOTS.claude}/`));
+  const generatedAdapterPath = `${AGENT_ROOTS.claude}/grait-${WORKFLOW_ROLES.IMPLEMENT}.md`;
+  const instructionsPath = REPOSITORY_FILES.CLAUDE_INSTRUCTIONS;
+  const generatedClaude = await project.planFreshInstallation("claude");
+  await project.writeProjectFile(
+    instructionsPath,
+    insertLineInsideManagedBlock(
+      await project.readProjectFile(instructionsPath),
+      editInsideManagedBlock,
+    ) + userClaudeNotesAfterBlock,
+  );
+  for (const path of [generatedSkillPath, generatedAdapterPath])
+    await project.writeProjectFile(
+      path,
+      (await project.readProjectFile(path)) + editInsideGeneratedFile,
+    );
+  assert.equal(project.runGrait(["harness", "switch", "codex", "--yes"]).status, 0);
+  const claudeFilesWhileInactive = await readHarnessSpecificFiles(project, "claude");
+  assert.ok(
+    claudeFilesWhileInactive[instructionsPath].includes(editInsideManagedBlock),
+    "An inactive harness's files are not rewritten, even when edited",
+  );
+  const switchedBack = project.runGrait(["harness", "switch", "claude", "--plan"]);
+  assert.equal(switchedBack.status, 0, switchedBack.output);
+  const changedPaths = parsePlanPathGroups(switchedBack.output).Changed;
+  const lastEditedIndex = Math.max(
+    ...[instructionsPath, generatedSkillPath, generatedAdapterPath].map((path) =>
+      changedPaths.indexOf(path),
+    ),
+  );
+  for (const path of [instructionsPath, generatedSkillPath, generatedAdapterPath])
+    assert.ok(changedPaths.includes(path), `The plan reports ${path} as overwritten`);
+  for (const path of [WORKFLOW_CONFIG_FILE, INSTALLATION_FILE])
+    assert.ok(
+      lastEditedIndex < changedPaths.indexOf(path),
+      `The plan lists the edited managed files before ${path}`,
+    );
+
+  const applied = project.runGrait(["harness", "switch", "claude", "--yes"]);
+
+  assert.equal(applied.status, 0, applied.output);
+  const instructions = await project.readProjectFile(instructionsPath);
+  assert.ok(instructions.includes(userClaudeNotesAfterBlock), "Keep the text outside the block");
+  assert.ok(!instructions.includes(editInsideManagedBlock), "Overwrite edits inside the block");
+  assert.equal(
+    instructions.match(MARKDOWN_POLICY_BLOCK)[0],
+    generatedClaude[instructionsPath].match(MARKDOWN_POLICY_BLOCK)[0],
+    "Regenerate the managed block for the installed version",
+  );
+  for (const path of [generatedSkillPath, generatedAdapterPath])
+    assert.equal(
+      await project.readProjectFile(path),
+      generatedClaude[path],
+      `Regenerate ${path} for the installed version`,
+    );
   assert.equal(project.runGrait(["validate"]).status, 0);
 });
 
@@ -289,6 +370,7 @@ test("a switch interrupted partway is finished by retrying it", async (t) => {
     harness: "codex",
     userFiles: { [userClaudeSettingsPath]: userClaudeSettings },
   });
+  const previousFiles = await readHarnessSpecificFiles(project, "codex");
   const claudeDirectory = join(project.projectRoot, ".claude");
   await makeDirectoryReadOnly(claudeDirectory);
 
@@ -300,7 +382,7 @@ test("a switch interrupted partway is finished by retrying it", async (t) => {
   const retried = project.runGrait(["harness", "switch", "claude", "--yes"]);
 
   assert.equal(retried.status, 0, retried.output);
-  await assertSwitchedToFreshInstallation(project, "codex", "claude");
+  await assertSwitchedKeepingPreviousFiles(project, "claude", previousFiles);
   assert.equal(await project.readProjectFile(userClaudeSettingsPath), userClaudeSettings);
   assert.equal((await project.readSetupState()).artifactTransaction, undefined);
 });

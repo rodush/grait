@@ -506,14 +506,55 @@ export async function assertProjectUnchanged(project, before, message) {
 }
 
 /**
- * Checks a completed switch against a fresh installation of the target harness.
+ * Lists the generated paths of a fresh installation for every harness.
  * @param {object} project - Project created by createInstalledProject.
- * @param {"codex"|"claude"|"copilot"} previousHarness - Harness before the switch.
- * @param {"codex"|"claude"|"copilot"} targetHarness - Harness after the switch.
- * @returns {Promise<void>} Resolves when the project matches the target installation.
+ * @returns {Promise<Object.<string, string[]>>} Generated paths by harness name.
  */
-export async function assertSwitchedToFreshInstallation(project, previousHarness, targetHarness) {
-  const previous = await project.planFreshInstallation(previousHarness);
+export async function listFreshPathsByHarness(project) {
+  return Object.fromEntries(
+    await Promise.all(
+      SUPPORTED_HARNESSES.map(async (harness) => [
+        harness,
+        Object.keys(await project.planFreshInstallation(harness)),
+      ]),
+    ),
+  );
+}
+
+/**
+ * Reads the files that only one harness generates, as they are on disk now.
+ * @param {object} project - Project created by createInstalledProject.
+ * @param {"codex"|"claude"|"copilot"} harness - Harness whose files to read.
+ * @returns {Promise<Object.<string, string|null>>} File text by path, or null where the file is absent.
+ */
+export async function readHarnessSpecificFiles(project, harness) {
+  const paths = listHarnessSpecificPaths(harness, await listFreshPathsByHarness(project));
+  return Object.fromEntries(
+    await Promise.all(
+      paths.map(async (path) => [path, await project.readOptionalProjectFile(path)]),
+    ),
+  );
+}
+
+/**
+ * Inserts a line just inside the first GRAIT-managed Markdown block of a file.
+ * @param {string} content - File text with a managed Markdown block.
+ * @param {string} line - Text to place inside the block.
+ * @returns {string} File text with the line inside the block.
+ */
+export function insertLineInsideManagedBlock(content, line) {
+  return content.replace(/(<!-- grait:policy:start version=[^\r\n]+ -->\r?\n)/, `$1${line}\n`);
+}
+
+/**
+ * Checks a completed switch: the target's files are generated as a fresh installation would,
+ * the previous harness's files are untouched, and the records point to the target.
+ * @param {object} project - Project created by createInstalledProject.
+ * @param {"codex"|"claude"|"copilot"} targetHarness - Harness after the switch.
+ * @param {Object.<string, string|null>} previousFiles - Previous harness's files before the switch.
+ * @returns {Promise<void>} Resolves when the project matches the expectation.
+ */
+export async function assertSwitchedKeepingPreviousFiles(project, targetHarness, previousFiles) {
   const target = await project.planFreshInstallation(targetHarness);
   const projectOwnedGeneratedPaths = [WORKFLOW_CONFIG_FILE, INSTALLATION_FILE];
   for (const [path, content] of Object.entries(target)) {
@@ -524,22 +565,17 @@ export async function assertSwitchedToFreshInstallation(project, previousHarness
       `Generate ${path} for ${targetHarness}`,
     );
   }
-  for (const path of Object.keys(previous))
-    if (!Object.hasOwn(target, path))
-      assert.equal(
-        await project.readOptionalProjectFile(path),
-        null,
-        `Remove ${path}, which only ${previousHarness} used`,
-      );
+  for (const [path, content] of Object.entries(previousFiles))
+    assert.equal(
+      await project.readOptionalProjectFile(path),
+      content,
+      `Keep ${path} exactly as it was`,
+    );
   const record = await project.readInstallationRecord();
   const targetRecord = JSON.parse(target[INSTALLATION_FILE]);
   assert.equal(record.harness, targetHarness);
   assert.equal((await project.readWorkflowConfig()).engine, targetHarness);
-  assert.deepEqual(
-    Object.keys(record.artifacts).sort(),
-    Object.keys(targetRecord.artifacts).sort(),
-  );
-  for (const path of Object.keys(record.artifacts))
+  for (const path of Object.keys(targetRecord.artifacts))
     assert.deepEqual(
       record.artifacts[path],
       artifactOwnership(path, await project.readProjectFile(path)),

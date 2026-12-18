@@ -14,8 +14,8 @@ await ensureBuiltCLI();
 const mismatchedRevision = "d4".repeat(20);
 const olderVersion = "0.0.1";
 const reservedIssueNumber = 77;
-const foreignManagedClaudeInstructions =
-  "<!-- grait:policy:start version=9.9.9 -->\nForeign managed policy\n<!-- grait:policy:end -->\n";
+const handEditedCodexText = "Hand-edited instructions";
+const unrecordedVersionOption = "0.0.1";
 
 const mismatches = [
   ["version", { recordedVersion: olderVersion }],
@@ -94,37 +94,23 @@ test("a switch refuses a checkout without an installation record and points to g
   }
 });
 
-test("a switch reports a target file that already holds unrecorded managed policy before writing", async (t) => {
-  const project = await createInstalledProject(t, {
-    userFiles: { "CLAUDE.md": foreignManagedClaudeInstructions },
-  });
-  const before = await project.snapshotProject();
-
-  for (const mode of ["--plan", "--yes"]) {
-    const refused = project.runGrait(["harness", "switch", "claude", mode]);
-
-    assert.notEqual(refused.status, 0, refused.output);
-    assert.match(refused.output, /CLAUDE\.md/);
-    assert.match(refused.output, /conflict|unrecorded|managed/i);
-    await assertProjectUnchanged(project, before, `${mode} writes nothing on a conflict`);
-  }
-});
-
-test("a switch refuses to remove previous managed content that was edited by hand", async (t) => {
+test("a switch keeps previous harness content that was edited by hand and does not refuse", async (t) => {
   const project = await createInstalledProject(t);
   const codexConfig = await project.readProjectFile(".codex/config.toml");
-  await project.writeProjectFile(
-    ".codex/config.toml",
-    codexConfig.replace("GRAIT role instructions", "Hand-edited instructions"),
+  const handEdited = codexConfig.replace("GRAIT role instructions", handEditedCodexText);
+  await project.writeProjectFile(".codex/config.toml", handEdited);
+
+  const plan = project.runGrait(["harness", "switch", "claude", "--plan"]);
+  const applied = project.runGrait(["harness", "switch", "claude", "--yes"]);
+
+  assert.equal(plan.status, 0, plan.output);
+  assert.equal(applied.status, 0, applied.output);
+  assert.equal(
+    await project.readProjectFile(".codex/config.toml"),
+    handEdited,
+    "The previous harness's edited file stays byte for byte",
   );
-  const before = await project.snapshotProject();
-
-  const refused = project.runGrait(["harness", "switch", "claude", "--yes"]);
-
-  assert.notEqual(refused.status, 0, refused.output);
-  assert.match(refused.output, /\.codex\/config\.toml/);
-  assert.match(refused.output, /drift|edited|conflict/i);
-  await assertProjectUnchanged(project, before, "Hand-edited managed content blocks every write");
+  assert.equal((await project.readInstallationRecord()).harness, "claude");
 });
 
 for (const [target, state, pattern] of unreadyTargets)
@@ -156,12 +142,20 @@ test("only the target harness has to be ready to switch", async (t) => {
   assert.equal((await project.readInstallationRecord()).harness, "claude");
 });
 
-test("a switch accepts only a supported harness name and takes no revision", async (t) => {
+test("a switch accepts only a supported harness name and takes no revision or version", async (t) => {
   const project = await createInstalledProject(t);
   const before = await project.snapshotProject();
 
   const unsupported = project.runGrait(["harness", "switch", "gemini", "--yes"]);
   const missing = project.runGrait(["harness", "switch", "--yes"]);
+  const withVersion = project.runGrait([
+    "harness",
+    "switch",
+    "claude",
+    "--version",
+    unrecordedVersionOption,
+    "--yes",
+  ]);
   const withRevision = project.runGrait([
     "harness",
     "switch",
@@ -171,7 +165,7 @@ test("a switch accepts only a supported harness name and takes no revision", asy
     "--yes",
   ]);
 
-  for (const refused of [unsupported, missing, withRevision])
+  for (const refused of [unsupported, missing, withRevision, withVersion])
     assert.notEqual(refused.status, 0, refused.output);
   for (const harness of ["codex", "claude", "copilot"]) {
     assert.match(unsupported.output, new RegExp(harness));

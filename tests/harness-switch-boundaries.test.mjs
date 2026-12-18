@@ -20,6 +20,11 @@ await ensureBuiltCLI();
 const otherRevision = "e5".repeat(20);
 const firstVersionWithHarnessSwitch = [0, 16, 0];
 const installationGuide = new URL("../docs/installation.md", import.meta.url);
+const overwriteWarningPattern = /overwrit/i;
+const keptFilesPattern =
+  /\b(?:keeps?|preserves?|does not (?:delete|remove)|never (?:deletes?|removes?))\b/i;
+const manualsReadBeforeInstalling = [new URL("../docs/installation.md", import.meta.url)];
+const firstGeneratingSectionHeading = /^## Guided configuration$/m;
 const changelogFile = new URL("../docs/changelog.md", import.meta.url);
 
 test("init for another harness points to grait harness switch, and a revision change still points to grait upgrade", async (t) => {
@@ -74,7 +79,24 @@ test("the installation guide explains inspecting and switching the harness and t
   assert.ok(section.includes("grait activate"), "State that activation must be rerun");
   assert.match(section, /new[^\n]*session/i);
   assert.match(section, /grait upgrade/, "Say that revision and version changes use upgrade");
+  assert.match(section, keptFilesPattern, "Say that the files of other harnesses are kept");
+  assert.doesNotMatch(section, /removes the files|removed paths/i, "A switch removes nothing");
+  assert.doesNotMatch(section, /supported harnesses/i, "Info shows the active harness only");
 });
+
+for (const manual of manualsReadBeforeInstalling)
+  test(`${manual.pathname.split("/").at(-1)} warns up front that managed blocks and generated files are overwritten by upgrade and harness switch`, async () => {
+    const text = await readFile(manual, "utf8");
+
+    const beforeGeneration = text.split(firstGeneratingSectionHeading)[0];
+
+    assert.match(beforeGeneration, /managed block/i, "Name the managed blocks");
+    assert.match(beforeGeneration, /generated files?/i, "Name the generated files");
+    assert.match(beforeGeneration, overwriteWarningPattern, "Say that they are overwritten");
+    assert.ok(beforeGeneration.includes("grait upgrade"), "Name grait upgrade");
+    assert.ok(beforeGeneration.includes("grait harness switch"), "Name grait harness switch");
+    assert.match(beforeGeneration, /outside[^\n]*(?:block|managed)/i, "Say where edits are safe");
+  });
 
 test("the changelog announces the harness commands in a release newer than 0.15.0", async () => {
   const changelog = await readFile(changelogFile, "utf8");

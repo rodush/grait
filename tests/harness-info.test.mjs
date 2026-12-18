@@ -18,7 +18,7 @@ const configuredReviewProfile = { model: "gpt-5-review" };
 const notReadyPattern = /not (?:ready|authenticated|logged in)|unauthenticated/i;
 const notAvailablePattern = /not (?:available|installed|found)|unavailable|missing/i;
 
-test("harness info summarizes the installed harness, supported harnesses, readiness, role profiles, and managed paths", async (t) => {
+test("harness info summarizes only the active harness, its readiness, role profiles, and managed paths", async (t) => {
   const project = await createInstalledProject(t, { harness: "codex" });
   await project.updateWorkflowConfig((config) => {
     config.roleProfiles = {
@@ -33,8 +33,6 @@ test("harness info summarizes the installed harness, supported harnesses, readin
 
   assert.equal(info.status, 0, info.output);
   assert.match(info.output, /harness[^\n]*\bcodex\b/i, "Show the selected harness");
-  for (const harness of SUPPORTED_HARNESSES)
-    assert.match(info.output, new RegExp(`\\b${harness}\\b`), `List ${harness} as supported`);
   assert.match(info.output, /\bready\b/i, "Report that the harness CLI is available and ready");
   assert.doesNotMatch(info.output, notReadyPattern);
   assert.doesNotMatch(info.output, notAvailablePattern);
@@ -72,6 +70,39 @@ for (const harness of ["claude", "copilot"]) {
       assert.ok(info.output.includes(managedRoot), `Show the managed path ${managedRoot}`);
   });
 }
+
+for (const harness of SUPPORTED_HARNESSES)
+  test(`harness info shows only the active ${harness} harness, not the others or their profiles`, async (t) => {
+    const project = await createInstalledProject(t, { harness });
+    await project.updateWorkflowConfig((config) => {
+      config.roleProfiles = Object.fromEntries(
+        SUPPORTED_HARNESSES.map((name) => [
+          name,
+          { [WORKFLOW_ROLES.IMPLEMENT]: { model: `${name}-only-model` } },
+        ]),
+      );
+    });
+
+    const info = project.runGrait(["harness", "info"]);
+
+    assert.equal(info.status, 0, info.output);
+    assert.ok(info.output.includes(`${harness}-only-model`), "Show the active harness's profile");
+    for (const other of SUPPORTED_HARNESSES.filter((name) => name !== harness))
+      assert.doesNotMatch(info.output, new RegExp(other, "i"), `Do not mention ${other}`);
+  });
+
+test("harness info after a switch lists only the new harness's managed paths", async (t) => {
+  const project = await createInstalledProject(t, { harness: "codex" });
+  assert.equal(project.runGrait(["harness", "switch", "claude", "--yes"]).status, 0);
+
+  const info = project.runGrait(["harness", "info"]);
+
+  assert.equal(info.status, 0, info.output);
+  for (const managedRoot of listManagedRoots("claude"))
+    assert.ok(info.output.includes(managedRoot), `Show the managed path ${managedRoot}`);
+  for (const managedRoot of listManagedRoots("codex"))
+    assert.ok(!info.output.includes(managedRoot), `Hide the inactive path ${managedRoot}`);
+});
 
 test("harness info is read-only, including with recorded Apps and activation", async (t) => {
   const project = await createInstalledProject(t, { harness: "claude" });
