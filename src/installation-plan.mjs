@@ -36,18 +36,21 @@ function renderArtifactDiff(changes) {
  * @param {string} options.revision - Git revision pinned by the target validation workflow.
  * @param {object} [options.current] - Current package version and revision for an upgrade.
  * @param {string} [options.legacyRevision] - Original template Git revision for a migration.
+ * @param {{current: string, target: string}} [options.harness] - Installed and selected harness of a harness switch.
  * @param {boolean} [options.showDiff=false] - Whether to append the artifact patch.
  * @returns {string} Plan text for the operator.
  */
 export function renderInstallationPlan(
   { changes },
-  { operation, version, revision, current, legacyRevision, showDiff = false },
+  { operation, version, revision, current, legacyRevision, harness, showDiff = false },
 ) {
   const lines = [`GRAIT ${operation} plan`];
   if (current) {
     lines.push(`  Current version: ${current.version}`, `  Current revision: ${current.revision}`);
   }
   if (legacyRevision) lines.push(`  Legacy template revision: ${legacyRevision}`);
+  if (harness)
+    lines.push(`  Current harness: ${harness.current}`, `  Target harness: ${harness.target}`);
   lines.push(
     `  Target version: ${version}`,
     `  Target revision: ${revision}`,

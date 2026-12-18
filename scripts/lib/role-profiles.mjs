@@ -4,6 +4,7 @@ import {
   HARNESS,
   ROLES,
   SHARED_REASONING_EFFORTS,
+  WORKFLOW_CONFIG_FILE,
   WORKFLOW_ROLES,
 } from "./constants.mjs";
 export const workflowRoles = Object.values(WORKFLOW_ROLES);
@@ -33,6 +34,43 @@ function profileEntries(value, path) {
   return Object.entries(value);
 }
 
+/** Profile fields that a workflow role can override. */
+const PROFILE_FIELDS = Object.freeze({ MODEL: "model", REASONING: "reasoning" });
+
+/**
+ * Requires a model identifier that the harness can select.
+ * @param {"codex"|"claude"|"copilot"} engine Native harness identifier.
+ * @param {*} value Candidate model, or null for the harness default.
+ * @param {string} path Configuration path of the profile.
+ * @returns {void}
+ * @throws {Error} If the model is not a valid native identifier.
+ */
+function assertNativeModel(engine, value, path) {
+  const modelPattern = engine === HARNESS.CLAUDE ? /^[\w][\w./:-]*(?:\[1m\])?$/ : /^[\w][\w./:-]*$/;
+  if (
+    value !== null &&
+    (typeof value !== "string" ||
+      !modelPattern.test(value) ||
+      (engine === HARNESS.COPILOT && value.includes("/")))
+  )
+    throw new Error(`Invalid native model at ${path}.model`);
+}
+
+/**
+ * Requires a reasoning effort that the harness accepts.
+ * @param {"codex"|"claude"|"copilot"} engine Native harness identifier.
+ * @param {*} value Candidate reasoning effort, or null for the harness default.
+ * @param {string} path Configuration path of the profile.
+ * @returns {void}
+ * @throws {Error} If the effort is not accepted by the harness.
+ */
+function assertNativeReasoning(engine, value, path) {
+  if (value !== null && !nativeEfforts[engine].includes(value))
+    throw new Error(
+      `Unsupported reasoning effort at ${path}.reasoning. Choose ${nativeEfforts[engine].join(", ")}.`,
+    );
+}
+
 /**
  * Validates role-specific model and reasoning preferences.
  * @param {object} profiles Optional engine- and role-specific preferences.
@@ -48,24 +86,49 @@ export function validateRoleProfiles(profiles) {
       const path = `roleProfiles.${engine}.${role}`;
       if (!workflowRoles.includes(role)) throw new Error(`Unknown roleProfiles role: ${path}`);
       for (const [field, value] of profileEntries(settings, path)) {
-        if (field === "model") {
-          const modelPattern =
-            engine === HARNESS.CLAUDE ? /^[\w][\w./:-]*(?:\[1m\])?$/ : /^[\w][\w./:-]*$/;
-          if (
-            value !== null &&
-            (typeof value !== "string" ||
-              !modelPattern.test(value) ||
-              (engine === HARNESS.COPILOT && value.includes("/")))
-          )
-            throw new Error(`Invalid native model at ${path}.model`);
-        } else if (field === "reasoning") {
-          if (value !== null && !nativeEfforts[engine].includes(value))
-            throw new Error(
-              `Unsupported reasoning effort at ${path}.reasoning. Choose ${nativeEfforts[engine].join(", ")}.`,
-            );
-        } else {
-          throw new Error(`Unknown roleProfiles field: ${path}.${field}`);
-        }
+        if (field === PROFILE_FIELDS.MODEL) assertNativeModel(engine, value, path);
+        else if (field === PROFILE_FIELDS.REASONING) assertNativeReasoning(engine, value, path);
+        else throw new Error(`Unknown roleProfiles field: ${path}.${field}`);
+      }
+    }
+  }
+}
+
+/**
+ * Validates that every model and reasoning value carried over from the current configuration is usable by a harness.
+ * @param {object} config Validated workflow configuration.
+ * @param {"codex"|"claude"|"copilot"} engine Harness that will use the configuration.
+ * @returns {void}
+ * @throws {Error} If a carried-over profile names its path, the harness, and the accepted values.
+ */
+export function validateCarryOverProfiles(config, engine) {
+  const profiles = {
+    ...Object.fromEntries(
+      Object.entries(config.tdd?.profiles ?? {}).map(([role, settings]) => [
+        `tdd.profiles.${role}`,
+        settings,
+      ]),
+    ),
+    ...Object.fromEntries(
+      Object.entries(config.roleProfiles?.[engine] ?? {}).map(([role, settings]) => [
+        `roleProfiles.${engine}.${role}`,
+        settings,
+      ]),
+    ),
+    orchestrator: { reasoning: config.orchestrator?.reasoning },
+  };
+  for (const [path, settings] of Object.entries(profiles)) {
+    for (const [field, assertNative] of [
+      [PROFILE_FIELDS.MODEL, assertNativeModel],
+      [PROFILE_FIELDS.REASONING, assertNativeReasoning],
+    ]) {
+      if (settings[field] === undefined) continue;
+      try {
+        assertNative(engine, settings[field], path);
+      } catch (error) {
+        throw new Error(
+          `Cannot use ${path}.${field} (${JSON.stringify(settings[field])}) with the ${engine} harness. ${error.message.replace(/\.$/, "")}. Update ${WORKFLOW_CONFIG_FILE} before switching.`,
+        );
       }
     }
   }

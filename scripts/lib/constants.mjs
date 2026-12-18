@@ -318,6 +318,15 @@ export const CLI_COMMANDS = Object.freeze({
   UPGRADE: "upgrade",
   MIGRATE: "migrate",
   INSTALL_GLOBAL: "install-global",
+  // The command group shares its name with the `--harness` option.
+  HARNESS: CLI_OPTIONS.HARNESS,
+  HARNESS_SWITCH: "harness-switch",
+});
+
+/** Subcommands of `grait harness`. */
+export const HARNESS_SUBCOMMANDS = Object.freeze({
+  INFO: "info",
+  SWITCH: "switch",
 });
 
 /** Internal `grait` entry-point flags that dispatch to a bundled runtime or test adapter, and the adapter arguments. */

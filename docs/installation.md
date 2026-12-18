@@ -10,6 +10,10 @@ Install GRAIT into a new or existing GitHub application repository with the preb
 
 Node.js and npm run the prebuilt CLI on the host. The application needs no GRAIT source checkout, npm manifest, GRAIT development dependencies, or local build.
 
+**Edit outside GRAIT's blocks.** The shared files `CLAUDE.md`, `.github/copilot-instructions.md`, and `.codex/config.toml` mix GRAIT-managed blocks with your own text. `grait upgrade` and `grait harness switch` overwrite the managed blocks and keep the text outside them, so put your own instructions and settings there, or in files GRAIT does not generate.
+
+**Never edit the `grait-*` files.** The generated files, the skill and role files, are named `grait-*`: `.claude/skills/grait-*`, `.claude/agents/grait-*`, `.agents/skills/grait-*`, `.codex/agents/grait-*`, `.github/skills/grait-*`, and `.github/agents/grait-*`. `grait upgrade` and `grait harness switch` regenerate them in full, so any change to them is lost and not preserved. Put customizations in separate files: `AGENTS.md`, text outside the managed block of `CLAUDE.md`, or your own skills. A packaged installation has no `automation/` source directory to edit instead.
+
 ## New repository
 
 Create a regular GitHub repository and give it an initial default-branch commit. For example, choose your repository name and visibility, then run these commands from the parent directory:
@@ -391,6 +395,27 @@ npm exec --yes --ignore-scripts --registry=https://registry.npmjs.org --@rodush:
 If npm reports `ETARGET`, the release is still too new for the policy. Keep the historical Git pin in use until the exact release is eligible, then retry. Do not lower, bypass, or remove the `min-release-age` policy to adopt a release sooner.
 
 Once the check prints the version, install or run that exact CI-built public release, then run `grait upgrade --plan --show-diff` and confirm the generated workflow selects that version and verifies the full source SHA. Apply with `grait upgrade` and commit the workflow and installation record together. Keep the existing required check named **GRAIT configuration validation**. After the upgrade PR passes CI and a maintainer merges it, use the new exact package version for local operations.
+
+## Inspect or switch the installed harness
+
+`grait harness info` prints a read-only summary of the active harness only: whether its CLI is available and signed in, the resolved model and reasoning profile of each role, and its GRAIT-managed paths. It exits successfully even when the CLI is missing or signed out, and reports that state.
+
+`grait harness switch codex|claude|copilot` makes another native harness the active one without reinstalling GRAIT. Run it on an integration branch with the same GRAIT version and Git revision that `.grait/installation.json` records. Otherwise it refuses and points to `grait upgrade`. It takes no `--revision` and changes nothing else about the installation.
+
+```sh
+grait harness switch claude --plan --show-diff
+grait harness switch claude
+```
+
+`--plan` shows the current and target harness and the paths that would be added or changed, without writing. `--show-diff` adds the artifact patch, and `--yes` applies without a prompt, as for `grait upgrade`. One recoverable transaction updates `engine` in `workflow.config.json`, `harness` in `.grait/installation.json`, and the recorded ownership. Nothing is removed: the files of other harnesses are kept, and so are your `roleProfiles` and `tdd.profiles`, so switching back restores your earlier settings. Target-harness files that do not exist are generated as `grait init --harness` would. For files that exist, GRAIT regenerates the managed blocks of the shared files `CLAUDE.md`, `.github/copilot-instructions.md`, and `.codex/config.toml` and keeps the text you wrote outside the blocks. Skill and role files (`grait-*`) are replaced entirely, regenerated in full, so edits to them are lost. Edits inside managed blocks are not preserved. `AGENTS.md` is not changed; harness-specific instructions live only in that harness's own files. Unusable carry-over model or reasoning values for the target harness are reported before any write. Fix `workflow.config.json` and retry. Repository and Project bindings, publishing Apps, maintainers, and unrelated configuration are unchanged. Selecting the active harness changes nothing, and retrying an interrupted switch finishes it.
+
+The switch needs no network access and ignores workflow state: a story In Progress or Review does not block it, so you can start in one harness, reach Review, switch, and finish. It refuses, and names the issue, only while a live worker or reviewer session holds a reservation. `--plan` stays available and reports that blocker. The target harness's CLI must be installed and signed in. A checkout without an installation record, such as a template checkout, must [migrate first](#existing-template-based-repository).
+
+After applying:
+
+1. Review and commit the changes together, and open a PR for a human to merge.
+2. After the merge and a passing default-branch validation, rerun `grait activate`. The installed artifacts changed, so the earlier activation no longer matches.
+3. Start a new session in the new harness.
 
 ## Switch to the GRAIT configuration validation check
 

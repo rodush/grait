@@ -10,6 +10,7 @@ import { runInstallation } from "./installation-cli.mjs";
 import { installGlobal } from "./installation-revision.mjs";
 import { setupError, setupWarning } from "../scripts/lib/bootstrap.mjs";
 import { runUpgrade } from "./upgrade.mjs";
+import { runHarness } from "./harness-cli.mjs";
 import { runMigration } from "./migration.mjs";
 import { updateNotice } from "../scripts/lib/update-notice.mjs";
 import { validateInstallation } from "./installation-record.mjs";
@@ -70,7 +71,7 @@ async function main(args = process.argv.slice(2)) {
   pendingUpdateNotice = updateNotice({ version, cwd });
   if (!args.length || (args.length === 1 && ["--help", "-h"].includes(args[0]))) {
     console.log(
-      `GRAIT ${version}\n\nUsage: grait [--cwd PATH] COMMAND [OPTIONS]\n\nCommands:\n  install-global   Install the selected Git package into the global npm prefix\n  init             Preview and install a pinned GRAIT workflow\n  activate         Enable an installed workflow after human merge\n  validate         Validate installed project artifacts\n  upgrade          Preview and apply a pinned workflow upgrade\n  migrate          Migrate a configured GRAIT template repository\n  orchestrator     Coordinate the local Project workflow\n  github           Publish through the configured writer identity\n\nOptions:\n  --cwd PATH       Select a target Git repository or subdirectory\n  --help, -h       Show this help\n  --version, -v    Show the installed package version`,
+      `GRAIT ${version}\n\nUsage: grait [--cwd PATH] COMMAND [OPTIONS]\n\nCommands:\n  install-global   Install the selected Git package into the global npm prefix\n  init             Preview and install a pinned GRAIT workflow\n  activate         Enable an installed workflow after human merge\n  validate         Validate installed project artifacts\n  upgrade          Preview and apply a pinned workflow upgrade\n  migrate          Migrate a configured GRAIT template repository\n  harness          Inspect or switch the installed harness\n  orchestrator     Coordinate the local Project workflow\n  github           Publish through the configured writer identity\n\nOptions:\n  --cwd PATH       Select a target Git repository or subdirectory\n  --help, -h       Show this help\n  --version, -v    Show the installed package version`,
     );
   } else if (args.length === 1 && ["--version", "-v"].includes(args[0])) {
     console.log(version);
@@ -80,6 +81,8 @@ async function main(args = process.argv.slice(2)) {
     process.exitCode = await runInstallation({ command: args.shift(), args, cwd, version });
   } else if (args[0] === CLI_COMMANDS.UPGRADE) {
     process.exitCode = await runUpgrade({ args: args.slice(1), cwd, version });
+  } else if (args[0] === CLI_COMMANDS.HARNESS) {
+    process.exitCode = await runHarness({ args: args.slice(1), cwd, version });
   } else if (args[0] === CLI_COMMANDS.MIGRATE) {
     process.exitCode = await runMigration({ args: args.slice(1), cwd, version });
   } else if ([CLI_COMMANDS.ORCHESTRATOR, CLI_COMMANDS.GITHUB].includes(args[0])) {
