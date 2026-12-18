@@ -10,6 +10,7 @@ import {
   readText,
 } from "./helpers/test-structure.mjs";
 
+const codingGuidelinesUrl = new URL("../docs/coding-guidelines.md", import.meta.url);
 const developmentGuideUrl = new URL("../docs/grait-development.md", import.meta.url);
 
 test("the helper detector finds module-level helpers and ignores runner callbacks", () => {
@@ -88,6 +89,26 @@ test("the GRAIT development guide Coding guidelines section requires test files 
       expected:
         "A bullet in the Coding guidelines section of docs/grait-development.md stating test files contain only test cases, and that helper functions (fixtures, setup and teardown, builders, custom assertions) live in tests/helpers/ and are imported",
       observed: `missing: ${problems.join("; ")}`,
+    };
+    throw error;
+  }
+});
+
+test("the shared coding guidelines Design and scope section states the boy-scout rule", async () => {
+  const section = extractMarkdownSectionBody(
+    await readText(codingGuidelinesUrl),
+    "Design and scope",
+  );
+  if (!/\bboy[- ]scout rule\b/i.test(section)) {
+    const error = new assert.AssertionError({
+      message: "docs/coding-guidelines.md Design and scope section lacks the boy-scout rule",
+      operator: "match",
+    });
+    error.publicObservation = {
+      operator: "match",
+      expected:
+        "A bullet in the Design and scope section of docs/coding-guidelines.md that states the boy-scout rule: leave the code in better shape than found, and in legacy code follow the current rules instead of the old style",
+      observed: "missing: a bullet naming the boy-scout rule",
     };
     throw error;
   }
