@@ -139,7 +139,7 @@ export async function generateHarnessFiles(root) {
     const body = `<!-- Generated from ${REPOSITORY_FILES.AGENT_DEFINITIONS}; run npm run harness:generate. -->\n\n${instructions}`;
     files.set(
       `${AGENT_ROOTS[HARNESS.CLAUDE]}/${agent.name}.md`,
-      `---\n${stringify({ name: agent.name, description: agent.description, ...([WORKFLOW_ROLES.TRIAGE, WORKFLOW_ROLES.REVIEW].includes(agent.role) ? { isolation: "worktree" } : {}), ...roleFields(HARNESS.CLAUDE) })}---\n\n${body}`,
+      `---\n${stringify({ name: agent.name, description: agent.description, ...([WORKFLOW_ROLES.TRIAGE, WORKFLOW_ROLES.REVIEW].includes(agent.role) ? { isolation: "worktree" } : {}), skills: [agent.skill], ...roleFields(HARNESS.CLAUDE) })}---\n\n${body}`,
     );
     files.set(
       `${AGENT_ROOTS[HARNESS.COPILOT]}/${agent.name}.agent.md`,

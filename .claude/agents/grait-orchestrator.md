@@ -2,6 +2,8 @@
 name: grait-orchestrator
 description: Manage the local Project queue, delegate specialist sub-agents into
   worktrees, and coordinate delivery through GitHub PRs.
+skills:
+  - grait-orchestrator
 effort: medium
 ---
 

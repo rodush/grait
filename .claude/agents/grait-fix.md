@@ -2,6 +2,8 @@
 name: grait-fix
 description: Address PR findings within the existing issue claim and bounded
   local review loop.
+skills:
+  - grait-fix
 effort: medium
 ---
 

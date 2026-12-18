@@ -3,6 +3,8 @@ name: grait-triage
 description: Clarify a GitHub issue, its acceptance criteria, and blocking
   dependencies before implementation.
 isolation: worktree
+skills:
+  - grait-triage
 effort: medium
 ---
 

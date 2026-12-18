@@ -2,6 +2,8 @@
 name: grait-implement
 description: Implement an already claimed project issue and prepare an
   issue-linked PR with validation evidence.
+skills:
+  - grait-implement
 effort: medium
 ---
 

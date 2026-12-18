@@ -3,6 +3,8 @@ name: grait-review
 description: Review the exact PR revision in the user harness and publish inline
   findings and a formal GitHub review with the reviewer identity.
 isolation: worktree
+skills:
+  - grait-review
 effort: high
 ---
 
