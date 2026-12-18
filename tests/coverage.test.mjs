@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { test } from "node:test";
 import { parse } from "yaml";
+import { percentagesFor } from "./helpers/coverage.mjs";
 
 const root = new URL("../", import.meta.url);
 const scriptName = "test:coverage";
@@ -32,11 +33,6 @@ test("probe", () => {
 });
 `,
 };
-
-function percentagesFor(output, label) {
-  const row = output.split("\n").find((line) => label.test(line));
-  return row?.replace(label, "").match(/\d+(?:\.\d+)?/g) ?? [];
-}
 
 test("the coverage command reports scripts/ per file and in total, including child processes", async (t) => {
   assert.ok(JSON.parse(manifestSource).scripts[scriptName], `package.json defines ${scriptName}`);

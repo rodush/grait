@@ -2,23 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { sanitizeObservation } from "../scripts/adapters/test-observation.mjs";
-import reporter from "../scripts/adapters/node-test-reporter.mjs";
-
-async function assertionReport(cause) {
-  async function* events() {
-    yield {
-      type: "test:fail",
-      data: {
-        file: "/work/project/tests/behavior.mjs",
-        name: "public contract",
-        details: { error: { cause } },
-      },
-    };
-  }
-  let result = "";
-  for await (const chunk of reporter(events())) result += chunk;
-  return JSON.parse(result);
-}
+import { assertionReport } from "./helpers/tdd-observation.mjs";
 
 test("scalar public observations are bounded and source/path/non-scalar examples are withheld", () => {
   assert.equal(sanitizeObservation(undefined), undefined);

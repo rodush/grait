@@ -4,6 +4,7 @@ import test from "node:test";
 import { repositoryDevelopmentConfig } from "../scripts/lib/development-scope.mjs";
 import { validateConfig } from "../scripts/lib/policy.mjs";
 import { assertRoleChanges } from "../scripts/lib/tdd.mjs";
+import { repositoryFile } from "./helpers/development-scope.mjs";
 
 const checkoutConfig = validateConfig(
   JSON.parse(readFileSync(new URL("../workflow.config.json", import.meta.url))),
@@ -24,14 +25,6 @@ const developmentWriteScope = {
   allowedWritePaths: ["scripts/**", "tests/**"],
   protectedPaths: [],
 };
-
-function repositoryFile(data) {
-  return {
-    type: "file",
-    encoding: "base64",
-    content: Buffer.from(typeof data === "string" ? data : JSON.stringify(data)).toString("base64"),
-  };
-}
 
 test("canonical GRAIT resolves development scope from its default branch", async () => {
   const resolved = await repositoryDevelopmentConfig(baseConfig, {

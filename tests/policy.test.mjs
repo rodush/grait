@@ -14,19 +14,9 @@ import {
   validateConfig,
 } from "../scripts/lib/policy.mjs";
 import { repositoryRules } from "../scripts/lib/bootstrap.mjs";
+import { createLoopHistoryEntry } from "./helpers/policy.mjs";
 
 const config = JSON.parse(readFileSync(new URL("../workflow.config.json", import.meta.url)));
-const entry = (number, extra = {}) => ({
-  fixAttempts: number,
-  head: `head${number}`,
-  patch: `patch${number}`,
-  blockers: [`finding${number}`],
-  verdict: "REQUEST_CHANGES",
-  rethink: false,
-  conflicts: false,
-  ...extra,
-});
-
 test("only In Progress consumes the five-story limit, including other repositories and opaque items", () => {
   const progress = Array.from({ length: 4 }, () => ({
     status: config.statuses.inProgress,
@@ -51,38 +41,61 @@ test("only In Progress consumes the five-story limit, including other repositori
 });
 
 test("the tenth blocking review stops; a clean tenth review can proceed to human merge", () => {
-  const history = Array.from({ length: 10 }, (_, i) => entry(i));
+  const history = Array.from({ length: 10 }, (_, i) => createLoopHistoryEntry(i));
   assert.equal(loopDecision(history.slice(0, 9), config).action, "fix");
   assert.equal(loopDecision(history, config).action, "pause");
-  history[9] = entry(9, { verdict: "APPROVE", blockers: [] });
+  history[9] = createLoopHistoryEntry(9, { verdict: "APPROVE", blockers: [] });
   assert.equal(loopDecision(history, config).action, "human-merge");
 });
 
 test("the same blocker after two fix attempts interrupts the loop", () => {
-  const history = [1, 2, 3].map((i) => entry(i, { blockers: ["parser:empty-input"] }));
+  const history = [1, 2, 3].map((i) =>
+    createLoopHistoryEntry(i, { blockers: ["parser:empty-input"] }),
+  );
   assert.equal(loopDecision(history.slice(0, 2), config).action, "fix");
   assert.match(loopDecision(history, config).reason, /two fix attempts/);
 });
 
 test("a recurring code state and conflicting instructions interrupt early", () => {
   assert.match(
-    loopDecision([entry(1), entry(2), entry(3, { patch: "patch1" })], config).reason,
+    loopDecision(
+      [
+        createLoopHistoryEntry(1),
+        createLoopHistoryEntry(2),
+        createLoopHistoryEntry(3, { patch: "patch1" }),
+      ],
+      config,
+    ).reason,
     /oscillate/,
   );
-  assert.match(loopDecision([entry(1, { conflicts: true })], config).reason, /Conflicting/);
-  assert.equal(loopDecision([entry(1, { rethink: true })], config).action, "rethink");
+  assert.match(
+    loopDecision([createLoopHistoryEntry(1, { conflicts: true })], config).reason,
+    /Conflicting/,
+  );
+  assert.equal(
+    loopDecision([createLoopHistoryEntry(1, { rethink: true })], config).action,
+    "rethink",
+  );
 });
 
 test("an incomplete comment review cannot authorize a merge", () => {
   assert.equal(
-    loopDecision([entry(1, { verdict: "COMMENT", blockers: [] })], config).action,
+    loopDecision([createLoopHistoryEntry(1, { verdict: "COMMENT", blockers: [] })], config).action,
     "pause",
   );
 });
 
 test("unchanged patches and unrelated pushes do not count as code reversals or completed fixes", () => {
-  assert.equal(loopDecision([entry(1), entry(2, { patch: "patch1" })], config).action, "fix");
-  const pushes = [1, 2, 3].map((i) => entry(i, { blockers: ["same"], fixAttempts: 0 }));
+  assert.equal(
+    loopDecision(
+      [createLoopHistoryEntry(1), createLoopHistoryEntry(2, { patch: "patch1" })],
+      config,
+    ).action,
+    "fix",
+  );
+  const pushes = [1, 2, 3].map((i) =>
+    createLoopHistoryEntry(i, { blockers: ["same"], fixAttempts: 0 }),
+  );
   assert.equal(loopDecision(pushes, config).action, "fix");
 });
 

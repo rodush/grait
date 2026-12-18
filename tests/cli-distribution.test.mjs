@@ -1,33 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { spawnSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { ensureBuiltCLI } from "./helpers/built-cli.mjs";
+import {
+  env,
+  runDistributionCommand,
+  withTemporaryDirectory,
+} from "./helpers/cli-distribution.mjs";
 
 await ensureBuiltCLI();
 
 const root = resolve(import.meta.dirname, "..");
 const manifest = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
-const env = { ...process.env, NPM_CONFIG_IGNORE_SCRIPTS: "true" };
 for (const key of Object.keys(env))
   if (/TOKEN|SECRET|PASSWORD|PRIVATE_KEY|API_KEY/i.test(key)) delete env[key];
-
-function run(command, args, cwd) {
-  const result = spawnSync(command, args, { cwd, env, encoding: "utf8", timeout: 60000 });
-  assert.ifError(result.error);
-  return result;
-}
-
-async function temporary(fn) {
-  const directory = await mkdtemp(join(tmpdir(), "grait-distribution-test-"));
-  try {
-    await fn(directory);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-}
 
 test("distribution declares a prebuilt executable without Git preparation hooks", async () => {
   assert.equal(manifest.bin?.grait, "dist/cli.mjs");
@@ -42,7 +29,11 @@ test("distribution declares a prebuilt executable without Git preparation hooks"
 
 test("allowlisted distribution runs outside the checkout without development dependencies", async () => {
   assert.equal(manifest.bin?.grait, "dist/cli.mjs");
-  const listing = run("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], root);
+  const listing = runDistributionCommand(
+    "npm",
+    ["pack", "--dry-run", "--json", "--ignore-scripts"],
+    root,
+  );
   assert.equal(listing.status, 0);
   const packages = JSON.parse(listing.stdout);
   const packed = Array.isArray(packages) ? packages[0] : packages[manifest.name];
@@ -60,11 +51,11 @@ test("allowlisted distribution runs outside the checkout without development dep
       !/(?:^|\/)(?:tests|fixtures|node_modules)(?:\/|$)|\.(?:test|spec)\.[cm]?[jt]s$/.test(path),
       `Development tests or dependencies leaked into package: ${path}`,
     );
-  await temporary(async (directory) => {
+  await withTemporaryDirectory(async (directory) => {
     const application = join(directory, "application");
     await mkdir(application);
     const cache = join(directory, "npm-cache");
-    const pack = run(
+    const pack = runDistributionCommand(
       "npm",
       [
         "pack",
@@ -83,7 +74,7 @@ test("allowlisted distribution runs outside the checkout without development dep
     const packed = Array.isArray(report) ? report[0] : report[manifest.name];
     assert.ok(packed?.filename, "npm pack must report the archive");
     const { filename } = packed;
-    const install = run(
+    const install = runDistributionCommand(
       "npm",
       [
         "install",
@@ -101,7 +92,11 @@ test("allowlisted distribution runs outside the checkout without development dep
     );
     assert.equal(install.status, 0, install.stderr);
     for (const argument of ["--help", "--version"]) {
-      const result = run(join(application, "node_modules/.bin/grait"), [argument], application);
+      const result = runDistributionCommand(
+        join(application, "node_modules/.bin/grait"),
+        [argument],
+        application,
+      );
       assert.equal(result.status, 0);
       assert.equal(result.stderr, "");
       if (argument === "--help") assert.match(result.stdout, /grait/i);
@@ -112,7 +107,7 @@ test("allowlisted distribution runs outside the checkout without development dep
 
 test("distribution contains one self-contained compiled CLI", async () => {
   assert.deepEqual(await readdir(join(root, "dist")), ["cli.mjs"]);
-  await temporary(async (directory) => {
+  await withTemporaryDirectory(async (directory) => {
     const cli = join(directory, "cli.mjs");
     await cp(join(root, "dist/cli.mjs"), cli);
     for (const args of [
@@ -121,7 +116,7 @@ test("distribution contains one self-contained compiled CLI", async () => {
       ["orchestrator", "--help"],
       ["github", "--help"],
     ]) {
-      const result = run(process.execPath, [cli, ...args], directory);
+      const result = runDistributionCommand(process.execPath, [cli, ...args], directory);
       assert.equal(result.status, 0);
       assert.equal(result.stderr, "");
       if (args[0] === "--version") assert.equal(result.stdout.trim(), manifest.version);
@@ -137,7 +132,7 @@ test("distribution contains one self-contained compiled CLI", async () => {
 });
 
 test("bundle compiles imported modules instead of mirroring the source tree", async () => {
-  await temporary(async (directory) => {
+  await withTemporaryDirectory(async (directory) => {
     await cp(root, directory, {
       recursive: true,
       filter: (path) => ![join(root, ".git"), join(root, "node_modules")].includes(path),
@@ -161,7 +156,7 @@ test("bundle compiles imported modules instead of mirroring the source tree", as
       policyPath,
       `${await readFile(policyPath, "utf8")}\nembedded-policy-resource-probe\n`,
     );
-    const build = run("npm", ["run", "bundle"], directory);
+    const build = runDistributionCommand("npm", ["run", "bundle"], directory);
     assert.equal(build.status, 0);
     await rm(join(directory, "src"), { recursive: true });
     await rm(join(directory, "scripts"), { recursive: true });
@@ -170,7 +165,11 @@ test("bundle compiles imported modules instead of mirroring the source tree", as
     await rm(join(directory, "package.json"));
     for (const entry of await readdir(join(directory, "dist")))
       if (entry !== "cli.mjs") await rm(join(directory, "dist", entry), { recursive: true });
-    const result = run(process.execPath, [join(directory, "dist/cli.mjs"), "--version"], directory);
+    const result = runDistributionCommand(
+      process.execPath,
+      [join(directory, "dist/cli.mjs"), "--version"],
+      directory,
+    );
     assert.equal(result.status, 0);
     assert.equal(result.stdout.trim(), `${manifest.version}\ncompiled-dependency-graph\ntrue`);
   });
@@ -179,7 +178,7 @@ test("bundle compiles imported modules instead of mirroring the source tree", as
 test("bundle freshness detects changed and missing generated output", async () => {
   assert.equal(typeof manifest.scripts?.bundle, "string");
   assert.equal(typeof manifest.scripts?.["bundle:check"], "string");
-  await temporary(async (directory) => {
+  await withTemporaryDirectory(async (directory) => {
     await cp(root, directory, {
       recursive: true,
       filter: (path) => ![join(root, ".git"), join(root, "node_modules")].includes(path),
@@ -190,20 +189,20 @@ test("bundle freshness detects changed and missing generated output", async () =
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
-    assert.equal(run("npm", ["run", "bundle:check"], directory).status, 0);
+    assert.equal(runDistributionCommand("npm", ["run", "bundle:check"], directory).status, 0);
     const cliPath = join(directory, "dist/cli.mjs");
     const original = await readFile(cliPath, "utf8");
     await writeFile(cliPath, `${original}\n// stale generated output\n`);
-    assert.notEqual(run("npm", ["run", "bundle:check"], directory).status, 0);
+    assert.notEqual(runDistributionCommand("npm", ["run", "bundle:check"], directory).status, 0);
     assert.equal(await readFile(cliPath, "utf8"), `${original}\n// stale generated output\n`);
-    assert.equal(run("npm", ["run", "bundle"], directory).status, 0);
+    assert.equal(runDistributionCommand("npm", ["run", "bundle"], directory).status, 0);
     assert.equal(await readFile(cliPath, "utf8"), original);
     await rm(cliPath);
-    assert.notEqual(run("npm", ["run", "bundle:check"], directory).status, 0);
-    assert.equal(run("npm", ["run", "bundle"], directory).status, 0);
-    assert.equal(run("npm", ["run", "bundle:check"], directory).status, 0);
+    assert.notEqual(runDistributionCommand("npm", ["run", "bundle:check"], directory).status, 0);
+    assert.equal(runDistributionCommand("npm", ["run", "bundle"], directory).status, 0);
+    assert.equal(runDistributionCommand("npm", ["run", "bundle:check"], directory).status, 0);
     assert.equal(await readFile(cliPath, "utf8"), original);
     await writeFile(join(directory, "dist/unexpected-generated-file"), "unexpected\n");
-    assert.notEqual(run("npm", ["run", "bundle:check"], directory).status, 0);
+    assert.notEqual(runDistributionCommand("npm", ["run", "bundle:check"], directory).status, 0);
   });
 });
