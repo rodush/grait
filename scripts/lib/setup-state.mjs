@@ -24,6 +24,10 @@ import {
 } from "./constants.mjs";
 import { issueDirectory } from "./naming.mjs";
 
+/** Directory under the setup state that holds one reservation folder per issue. */
+const ISSUE_RESERVATIONS_DIRECTORY = "issue-reservations";
+/** Pattern that extracts the issue number from an issue directory name. */
+const ISSUE_DIRECTORY_PATTERN = /^issue-(\d+)$/;
 const roles = new Set([...PUBLISHING_IDENTITIES, ROLES.RELEASE]);
 const reservations = new Map();
 
@@ -461,7 +465,7 @@ export class SetupState {
    * @returns {Promise<void>}
    */
   async reserveIssue(issue) {
-    const directory = await this.issueArtifactPath(issue, "issue-reservations", true);
+    const directory = await this.issueArtifactPath(issue, ISSUE_RESERVATIONS_DIRECTORY, true);
     await artifactDirectory(directory, true);
     const existing = reservations.get(directory);
     const info = existing && (await localInfo(existing.path));
@@ -491,12 +495,30 @@ export class SetupState {
    * @returns {Promise<boolean>} Whether an artifact reservation exists.
    */
   async hasIssueReservation(issue) {
-    const directory = await this.issueArtifactPath(issue, "issue-reservations");
+    const directory = await this.issueArtifactPath(issue, ISSUE_RESERVATIONS_DIRECTORY);
     const info = directory && (await localInfo(directory));
     if (!info) return false;
     // A marker from the old single-file layout still protects the issue.
     if (!info.isDirectory()) return true;
     return (await artifactDirectory(directory)) && (await readdir(directory)).length > 0;
+  }
+
+  /**
+   * Lists the issues that currently hold a local worker or reviewer reservation.
+   * @returns {Promise<number[]>} Reserved issue numbers in ascending order.
+   */
+  async reservedIssues() {
+    const directory = join(this.directory, ISSUE_RESERVATIONS_DIRECTORY);
+    const names = await readdir(directory).catch((error) => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    });
+    const issues = names
+      .map((name) => Number(name.match(ISSUE_DIRECTORY_PATTERN)?.[1]))
+      .filter(Number.isSafeInteger);
+    const reserved = [];
+    for (const issue of issues) if (await this.hasIssueReservation(issue)) reserved.push(issue);
+    return reserved.sort((first, second) => first - second);
   }
 
   /**
@@ -507,7 +529,7 @@ export class SetupState {
   async clearEmptyIssueReservation(issue) {
     if (!this.lock)
       throw new Error("Acquire the setup/orchestrator lock before clearing an issue reservation");
-    const directory = await this.issueArtifactPath(issue, "issue-reservations");
+    const directory = await this.issueArtifactPath(issue, ISSUE_RESERVATIONS_DIRECTORY);
     if (!directory || !(await artifactDirectory(directory))) return null;
     try {
       await rmdir(directory);

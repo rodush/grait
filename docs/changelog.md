@@ -2,6 +2,14 @@
 
 Changes that affect you when you install or upgrade [`@rodush/grait`](https://www.npmjs.com/package/@rodush/grait), and any action to take, newest version first. Versions published before this changelog was introduced are not listed.
 
+## 0.16.0
+
+[@rodush/grait 0.16.0 on npm](https://www.npmjs.com/package/@rodush/grait/v/0.16.0)
+
+- New `grait harness info` prints the selected harness, supported harnesses, CLI readiness, resolved role profiles, and managed paths without writing anything.
+- New `grait harness switch codex|claude|copilot` switches an installed repository to another native harness in one recoverable transaction, with `--plan`, `--show-diff`, and `--yes` as in `grait upgrade`. `grait init --harness` on an installed repository now points to it.
+  - Action: After merging the switch PR and passing default-branch validation, rerun `grait activate` and start a new session in the new harness.
+
 ## 0.15.0
 
 [@rodush/grait 0.15.0 on npm](https://www.npmjs.com/package/@rodush/grait/v/0.15.0)

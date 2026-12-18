@@ -392,6 +392,27 @@ If npm reports `ETARGET`, the release is still too new for the policy. Keep the 
 
 Once the check prints the version, install or run that exact CI-built public release, then run `grait upgrade --plan --show-diff` and confirm the generated workflow selects that version and verifies the full source SHA. Apply with `grait upgrade` and commit the workflow and installation record together. Keep the existing required check named **GRAIT configuration validation**. After the upgrade PR passes CI and a maintainer merges it, use the new exact package version for local operations.
 
+## Inspect or switch the installed harness
+
+`grait harness info` prints a read-only summary: the selected harness, the supported harnesses, whether its CLI is available and signed in, the resolved model and reasoning profile of each role, and the GRAIT-managed paths. It exits successfully even when the CLI is missing or signed out, and reports that state.
+
+`grait harness switch codex|claude|copilot` moves an installed repository to another native harness without reinstalling GRAIT. Run it on an integration branch with the same GRAIT version and Git revision that `.grait/installation.json` records. Otherwise it refuses and points to `grait upgrade`. It takes no `--revision` and changes nothing else about the installation.
+
+```sh
+grait harness switch claude --plan --show-diff
+grait harness switch claude
+```
+
+`--plan` shows the current and target harness and the added, changed, and removed paths without writing. `--show-diff` adds the artifact patch, and `--yes` applies without a prompt, as for `grait upgrade`. One recoverable transaction updates `engine` in `workflow.config.json`, `harness` in `.grait/installation.json`, and the recorded ownership. It generates the target skills, role adapters, and instruction files, and removes the files and managed sections that only the previous harness used. Files you own and the text you wrote around managed blocks stay. Conflicts with existing target files, hand-edited managed content, and unusable carry-over model or reasoning profiles are reported before any write. Fix `workflow.config.json` and retry. Repository and Project bindings, publishing Apps, maintainers, and unrelated configuration are unchanged. Selecting the installed harness changes nothing, and retrying an interrupted switch finishes it.
+
+The switch refuses, and names the cause, while the repository has active claims (stories In Progress or Review) or unreleased worker or reviewer reservations, or when an activated installation's state cannot be verified. `--plan` stays available. The target harness's CLI must be installed and signed in. A checkout without an installation record, such as a template checkout, must [migrate first](#existing-template-based-repository).
+
+After applying:
+
+1. Review and commit the changes together, and open a PR for a human to merge.
+2. After the merge and a passing default-branch validation, rerun `grait activate`. The installed artifacts changed, so the earlier activation no longer matches.
+3. Start a new session in the new harness.
+
 ## Switch to the GRAIT configuration validation check
 
 Init, migration, and upgrade generate one adopter workflow, `.github/workflows/grait.yml`. GitHub Actions lists it as **GRAIT validation**. Its job, **GRAIT configuration validation**, runs `grait validate` to check the installed configuration and managed files. In the PR's **Checks** tab, look for that job under **GRAIT validation**. A retained legacy **Template CI** workflow may still report **Template validation** separately.

@@ -152,11 +152,12 @@ async function installationInputs(input) {
     )
   )
     throw new Error("This checkout is configured for another repository");
-  if (
-    prior &&
-    (prior.revision !== revision || prior.version !== version || prior.harness !== harness)
-  )
-    throw new Error("Use grait upgrade for a different pinned revision, version, or harness");
+  if (prior && prior.harness !== harness)
+    throw new Error(
+      `Use grait ${CLI_COMMANDS.HARNESS} switch ${harness} to change the harness. Use grait ${CLI_COMMANDS.UPGRADE} for a different pinned revision or version.`,
+    );
+  if (prior && (prior.revision !== revision || prior.version !== version))
+    throw new Error("Use grait upgrade for a different pinned revision or version");
   const maintainers = input.maintainers ?? existingConfig.humanOperators ?? [];
   if (
     !Array.isArray(maintainers) ||
