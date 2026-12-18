@@ -39,6 +39,7 @@ const builtCliPath = fileURLToPath(new URL("../../dist/cli.mjs", import.meta.url
 const packageManifestUrl = new URL("../../package.json", import.meta.url);
 const sourceFilesSkippedWhenSnapshotting = new Set([".git"]);
 const setupStateDirectory = ".git/grait-setup";
+const gitStatusSnapshotKey = "git status --porcelain";
 const sessionFile = "session.json";
 const writerAppState = {
   name: "grait-coder",
@@ -388,8 +389,9 @@ export async function createInstalledProject(
     readInstallationRecord: async () => JSON.parse(await readProjectFile(INSTALLATION_FILE)),
 
     /**
-     * Digests every project file outside Git, plus the private setup state under Git metadata.
-     * @returns {Promise<Map<string, string>>} Content digest by path.
+     * Digests every project file outside Git and the private setup state under Git metadata,
+     * and records the Git status, so staged and unstaged differences from the start are compared.
+     * @returns {Promise<Map<string, string>>} Content digest by path, and the Git status text.
      */
     snapshotProject: async () => {
       const digests = new Map();
@@ -400,6 +402,7 @@ export async function createInstalledProject(
         digests,
         new Set(),
       );
+      digests.set(gitStatusSnapshotKey, runGit("status", "--porcelain"));
       return digests;
     },
 
@@ -500,7 +503,6 @@ export function findLinesMentioning(output, texts) {
  */
 export async function assertProjectUnchanged(project, before, message) {
   assert.deepEqual(await project.snapshotProject(), before, message);
-  assert.equal(project.runGit("status", "--porcelain"), "", message);
 }
 
 /**
