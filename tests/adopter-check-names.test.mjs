@@ -3,7 +3,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import {
-  upstream,
+  graitRepoUrl,
   targetPin,
   recordPath,
   workflowPath,
@@ -59,7 +59,7 @@ test("migration distinguishes the GRAIT check from a retained legacy check", asy
   run(
     project,
     ["migrate", "--yes", "--revision", targetPin, "--legacy-revision", legacyRevision],
-    [["url." + template + ".insteadOf", upstream]],
+    [["url." + template + ".insteadOf", graitRepoUrl]],
   );
   assert.equal(await readFile(join(project, legacyPath), "utf8"), customized);
   assertInstalledCheck(await readFile(join(project, workflowPath), "utf8"));

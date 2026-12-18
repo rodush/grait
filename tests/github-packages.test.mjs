@@ -13,7 +13,7 @@ import {
   release,
   revision,
   cli,
-  repository,
+  graitPackageRepository,
   packageManifest,
   runPublish,
   installedCLI,
@@ -29,7 +29,7 @@ const equivalentRevision = "3b".repeat(20);
 test("package metadata targets GitHub Packages and packs only the runnable distribution", async (t) => {
   const manifest = JSON.parse(await readFile(join(source, "package.json"), "utf8"));
   assert.equal(manifest.name, npmName);
-  assert.equal(manifest.repository.url, `git+${repository.url}`);
+  assert.equal(manifest.repository.url, `git+${graitPackageRepository.url}`);
   assert.notEqual(manifest.private, true);
   assert.match(manifest.bin?.grait ?? "", /^(?:\.\/)?dist\/cli\.mjs$/);
   const cache = await scratchDirectory(t);

@@ -11,7 +11,7 @@ import {
 } from "./helpers/cli-adoption-fixture.mjs";
 import {
   source,
-  repository,
+  adoptingRepo,
   revision,
   installation,
   legacyRunner,
@@ -57,7 +57,7 @@ test("migration previews and applies verified template removals and a pinned ins
   assert.match(await f.read(".github/workflows/grait.yml"), new RegExp(revision));
   const record = JSON.parse(await f.read(installation));
   assert.equal(record.revision, revision);
-  assert.equal(record.repository, repository);
+  assert.equal(record.repository, adoptingRepo);
   assert.equal(record.harness, "codex");
   assertSuccess(f.validate());
   await f.assertPreserved();

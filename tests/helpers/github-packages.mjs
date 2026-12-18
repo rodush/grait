@@ -23,12 +23,12 @@ export const revision = "f9".repeat(20);
 
 export const cli = "#!/usr/bin/env node\nconsole.log('prebuilt');\n";
 
-export const repository = { type: "git", url: "https://github.com/rodush/grait.git" };
+export const graitPackageRepository = { type: "git", url: "https://github.com/rodush/grait.git" };
 
 export const packageManifest = {
   name: npmName,
   version: release,
-  repository,
+  repository: graitPackageRepository,
   bin: { grait: "dist/cli.mjs" },
   files: ["dist/", "LICENSE"],
   publishConfig: { registry },
@@ -111,7 +111,7 @@ export async function runPublish(t, status) {
     copyFile(entry, join(checkout, script)),
   ]);
   git(checkout, "init", "-q", "-b", "main");
-  git(checkout, "remote", "add", "origin", repository.url);
+  git(checkout, "remote", "add", "origin", graitPackageRepository.url);
   git(checkout, "add", ".");
   git(
     checkout,

@@ -21,9 +21,9 @@ export const source = fileURLToPath(new URL("../..", import.meta.url));
 
 const canonical = "https://github.com/rodush/grait.git";
 
-export const repository = "acme/service";
+export const adoptingRepo = "acme/service";
 
-const origin = `https://github.com/${repository}.git`;
+const origin = `https://github.com/${adoptingRepo}.git`;
 
 export const revision = "a1".repeat(20);
 
@@ -152,7 +152,7 @@ jobs:
 
   const config = {
     ...JSON.parse(await readFile(join(source, "workflow.config.json"), "utf8")),
-    controllerRepository: repository,
+    controllerRepository: adoptingRepo,
     humanOperators: ["operator"],
     applicationMarker: "keep project configuration",
   };
@@ -172,7 +172,7 @@ jobs:
   });
   const checkpoint = {
     version: 1,
-    repo: repository,
+    repo: adoptingRepo,
     enabled: true,
     project: { id: "existing-project", owner: "acme", number: 9 },
     apps: { writer: app("writer", 100), reviewer: app("reviewer", 200) },

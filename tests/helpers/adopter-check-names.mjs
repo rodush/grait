@@ -11,13 +11,13 @@ import { planInstallation } from "../../src/installer.mjs";
 import { artifactOwnership } from "../../src/installation-record.mjs";
 import { setupFixture } from "./setup-fixture.mjs";
 
-const source = fileURLToPath(new URL("../..", import.meta.url));
+const graitCheckoutDirectory = fileURLToPath(new URL("../..", import.meta.url));
 
-const repository = "acme/service";
+const adoptingRepo = "acme/service";
 
-const upstreamRepository = "rodush/grait";
+const graitRepo = "rodush/grait";
 
-export const upstream = `https://github.com/${upstreamRepository}.git`;
+export const graitRepoUrl = `https://github.com/${graitRepo}.git`;
 
 export const targetPin = "b2".repeat(20);
 
@@ -53,7 +53,7 @@ export function commit(cwd) {
 export async function setupPlan(root, revision = targetPin, version = "0.2.0") {
   return planInstallation({
     root,
-    repo: repository,
+    repo: adoptingRepo,
     harness: "codex",
     maintainers: ["operator"],
     verifiedRevision: revision,
@@ -82,13 +82,13 @@ export function assertInstalledCheck(workflow) {
 export async function installedCLI(directory) {
   const executable = join(directory, "package/node_modules/grait/dist/cli.mjs");
   await mkdir(dirname(executable), { recursive: true });
-  await copyFile(join(source, "dist/cli.mjs"), executable);
+  await copyFile(join(graitCheckoutDirectory, "dist/cli.mjs"), executable);
   await put(
     directory,
     "package/node_modules/.package-lock.json",
     JSON.stringify({
       lockfileVersion: 3,
-      packages: { "node_modules/grait": { resolved: "git+" + upstream + "#" + targetPin } },
+      packages: { "node_modules/grait": { resolved: "git+" + graitRepoUrl + "#" + targetPin } },
     }),
   );
   return (cwd, args, gitConfig = []) => {
@@ -133,7 +133,7 @@ const localApps = Object.fromEntries(
 
 const stagedRules = ["Required delivery gates", "Release tag protections"].map((name, index) => ({
   id: index + 1,
-  source: repository,
+  source: adoptingRepo,
   name,
   enforcement: index ? "active" : "disabled",
 }));
