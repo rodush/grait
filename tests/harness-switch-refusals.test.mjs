@@ -6,6 +6,7 @@ import {
   createInstalledProject,
   gitRevisionOfRunningCli,
   recordActivation,
+  recordPublishingApps,
   reserveIssueLocally,
 } from "./helpers/harness-switch-fixture.mjs";
 
@@ -63,20 +64,36 @@ test("a switch refuses while an issue holds a local reservation, names it, and k
   await assertProjectUnchanged(project, before, "An in-flight issue blocks every write");
 });
 
-test("a switch refuses an activated installation whose claims and reservations cannot be verified", async (t) => {
-  const project = await createInstalledProject(t);
+test("a switch does not depend on workflow metadata and succeeds offline on an activated installation with a Project binding", async (t) => {
+  const project = await createInstalledProject(t, { harness: "codex" });
+  await recordPublishingApps(project);
   await recordActivation(project);
+
+  const plan = project.runGrait(["harness", "switch", "claude", "--plan"]);
+  const applied = project.runGrait(["harness", "switch", "claude", "--yes"]);
+
+  assert.equal(plan.status, 0, plan.output);
+  assert.doesNotMatch(plan.output, /verif|claim|in-flight/i, "The plan reports no blocker");
+  assert.equal(applied.status, 0, applied.output);
+  assert.doesNotMatch(applied.output, /cannot[^\n]*verif|unable[^\n]*verif|could not[^\n]*verif/i);
+  assert.equal((await project.readInstallationRecord()).harness, "claude");
+});
+
+test("a switch still refuses a live reservation on an activated installation with a Project binding", async (t) => {
+  const project = await createInstalledProject(t);
+  await recordPublishingApps(project);
+  await recordActivation(project);
+  await reserveIssueLocally(project, reservedIssueNumber);
   const before = await project.snapshotProject();
 
   const plan = project.runGrait(["harness", "switch", "claude", "--plan"]);
-
-  assert.match(plan.output, /verif/i, "The plan reports the blocker");
   const refused = project.runGrait(["harness", "switch", "claude", "--yes"]);
 
+  assert.match(plan.output, new RegExp(`\\b${reservedIssueNumber}\\b`));
   assert.notEqual(refused.status, 0, refused.output);
-  assert.match(refused.output, /cannot[^\n]*verif|unable[^\n]*verif|could not[^\n]*verif/i);
-  assert.match(refused.output, /claim|reservation|in-flight|work/i);
-  await assertProjectUnchanged(project, before, "Unverifiable work blocks every write");
+  assert.match(refused.output, new RegExp(`\\b${reservedIssueNumber}\\b`));
+  assert.match(refused.output, /reserv/i);
+  await assertProjectUnchanged(project, before, "An active reservation blocks every write");
 });
 
 test("a switch refuses a checkout without an installation record and points to grait migrate", async (t) => {
