@@ -250,11 +250,37 @@ async function fetchRepository({ root, git, repo, refspec, fetchOptions = [], to
 }
 
 /**
+ * Looks up a branch in the central repository; nothing is remembered between calls.
+ * @param {object} options - Checkout, Git runner, repository, branch name, and optional token.
+ * @returns {Promise<boolean>} Whether the central repository has a branch of this name.
+ */
+export async function hasPublishedBranch({ root, git, repo, branch, token }) {
+  const env = {
+    ...withoutCredentials(),
+    GIT_TERMINAL_PROMPT: "0",
+    ...(token && { GH_TOKEN: token }),
+  };
+  const listing = await git(
+    "git",
+    [
+      ...NO_CREDENTIAL_HELPERS,
+      ...(token ? TOKEN_CREDENTIAL_HELPER : []),
+      "ls-remote",
+      "--heads",
+      repositoryCloneUrl(repo),
+      `refs/heads/${branch}`,
+    ],
+    { cwd: root, env },
+  );
+  return Boolean(listing.stdout.trim());
+}
+
+/**
  * Fetches the remote default-branch tip.
  * @param {object} options - Checkout, Git runner, repository, branch, and optional token.
  * @returns {Promise<string>} Full SHA of the remote tip.
  */
-async function fetchRemoteTip({ root, git, repo, defaultBranch, token }) {
+export async function fetchRemoteTip({ root, git, repo, defaultBranch, token }) {
   await fetchRepository({ root, git, repo, refspec: defaultBranch, token });
   const sha = (await runGit(root, git)(["rev-parse", "FETCH_HEAD"])).stdout.trim();
   if (!FULL_SHA.test(sha)) throw new Error(`Cannot resolve the remote ${defaultBranch} of ${repo}`);

@@ -353,6 +353,15 @@ export const EXIT_CODES = Object.freeze({
 /** Failure kind that a test runner adapter reports for a failed assertion. */
 export const ASSERTION_FAILURE_KIND = "assertion";
 
+/** Infrastructure errors quoted in a rejection message. */
+export const MAX_REPORTED_INFRASTRUCTURE_ERRORS = 5;
+
+/** Ticket comment marker with which an operator declares a correction cycle behavior-preserving. */
+export const BEHAVIOR_PRESERVING_PATTERN = /^\s*behavior-preserving:[ \t]*(\S[^\n]*)/i;
+
+/** First TDD cycle that is a correction and may be declared behavior-preserving. */
+export const MIN_BEHAVIOR_PRESERVING_CYCLE = 2;
+
 /** Test runner argument that the focused test file selection replaces. */
 export const TEST_FILES_PLACEHOLDER = "{testFiles}";
 

@@ -105,6 +105,7 @@ export async function verifyCommits({
   baseline,
   phase,
   expectedFailures,
+  behaviorPreserving = false,
   issue,
   acceptanceDigest,
   runner,
@@ -205,8 +206,12 @@ export async function verifyCommits({
         infrastructureErrors: report.infrastructureErrors,
       };
     };
-    const base = await run(baseline, "baseline");
-    if (phase === TDD_STAGES.GREEN)
+    // A declared behavior-preserving cycle has no Red; only the exact head runs.
+    const base = behaviorPreserving ? undefined : await run(baseline, "baseline");
+    if (behaviorPreserving) {
+      if (phase !== TDD_STAGES.GREEN)
+        throw new Error("Only Green can close a behavior-preserving cycle");
+    } else if (phase === TDD_STAGES.GREEN)
       validateEvidence(
         { ...base, ...binding, phase: TDD_STAGES.RED, baselinePassed: true },
         { ...binding, phase: TDD_STAGES.RED, expectedFailures },
