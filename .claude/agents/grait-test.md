@@ -2,6 +2,8 @@
 name: grait-test
 description: Write acceptance tests first and hand verified Red tests to the
   implementer without changing implementation.
+skills:
+  - grait-test
 effort: medium
 ---
 
