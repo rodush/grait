@@ -2,18 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createTddCliFixture, outcomeTestSource } from "./helpers/tdd-cli.mjs";
-
-const acceptedName = "accepted outcome";
-
-const succeeds = (fixture, ...args) => assert.doesNotReject(() => fixture.run(...args));
-
-async function startRed(t, { expectedOutcome = 2, source } = {}) {
-  const fixture = await createTddCliFixture(t);
-  if (source) await fixture.commit({ [fixture.testFile]: source }, "tests");
-  else await fixture.commitTest(acceptedName, expectedOutcome);
-  return fixture;
-}
+import { outcomeTestSource } from "./helpers/tdd-cli.mjs";
+import {
+  acceptedName,
+  handBackAfterImplementation,
+  startRed,
+  succeeds,
+} from "./helpers/tdd-iteration.mjs";
 
 test("Red without --expected records the observed assertion failures and hands off", async (t) => {
   const fixture = await startRed(t);
@@ -116,13 +111,6 @@ test("a direct edit to an accepted test after a default-branch merge still block
   await fixture.commit({ [fixture.testFile]: outcomeTestSource(acceptedName, 1) }, "weaken");
   await assert.rejects(() => fixture.run("verify", "--phase", "green"), /cannot change/);
 });
-
-/** Leaves the cycle tester-owned after an implementer hands back a contract-based test concern. */
-async function handBackAfterImplementation(fixture) {
-  await fixture.redWithExpected();
-  await fixture.commit({ "outcome.mjs": "export const outcome = 2;\n" }, "implement");
-  await fixture.run("handoff", "--reason", "The accepted fixture needs a correction");
-}
 
 const behaviorPreservingCycles = [
   [
