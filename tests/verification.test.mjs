@@ -219,3 +219,44 @@ test("the Node adapter keeps acceptance identities stable across temporary commi
   });
   assert.ok(greenReport.passed.includes(expectedFailures[0]));
 });
+
+test("verification observes Red failures without an expected list", async (t) => {
+  const f = await createVerificationRepository(t);
+  const baseline = await f.commit(passing);
+  const red = await f.commit(failing);
+  let report;
+  await assert.doesNotReject(async () => {
+    report = await verifyCommits({ ...f.args(red, baseline), expectedFailures: undefined });
+  });
+  assert.deepEqual(
+    report.failed.map(({ id, kind }) => ({ id, kind })),
+    [{ id: "accepted behavior", kind: "assertion" }],
+  );
+});
+
+test("verification rejects an observed Red with infrastructure errors", async (t) => {
+  const f = await createVerificationRepository(t);
+  const baseline = await f.commit(passing);
+  const broken = await f.commit({ ...failing, infrastructureErrors: ["import failed"] });
+  await assert.rejects(
+    () => verifyCommits({ ...f.args(broken, baseline), expectedFailures: undefined }),
+    /infrastructure/i,
+  );
+});
+
+test("verification rejects an observed Red without failures", async (t) => {
+  const f = await createVerificationRepository(t);
+  const baseline = await f.commit(passing);
+  const unchanged = await f.commit(passing);
+  await assert.rejects(
+    () => verifyCommits({ ...f.args(unchanged, baseline), expectedFailures: undefined }),
+    /no (failing|failures)/i,
+  );
+});
+
+test("verification keeps rejecting an expected list that differs from the observed Red", async (t) => {
+  const f = await createVerificationRepository(t);
+  const baseline = await f.commit(passing);
+  const red = await f.commit(failing);
+  await assert.rejects(() => verifyCommits(f.args(red, baseline, "red", ["another behavior"])));
+});
