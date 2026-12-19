@@ -136,7 +136,7 @@ function replayConflictPaths(fields) {
 /**
  * Verifies protected test paths against a Git replay with the supplied attribute source.
  * @param {object} options Isolated Git runner, merge commits, and trusted test scope.
- * @returns {Promise<void>} Resolves when the committed test paths match the clean replay.
+ * @returns {Promise<string[]>} Every path the committed merge changes relative to the clean replay.
  */
 async function assertReplayedTestPaths({
   replay,
@@ -179,20 +179,20 @@ async function assertReplayedTestPaths({
         `Acceptance test conflict in trusted merge ${context} at ${JSON.stringify(path)}. Reconcile this candidate with a fresh tester handoff`,
       );
   }
-  const mismatch = (await reviewChangedPaths(replay, tree, commit)).find((path) =>
-    isTestPath(path, config),
-  );
+  const edited = await reviewChangedPaths(replay, tree, commit);
+  const mismatch = edited.find((path) => isTestPath(path, config));
   if (mismatch)
     throw new Error(
       `Acceptance tests changed in merge ${context} at ${JSON.stringify(mismatch)} relative to Git's replay. Reconcile this candidate with a fresh tester handoff`,
     );
+  return edited;
 }
 
 /**
  * Verifies each two-parent merge without consulting the coordinator's working
  * tree or invoking local merge drivers. The replay writes only temporary Git objects.
  * @param {object} options Git runner, merge history, and trusted test scope.
- * @returns {Promise<void>} Resolves when all test paths match their clean replay.
+ * @returns {Promise<Map<string, string[]>>} Paths each merge commit edits beyond Git's clean replay.
  */
 async function assertMergedTestProvenance({ git, run, merges, config, protectedTests }) {
   const { stdout } = await run(["rev-parse", "--path-format=absolute", "--git-path", "objects"]);
@@ -212,11 +212,12 @@ async function assertMergedTestProvenance({ git, run, merges, config, protectedT
   /** @type {function(string[], boolean=):Promise<object>} */
   const replay = (args, allowFailure = false) =>
     git("git", args, { cwd: scratch, env, allowFailure });
+  const edits = new Map();
   try {
     await replay(["init", "--bare", "--template="]);
     for (const [commit, parent, upstream] of merges) {
       const options = { replay, commit, parent, upstream, config, protectedTests };
-      await assertReplayedTestPaths({ ...options, attributeSource: parent });
+      edits.set(commit, await assertReplayedTestPaths({ ...options, attributeSource: parent }));
       const { code } = await replay(
         [
           "diff",
@@ -239,6 +240,7 @@ async function assertMergedTestProvenance({ git, run, merges, config, protectedT
       // The first parent's attributes may include candidate-authored merge rules.
       if (code === 1) await assertReplayedTestPaths({ ...options, attributeSource: upstream });
     }
+    return edits;
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
@@ -248,7 +250,7 @@ async function assertMergedTestProvenance({ git, run, merges, config, protectedT
  * Checks each first-parent step from the previous Green snapshot to the candidate.
  * @param {object} options Git runner, exact ancestry and trusted test scope.
  * @param {boolean} [options.rejectAuthoredTests=true] Whether tests changed in non-merge commits are rejected here.
- * @returns {Promise<void>} Resolves when the candidate's test changes have trusted provenance.
+ * @returns {Promise<Map<string, string[]>>} Per-merge edits beyond Git's clean replay, once test changes have trusted provenance.
  */
 async function assertReviewTestProvenance({
   git,
@@ -300,19 +302,14 @@ async function assertReviewTestProvenance({
         `Acceptance tests changed in commit ${commit} at ${JSON.stringify(changedTest)}. Reconcile this candidate with a fresh tester handoff`,
       );
   }
-  if (merges.length)
-    await assertMergedTestProvenance({
-      git,
-      run,
-      merges,
-      config,
-      protectedTests,
-    });
+  if (!merges.length) return new Map();
+  return assertMergedTestProvenance({ git, run, merges, config, protectedTests });
 }
 
 /**
  * Lists the paths an implementer changed since the accepted Red head. Merges from the trusted
- * default branch contribute only their conflict-resolution edits, and their tests must match
+ * default branch contribute only their edits beyond Git's clean replay (conflict resolutions or
+ * edits made inside the merge), and their tests must match
  * Git's clean replay, so inherited tests do not count as implementer edits.
  * @param {object} options Checkout, Git runner, repository credentials, trusted config, and exact commits.
  * @param {function(): Promise<string>} options.resolveBase Resolves the trusted default-branch tip.
@@ -337,7 +334,7 @@ export async function implementerChangedPaths({
   const protectedTests = (await reviewChangedPaths(run, baseline, redHead)).filter((path) =>
     isTestPath(path, config),
   );
-  await assertReviewTestProvenance({
+  const mergeEdits = await assertReviewTestProvenance({
     git,
     run,
     head,
@@ -354,9 +351,11 @@ export async function implementerChangedPaths({
     .trim()
     .split("\n")
     .map((line) => line.split(" "))) {
-    const trusted = new Set(upstream ? await reviewChangedPaths(run, parent, upstream) : []);
-    for (const path of await reviewChangedPaths(run, parent, commit))
-      if (!trusted.has(path)) authored.add(path);
+    // Only what the merge inherits unchanged from main is trusted; edits inside it count.
+    for (const path of upstream
+      ? mergeEdits.get(commit)
+      : await reviewChangedPaths(run, parent, commit))
+      authored.add(path);
   }
   return [...authored];
 }

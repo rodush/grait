@@ -321,6 +321,20 @@ export function validateEvidence(
 }
 
 /**
+ * Captures the latest accepted Red a correction cycle must restore if a declaration closes it.
+ * @param {object} state Handoff record that is leaving Review or the implementer's ownership.
+ * @returns {object|undefined} Baseline, Red head, and focused test selection, when a Red exists.
+ */
+export function acceptedRedOf(state) {
+  if (!state.redHead) return state.acceptedRed;
+  return {
+    baseline: state.baseline,
+    redHead: state.redHead,
+    ...(state.testFiles && { testFiles: state.testFiles }),
+  };
+}
+
+/**
  * Transfers issue worktree ownership from tester to implementer.
  * @param {object} state Current handoff record.
  * @param {object} report Verified Red evidence.
@@ -338,7 +352,7 @@ export function handoffToImplementer(state, report, expectedFailures) {
     expectedFailures,
     phase: TDD_STAGES.RED,
   });
-  return {
+  const next = {
     ...state,
     owner: ROLES.IMPLEMENTER,
     phase: TDD_STAGES.IMPLEMENTATION,
@@ -347,6 +361,8 @@ export function handoffToImplementer(state, report, expectedFailures) {
     ...(report.testFiles && { testFiles: report.testFiles }),
     evidence: [...state.evidence, evidence],
   };
+  delete next.acceptedRed;
+  return next;
 }
 
 /**
@@ -366,6 +382,7 @@ export function returnToTester(state, reason) {
     cycle: state.cycle + 1,
     reason,
     redHead: null,
+    acceptedRed: acceptedRedOf(state),
   };
   delete next.testFiles;
   return next;
@@ -440,6 +457,8 @@ export function completeBehaviorPreserving(state, report, declaration) {
     throw new Error("Only a correction cycle can be declared behavior-preserving");
   if (state.behaviorPreserving?.some((entry) => entry.commentId === declaration.commentId))
     throw new Error("This behavior-preserving declaration already closed an earlier cycle");
+  if (!state.expectedFailures?.length)
+    throw new Error("A declared Green needs the accepted Red test IDs to re-run");
   const evidence = validateEvidence(report, {
     issue: state.issue,
     acceptanceDigest: state.acceptanceDigest,
@@ -448,8 +467,11 @@ export function completeBehaviorPreserving(state, report, declaration) {
     expectedFailures: state.expectedFailures,
     phase: TDD_STAGES.GREEN,
   });
+  if (!state.acceptedRed) throw new Error("A declared Green needs the earlier accepted Red record");
+  const { acceptedRed, ...rest } = state;
   return {
-    ...state,
+    ...rest,
+    ...acceptedRed,
     owner: null,
     phase: TDD_STAGES.REVIEW,
     behaviorPreserving: [

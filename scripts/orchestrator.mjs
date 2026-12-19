@@ -10,6 +10,7 @@ import { harnessArguments } from "./lib/harness-runtime.mjs";
 import { resolveRoleProfile } from "./lib/role-profiles.mjs";
 import { assertWorkerCheckout, withWorkerHandoff } from "./lib/worker-handoff.mjs";
 import {
+  acceptedRedOf,
   createHandoff,
   assertRoleChanges,
   assertTddWriteScopes,
@@ -52,11 +53,11 @@ import {
 
 /**
  * Finds the unused operator declaration that closes a tester-owned correction cycle.
- * @param {object} options Local context, issue number, and the current handoff record.
+ * @param {object} options Local context, issue number, the current handoff record, and whether `next` started the cycle.
  * @returns {Promise<object|undefined>} The declaration, or undefined when the ticket has none.
- * @throws {Error} If only non-operators declared, or every declaration already closed a cycle.
+ * @throws {Error} If only non-operators declared, every declaration already closed a cycle, or a review fix cycle is open.
  */
-async function findDeclaration({ context, number, tdd }) {
+async function findDeclaration({ context, number, tdd, fixCycle }) {
   const comments = await context.api.list(`repos/${context.repo}/issues/${number}/comments`);
   const { declarations, rejected } = findBehaviorPreservingDeclarations(
     comments,
@@ -64,6 +65,10 @@ async function findDeclaration({ context, number, tdd }) {
   );
   const used = new Set((tdd.behaviorPreserving || []).map((entry) => entry.commentId));
   const available = declarations.find((declaration) => !used.has(declaration.commentId));
+  if (available && fixCycle)
+    throw new Error(
+      "A behavior-preserving declaration cannot close a fix cycle started by next; the findings need a Red",
+    );
   if (available) return available;
   if (declarations.length)
     throw new Error("Every operator declaration on the ticket already closed an earlier cycle");
@@ -311,8 +316,15 @@ export async function orchestratorMain() {
         tdd = state.tdd = { ...tdd, head: tdd.baseline, redHead: null, evidence: [] };
         delete tdd.testFiles;
       }
+      const declaration =
+        task === ORCHESTRATOR_COMMANDS.VERIFY &&
+        tdd.owner === ROLES.TESTER &&
+        values[ORCHESTRATOR_OPTIONS.PHASE] === TDD_STAGES.GREEN &&
+        tdd.cycle >= MIN_BEHAVIOR_PRESERVING_CYCLE
+          ? await findDeclaration({ context, number, tdd, fixCycle: Boolean(state.fixPR) })
+          : undefined;
       const changedPaths =
-        task !== ORCHESTRATOR_COMMANDS.NEXT && tdd.owner === ROLES.IMPLEMENTER
+        task !== ORCHESTRATOR_COMMANDS.NEXT && (tdd.owner === ROLES.IMPLEMENTER || declaration)
           ? await implementerChangedPaths({
               root: process.cwd(),
               git: command,
@@ -421,23 +433,22 @@ export async function orchestratorMain() {
             await context.project.move(item, context.config.statuses.inProgress);
           }
         }
-        state.tdd = createHandoff({
-          issue: number,
-          branch,
-          head,
-          baseline: head,
-          acceptanceDigest: state.triagedDigest,
-          cycle: tdd.cycle + 1,
-        });
+        // Used declarations and the Red IDs a declared Green must pass outlive the cycle.
+        state.tdd = {
+          ...createHandoff({
+            issue: number,
+            branch,
+            head,
+            baseline: head,
+            acceptanceDigest: state.triagedDigest,
+            cycle: tdd.cycle + 1,
+          }),
+          expectedFailures: tdd.expectedFailures,
+          acceptedRed: acceptedRedOf(tdd),
+          behaviorPreserving: tdd.behaviorPreserving,
+        };
         state.fixPR = prNumber;
       } else {
-        const declaration =
-          task === ORCHESTRATOR_COMMANDS.VERIFY &&
-          tdd.owner === ROLES.TESTER &&
-          values[ORCHESTRATOR_OPTIONS.PHASE] === TDD_STAGES.GREEN &&
-          tdd.cycle >= MIN_BEHAVIOR_PRESERVING_CYCLE
-            ? await findDeclaration({ context, number, tdd })
-            : undefined;
         if (declaration)
           // A declared cycle may touch tests, documentation, or implementation, never protected paths.
           for (const file of paths)
