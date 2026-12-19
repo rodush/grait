@@ -6,6 +6,9 @@ import { outcomeTestSource } from "./helpers/tdd-cli.mjs";
 import {
   acceptedName,
   handBackAfterImplementation,
+  handBackAfterObservedRed,
+  secondAcceptedName,
+  twoOutcomeTestsSource,
   startRed,
   succeeds,
 } from "./helpers/tdd-iteration.mjs";
@@ -156,3 +159,24 @@ test("a behavior-preserving declaration from a non-operator is rejected", async 
   await assert.rejects(() => fixture.run("verify", "--phase", "green"), /operator|declar/i);
   assert.equal((await fixture.ledger()).tdd.owner, "tester");
 });
+
+const renamedOrDroppedTests = [
+  ["renamed", acceptedName, outcomeTestSource("renamed outcome", 2)],
+  ["dropped", secondAcceptedName, outcomeTestSource(acceptedName, 2)],
+];
+
+for (const [change, missingName, corrected] of renamedOrDroppedTests)
+  test(`Green on a declared cycle rejects a Red test that was ${change} and names its ID`, async (t) => {
+    const fixture = await startRed(t, {
+      source: twoOutcomeTestsSource(acceptedName, secondAcceptedName, 2),
+    });
+    await handBackAfterObservedRed(fixture);
+    const corrections = { [fixture.testFile]: corrected };
+    await fixture.commit(corrections, "correct the test");
+    fixture.declare("operator", "behavior-preserving: a test refactor");
+    await assert.rejects(
+      () => fixture.run("verify", "--phase", "green"),
+      (error) => error.message.includes(fixture.testId(missingName)),
+    );
+    assert.equal((await fixture.ledger()).tdd.owner, "tester");
+  });
