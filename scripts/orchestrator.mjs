@@ -10,22 +10,31 @@ import { harnessArguments } from "./lib/harness-runtime.mjs";
 import { resolveRoleProfile } from "./lib/role-profiles.mjs";
 import { assertWorkerCheckout, withWorkerHandoff } from "./lib/worker-handoff.mjs";
 import {
+  acceptedRedOf,
   createHandoff,
   assertRoleChanges,
   assertTddWriteScopes,
   handoffToImplementer,
+  completeBehaviorPreserving,
   completeImplementation,
+  findBehaviorPreservingDeclarations,
   returnToTester,
 } from "./lib/tdd.mjs";
-import { gateCliFreshness, missingGreenMessage } from "./lib/freshness.mjs";
+import {
+  hasPublishedBranch,
+  fetchRemoteTip,
+  gateCliFreshness,
+  missingGreenMessage,
+} from "./lib/freshness.mjs";
 import { readReplyRequest } from "./lib/thread-reply.mjs";
-import { reviewGit } from "./lib/review-recovery.mjs";
+import { implementerChangedPaths, reviewGit } from "./lib/review-recovery.mjs";
 import { assertApplicationRunner, selectTestFiles, verifyCommits } from "./lib/verification.mjs";
 import {
   CLI_COMMANDS,
   CLI_OPTIONS,
   DECISION_ACTIONS,
   HARNESS,
+  MIN_BEHAVIOR_PRESERVING_CYCLE,
   ORCHESTRATOR_COMMANDS,
   ROLES,
   SKILL_ROOTS,
@@ -41,6 +50,64 @@ import {
   skillPath,
   worktreesDirectory,
 } from "./lib/naming.mjs";
+
+/**
+ * Finds the unused operator declaration that closes a tester-owned correction cycle.
+ * @param {object} options Local context, issue number, and the current handoff record.
+ * @returns {Promise<object|undefined>} The declaration, or undefined when the ticket has none.
+ * @throws {Error} If only non-operators declared or every declaration already closed a cycle.
+ */
+async function findDeclaration({ context, number, tdd }) {
+  const comments = await context.api.list(`repos/${context.repo}/issues/${number}/comments`);
+  const { declarations, rejected } = findBehaviorPreservingDeclarations(
+    comments,
+    context.config.humanOperators,
+  );
+  const used = new Set((tdd.behaviorPreserving || []).map((entry) => entry.commentId));
+  const available = declarations.find((declaration) => !used.has(declaration.commentId));
+  if (available) return available;
+  if (declarations.length)
+    throw new Error("Every operator declaration on the ticket already closed an earlier cycle");
+  if (rejected)
+    throw new Error(
+      "A behavior-preserving declaration must come from a configured operator (humanOperators)",
+    );
+  return undefined;
+}
+
+/**
+ * Accepts a rewritten branch only while the tester owns it and the central repository has no
+ * branch of this name.
+ * @param {object} options Local context, current handoff record, and local head.
+ * @returns {Promise<void>} Throws when the rewrite is not allowed.
+ */
+async function assertUnpublishedRewrite({ context, tdd, head }) {
+  if (tdd.owner !== ROLES.TESTER)
+    throw new Error(
+      `Recorded head ${tdd.head} is not an ancestor of ${head}; only a tester-owned Red may follow a branch rewrite`,
+    );
+  if (
+    (
+      await command("git", ["merge-base", "--is-ancestor", tdd.baseline, head], {
+        allowFailure: true,
+      })
+    ).code !== 0
+  )
+    throw new Error(`Recorded baseline ${tdd.baseline} is not an ancestor of ${head}`);
+  // Any central branch of this name counts as published, whether or not it holds the old head.
+  if (
+    await hasPublishedBranch({
+      root: process.cwd(),
+      git: command,
+      repo: context.repo,
+      branch: tdd.branch,
+      token: context.api.token,
+    })
+  )
+    throw new Error(
+      `Branch ${tdd.branch} is published in ${context.repo}; a published branch cannot be rewritten`,
+    );
+}
 
 /** Command-line options that only `orchestrator` accepts. */
 const ORCHESTRATOR_OPTIONS = Object.freeze({
@@ -220,7 +287,7 @@ export async function orchestratorMain() {
     ) {
       await orchestrator.claim(number);
       const { state } = await orchestrator.ledger.load(number);
-      const tdd = state.tdd;
+      let tdd = state.tdd;
       if (!tdd) throw new Error("Prepare the claimed worktree before TDD handoffs");
       assertApplicationRunner(context.config.tdd?.runner);
       assertTddWriteScopes(context.config);
@@ -228,15 +295,53 @@ export async function orchestratorMain() {
       const branch = (await command("git", ["branch", "--show-current"])).stdout.trim();
       if (branch !== tdd.branch || (await command("git", ["status", "--porcelain"])).stdout.trim())
         throw new Error("A handoff requires a clean committed issue branch");
-      await command("git", ["merge-base", "--is-ancestor", tdd.head, head]);
-      const paths = (
-        await command("git", ["diff", "--no-renames", "--name-only", "-z", tdd.head, head])
-      ).stdout
-        .split("\0")
-        .filter(Boolean)
-        .map((filename) => ({
-          filename,
-        }));
+      if (
+        (
+          await command("git", ["merge-base", "--is-ancestor", tdd.head, head], {
+            allowFailure: true,
+          })
+        ).code !== 0
+      ) {
+        await assertUnpublishedRewrite({ context, tdd, head });
+        // The rewrite dropped the recorded head, so its evidence and accepted Red cannot carry over.
+        tdd = state.tdd = { ...tdd, head: tdd.baseline, redHead: null, evidence: [] };
+        delete tdd.testFiles;
+        delete tdd.acceptedRed;
+      }
+      const declaration =
+        task === ORCHESTRATOR_COMMANDS.VERIFY &&
+        tdd.owner === ROLES.TESTER &&
+        values[ORCHESTRATOR_OPTIONS.PHASE] === TDD_STAGES.GREEN &&
+        tdd.cycle >= MIN_BEHAVIOR_PRESERVING_CYCLE
+          ? await findDeclaration({ context, number, tdd })
+          : undefined;
+      const changedPaths =
+        task !== ORCHESTRATOR_COMMANDS.NEXT && (tdd.owner === ROLES.IMPLEMENTER || declaration)
+          ? await implementerChangedPaths({
+              root: process.cwd(),
+              git: command,
+              repo: context.repo,
+              token: context.api.token,
+              config: context.config,
+              resolveBase: async () =>
+                fetchRemoteTip({
+                  root: process.cwd(),
+                  git: command,
+                  repo: context.repo,
+                  defaultBranch: (await context.api.request(`repos/${context.repo}`))
+                    .default_branch,
+                  token: context.api.token,
+                }),
+              baseline: tdd.baseline,
+              redHead: tdd.head,
+              head,
+            })
+          : (
+              await command("git", ["diff", "--no-renames", "--name-only", "-z", tdd.head, head])
+            ).stdout
+              .split("\0")
+              .filter(Boolean);
+      const paths = changedPaths.map((filename) => ({ filename }));
       if (task === ORCHESTRATOR_COMMANDS.NEXT) {
         const prNumber = Number(values[CLI_OPTIONS.PR]);
         if (!/^[1-9]\d*$/.test(values[CLI_OPTIONS.PR] || "") || !Number.isSafeInteger(prNumber))
@@ -320,42 +425,57 @@ export async function orchestratorMain() {
             await context.project.move(item, context.config.statuses.inProgress);
           }
         }
-        state.tdd = createHandoff({
-          issue: number,
-          branch,
-          head,
-          baseline: head,
-          acceptanceDigest: state.triagedDigest,
-          cycle: tdd.cycle + 1,
-        });
+        // Used declarations and the Red IDs a declared Green must pass outlive the cycle.
+        state.tdd = {
+          ...createHandoff({
+            issue: number,
+            branch,
+            head,
+            baseline: head,
+            acceptanceDigest: state.triagedDigest,
+            cycle: tdd.cycle + 1,
+          }),
+          expectedFailures: tdd.expectedFailures,
+          acceptedRed: acceptedRedOf(tdd),
+          behaviorPreserving: tdd.behaviorPreserving,
+        };
         state.fixPR = prNumber;
       } else {
-        assertRoleChanges(paths, tdd.owner, context.config);
+        if (declaration)
+          // A declared cycle may touch tests, documentation, or implementation, never protected paths.
+          for (const file of paths)
+            try {
+              assertRoleChanges([file], ROLES.TESTER, context.config);
+            } catch {
+              assertRoleChanges([file], ROLES.IMPLEMENTER, context.config);
+            }
+        else assertRoleChanges(paths, tdd.owner, context.config);
         if (task === ORCHESTRATOR_COMMANDS.HANDOFF) {
           state.tdd = returnToTester({ ...tdd, head }, values[ORCHESTRATOR_OPTIONS.REASON]);
         } else {
-          const phase =
-            tdd.owner === ROLES.TESTER
+          const phase = declaration
+            ? TDD_STAGES.GREEN
+            : tdd.owner === ROLES.TESTER
               ? TDD_STAGES.RED
               : tdd.owner === ROLES.IMPLEMENTER
                 ? TDD_STAGES.GREEN
                 : null;
           if (!phase || values[ORCHESTRATOR_OPTIONS.PHASE] !== phase)
             throw new Error("Verification phase must match the current exclusive role owner");
-          if (phase === TDD_STAGES.RED && !values[ORCHESTRATOR_OPTIONS.EXPECTED])
-            throw new Error(
-              "Provide --expected with the JSON array of named assertion-failing acceptance test IDs",
-            );
-          const expectedFailures =
-            phase === TDD_STAGES.RED
-              ? JSON.parse(await readFile(values[ORCHESTRATOR_OPTIONS.EXPECTED], "utf8"))
-              : tdd.expectedFailures;
+          const expectedFile = phase === TDD_STAGES.RED && values[ORCHESTRATOR_OPTIONS.EXPECTED];
+          const expectedFailures = declaration
+            ? tdd.expectedFailures
+            : expectedFile
+              ? JSON.parse(await readFile(expectedFile, "utf8"))
+              : phase === TDD_STAGES.GREEN
+                ? tdd.expectedFailures
+                : undefined;
           const runner = context.config.tdd.runner;
           const testFiles = runner.command.includes(TEST_FILES_PLACEHOLDER)
             ? await selectTestFiles({
                 root: process.cwd(),
                 baseline: tdd.baseline,
-                redHead: phase === TDD_STAGES.RED ? head : tdd.redHead,
+                redHead: phase === TDD_STAGES.RED || declaration ? head : tdd.redHead,
                 config: context.config,
               })
             : undefined;
@@ -370,15 +490,17 @@ export async function orchestratorMain() {
             issue: number,
             acceptanceDigest: tdd.acceptanceDigest,
             head,
-            baseline: phase === TDD_STAGES.RED ? tdd.baseline : tdd.redHead,
+            baseline: phase === TDD_STAGES.RED || declaration ? tdd.baseline : tdd.redHead,
             phase,
             expectedFailures,
+            behaviorPreserving: Boolean(declaration),
             runner,
             testFiles,
           });
-          state.tdd =
-            phase === TDD_STAGES.RED
-              ? handoffToImplementer({ ...tdd, head, expectedFailures }, report, expectedFailures)
+          state.tdd = declaration
+            ? completeBehaviorPreserving({ ...tdd, head }, report, declaration)
+            : phase === TDD_STAGES.RED
+              ? handoffToImplementer({ ...tdd, head }, report, expectedFailures)
               : completeImplementation({ ...tdd, head }, report);
           if (phase === TDD_STAGES.GREEN && state.fixPR) {
             const { state: reviewState } = await orchestrator.ledger.load(state.fixPR);
