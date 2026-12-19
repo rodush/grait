@@ -309,8 +309,14 @@ export function validateEvidence(
     }
   } else if (phase !== TDD_STAGES.GREEN || report.failed.length)
     throw new Error("Green requires all executed tests to pass");
-  if (phase === TDD_STAGES.GREEN && expectedFailures?.some((id) => !report.passed.includes(id)))
-    throw new Error("Green must execute and pass every accepted test");
+  const missing =
+    phase === TDD_STAGES.GREEN
+      ? (expectedFailures || []).filter((id) => !report.passed.includes(id))
+      : [];
+  if (missing.length)
+    throw new Error(
+      `Green must execute and pass every accepted test; missing: ${missing.join(", ")}`,
+    );
   return digest(JSON.stringify(report));
 }
 
@@ -439,6 +445,7 @@ export function completeBehaviorPreserving(state, report, declaration) {
     acceptanceDigest: state.acceptanceDigest,
     head: state.head,
     baseline: state.baseline,
+    expectedFailures: state.expectedFailures,
     phase: TDD_STAGES.GREEN,
   });
   return {

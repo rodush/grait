@@ -9,6 +9,7 @@ Changes that affect you when you install or upgrade [`@rodush/grait`](https://ww
 - `grait orchestrator verify --phase red` no longer needs `--expected`. It records the assertion failures it observes and hands off; import, syntax, and other infrastructure errors and tests that do not fail are rejected with the cause. `--expected FILE` still works and must match the observed set. Ledgers with a recorded expected list keep working.
 - Tests that a merge from the default branch brings into the issue branch no longer block Green; a direct implementer edit to an accepted test still does.
 - A correction cycle (cycle 2 or later) that an operator declares with a ticket comment `behavior-preserving: <reason>` closes with `verify --phase green` alone; the ledger records the declaration.
+- A declared behavior-preserving cycle's Green must still execute and pass every test recorded as failing at Red; a renamed or dropped test is rejected with its ID. A tester-owned Red after a history rewrite of a branch the central repository does not have (or has without the old head) is accepted without editing the ledger and needs a fresh Red; a published branch still requires the old head as an ancestor. Nothing about publication is stored in the ledger.
   - Action: Upgrade managed files to receive the updated `grait-test` and `grait-implement` skills and TDD docs. No configuration change is needed.
 
 ## 0.16.1

@@ -250,6 +250,34 @@ async function fetchRepository({ root, git, repo, refspec, fetchOptions = [], to
 }
 
 /**
+ * Looks up a branch in the central repository; nothing is remembered between calls.
+ * @param {object} options - Checkout, Git runner, repository, branch name, and optional token.
+ * @returns {Promise<string|null>} Fetched tip SHA, or null when the central repository has no such branch.
+ */
+export async function fetchPublishedBranchTip({ root, git, repo, branch, token }) {
+  const env = {
+    ...withoutCredentials(),
+    GIT_TERMINAL_PROMPT: "0",
+    ...(token && { GH_TOKEN: token }),
+  };
+  const listing = await git(
+    "git",
+    [
+      ...NO_CREDENTIAL_HELPERS,
+      ...(token ? TOKEN_CREDENTIAL_HELPER : []),
+      "ls-remote",
+      "--heads",
+      repositoryCloneUrl(repo),
+      `refs/heads/${branch}`,
+    ],
+    { cwd: root, env },
+  );
+  if (!listing.stdout.trim()) return null;
+  await fetchRepository({ root, git, repo, refspec: `refs/heads/${branch}`, token });
+  return (await runGit(root, git)(["rev-parse", "FETCH_HEAD"])).stdout.trim();
+}
+
+/**
  * Fetches the remote default-branch tip.
  * @param {object} options - Checkout, Git runner, repository, branch, and optional token.
  * @returns {Promise<string>} Full SHA of the remote tip.

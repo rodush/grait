@@ -19,7 +19,12 @@ import {
   findBehaviorPreservingDeclarations,
   returnToTester,
 } from "./lib/tdd.mjs";
-import { fetchRemoteTip, gateCliFreshness, missingGreenMessage } from "./lib/freshness.mjs";
+import {
+  fetchPublishedBranchTip,
+  fetchRemoteTip,
+  gateCliFreshness,
+  missingGreenMessage,
+} from "./lib/freshness.mjs";
 import { readReplyRequest } from "./lib/thread-reply.mjs";
 import { implementerChangedPaths, reviewGit } from "./lib/review-recovery.mjs";
 import { assertApplicationRunner, selectTestFiles, verifyCommits } from "./lib/verification.mjs";
@@ -67,6 +72,45 @@ async function findDeclaration({ context, number, tdd }) {
       "A behavior-preserving declaration must come from a configured operator (humanOperators)",
     );
   return undefined;
+}
+
+/**
+ * Accepts a rewritten branch only while the tester owns it and the central repository has no
+ * branch of this name containing the recorded head.
+ * @param {object} options Local context, current handoff record, and local head.
+ * @returns {Promise<void>} Throws when the rewrite is not allowed.
+ */
+async function assertUnpublishedRewrite({ context, tdd, head }) {
+  if (tdd.owner !== ROLES.TESTER)
+    throw new Error(
+      `Recorded head ${tdd.head} is not an ancestor of ${head}; only a tester-owned Red may follow a branch rewrite`,
+    );
+  if (
+    (
+      await command("git", ["merge-base", "--is-ancestor", tdd.baseline, head], {
+        allowFailure: true,
+      })
+    ).code !== 0
+  )
+    throw new Error(`Recorded baseline ${tdd.baseline} is not an ancestor of ${head}`);
+  const published = await fetchPublishedBranchTip({
+    root: process.cwd(),
+    git: command,
+    repo: context.repo,
+    branch: tdd.branch,
+    token: context.api.token,
+  });
+  if (
+    published &&
+    (
+      await command("git", ["merge-base", "--is-ancestor", tdd.head, published], {
+        allowFailure: true,
+      })
+    ).code === 0
+  )
+    throw new Error(
+      `Branch ${tdd.branch} is published in ${context.repo} with the recorded head ${tdd.head}; a published branch cannot be rewritten`,
+    );
 }
 
 /** Command-line options that only `orchestrator` accepts. */
@@ -247,7 +291,7 @@ export async function orchestratorMain() {
     ) {
       await orchestrator.claim(number);
       const { state } = await orchestrator.ledger.load(number);
-      const tdd = state.tdd;
+      let tdd = state.tdd;
       if (!tdd) throw new Error("Prepare the claimed worktree before TDD handoffs");
       assertApplicationRunner(context.config.tdd?.runner);
       assertTddWriteScopes(context.config);
@@ -255,7 +299,18 @@ export async function orchestratorMain() {
       const branch = (await command("git", ["branch", "--show-current"])).stdout.trim();
       if (branch !== tdd.branch || (await command("git", ["status", "--porcelain"])).stdout.trim())
         throw new Error("A handoff requires a clean committed issue branch");
-      await command("git", ["merge-base", "--is-ancestor", tdd.head, head]);
+      if (
+        (
+          await command("git", ["merge-base", "--is-ancestor", tdd.head, head], {
+            allowFailure: true,
+          })
+        ).code !== 0
+      ) {
+        await assertUnpublishedRewrite({ context, tdd, head });
+        // The rewrite dropped the recorded head, so its evidence cannot carry over.
+        tdd = state.tdd = { ...tdd, head: tdd.baseline, redHead: null, evidence: [] };
+        delete tdd.testFiles;
+      }
       const changedPaths =
         task !== ORCHESTRATOR_COMMANDS.NEXT && tdd.owner === ROLES.IMPLEMENTER
           ? await implementerChangedPaths({
@@ -406,7 +461,7 @@ export async function orchestratorMain() {
             throw new Error("Verification phase must match the current exclusive role owner");
           const expectedFile = phase === TDD_STAGES.RED && values[ORCHESTRATOR_OPTIONS.EXPECTED];
           const expectedFailures = declaration
-            ? undefined
+            ? tdd.expectedFailures
             : expectedFile
               ? JSON.parse(await readFile(expectedFile, "utf8"))
               : phase === TDD_STAGES.GREEN
