@@ -65,7 +65,7 @@ test("a declared cycle verifies after merging a default-branch commit that touch
   const fixture = await startRed(t);
   await handBackAfterObservedRed(fixture);
   await mergeDefaultBranch(fixture, { "package.json": '{"name":"main"}\n' });
-  await closeDeclaredCycle(fixture);
+  await assert.doesNotReject(() => closeDeclaredCycle(fixture));
   assert.equal((await fixture.ledger()).tdd.phase, "review");
 });
 
@@ -80,14 +80,14 @@ test("a declared cycle still rejects a direct edit to package.json", async (t) =
 test("review recovery accepts the ledger of a Green handoff after a push", async (t) => {
   const fixture = await startRed(t);
   await reachGreen(fixture);
-  const recovery = await resumeReviewAfterPush(fixture);
-  assert.equal(recovery.action, "review");
+  const recovery = await resumeReviewAfterPush(fixture).catch((error) => ({ error }));
+  assert.equal(recovery.action, "review", recovery.error?.message);
 });
 
 test("review recovery accepts the ledger of a cycle closed by a declaration after a push", async (t) => {
   const fixture = await startRed(t);
   await handBackAfterObservedRed(fixture);
   await closeDeclaredCycle(fixture);
-  const recovery = await resumeReviewAfterPush(fixture);
-  assert.equal(recovery.action, "review");
+  const recovery = await resumeReviewAfterPush(fixture).catch((error) => ({ error }));
+  assert.equal(recovery.action, "review", recovery.error?.message);
 });
