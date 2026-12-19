@@ -12,20 +12,7 @@ import {
   readOnly,
 } from "./packaged-freshness.mjs";
 
-const WORKFLOW_CONFIG_FILE = "workflow.config.json";
 const TRACKED_FILE = "package.json";
-const BELOW_MINIMUM_VERSION = "5.1.9";
-const REGISTRY_FREE_HEADING = /^If npm does not have/m;
-const INDENTED_LINE = /^\s+\S/;
-const DOCUMENTED_BLOCK = /```sh\n((?:(?!```)[\s\S])*?)```/g;
-const DOCUMENTED_MARKERS = ["pack-package.mjs", "npm install --global"];
-const SCRIPT_TIMEOUT_MS = 20_000;
-const STUBBED_PROGRAMS = ["npm", "node"];
-const STUB_SOURCE = `#!/bin/sh
-step="$(basename "$0") $*"
-echo "$step" >> "$STUB_LOG"
-if [ -n "$STUB_FAIL_STEP" ]; then case "$step" in "$STUB_FAIL_STEP"*) exit 1 ;; esac; fi
-`;
 
 export const buildSteps = ["npm ci", "npm run bundle", "node scripts/pack-package.mjs"];
 export const installStep = "npm install";
@@ -43,35 +30,37 @@ export async function capturePrintedCommands(t) {
   const root = cloneSourceTarget(f);
   const { gate, warnings } = await loadPackagedGate(t, f, root, {
     revision: f.release,
-    runningVersion: BELOW_MINIMUM_VERSION,
+    runningVersion: "5.1.9",
   });
   const refusal = await gate(stateChanging[0]).then(
     () => assert.fail("the outdated CLI is refused"),
     (error) => error.message,
   );
   await gate(readOnly[0]);
-  runGitCommand(root, "add", "--", WORKFLOW_CONFIG_FILE);
+  runGitCommand(root, "add", "--", "workflow.config.json");
   runGitCommand(root, "commit", "--quiet", "-m", "Track the workflow configuration");
   return { checkout: root, sources: { refusal, warning: warnings.join("\n") } };
 }
 
 export const extractPrintedCommands = (text) => {
-  const heading = REGISTRY_FREE_HEADING.exec(text);
+  const heading = /^If npm does not have/m.exec(text);
   assert.ok(heading, "the text introduces the registry-free commands");
   return text
     .slice(heading.index)
     .split("\n")
     .slice(1)
-    .filter((line) => INDENTED_LINE.test(line))
+    .filter((line) => /^\s+\S/.test(line))
     .join("\n");
 };
 
 /** Reads the documented build-from-main block that installs a packed tarball. */
 export async function readDocumentedCommands() {
   const text = await readFile(new URL("../../docs/grait-development.md", import.meta.url), "utf8");
-  const block = [...text.matchAll(DOCUMENTED_BLOCK)]
+  const block = [...text.matchAll(/```sh\n((?:(?!```)[\s\S])*?)```/g)]
     .map(([, body]) => body)
-    .find((body) => DOCUMENTED_MARKERS.every((marker) => body.includes(marker)));
+    .find((body) =>
+      ["pack-package.mjs", "npm install --global"].every((marker) => body.includes(marker)),
+    );
   assert.ok(block, "the development guide documents the registry-free commands");
   return block;
 }
@@ -97,14 +86,21 @@ export async function runCommandsWithStubs(t, checkout, commands, failStep = "")
   const log = join(directory, "steps.log");
   await mkdir(bin);
   await writeFile(log, "");
-  for (const program of STUBBED_PROGRAMS) {
-    await writeFile(join(bin, program), STUB_SOURCE);
+  for (const program of ["npm", "node"]) {
+    await writeFile(
+      join(bin, program),
+      `#!/bin/sh
+step="$(basename "$0") $*"
+echo "$step" >> "$STUB_LOG"
+if [ -n "$STUB_FAIL_STEP" ]; then case "$step" in "$STUB_FAIL_STEP"*) exit 1 ;; esac; fi
+`,
+    );
     await chmod(join(bin, program), 0o755);
   }
   const result = spawnSync("sh", ["-c", commands], {
     cwd: checkout,
     encoding: "utf8",
-    timeout: SCRIPT_TIMEOUT_MS,
+    timeout: 20_000,
     env: {
       ...process.env,
       PATH: `${bin}${delimiter}${process.env.PATH}`,
