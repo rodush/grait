@@ -20,27 +20,21 @@ The verifier archives baseline and candidate commits into disposable directories
 
 ## Red and Green handoff
 
-Prepare the issue worktree using the orchestrator. The initial accepted head is the known baseline. The tester commits acceptance tests and writes the expected failing IDs to a JSON file outside the worktree, for example `/tmp/expected-tests.json`:
-
-```json
-["tests/acceptance.test.mjs::accepted behavior"]
-```
-
-From the assigned worktree, independently run:
+Prepare the issue worktree using the orchestrator. The initial accepted head is the known baseline. The tester commits acceptance tests. From the assigned worktree, independently run:
 
 ```sh
-grait orchestrator verify --issue 123 --phase red --expected /tmp/expected-tests.json
+grait orchestrator verify --issue 123 --phase red
 ```
 
-Red requires a passing/valid-empty baseline and exactly the named new assertion failures. Syntax/import errors, missing dependencies, unexpected regressions, and infrastructure errors never qualify. The verifier checks the tester-only diff, binds evidence to issue/digest/baseline/head, and transfers ownership to the implementer. It publishes hashes and source-free results in the writer-authenticated issue ledger.
+Red observes; it does not compare. It requires a passing/valid-empty baseline and at least one failing selected test, with every failure an assertion failure and a fixed set of test files. The verifier records the failing IDs it observes as the accepted failing set. Syntax/import errors, missing dependencies, other infrastructure errors, and tests that do not fail are rejected with a message naming the cause. A single failing test is enough. A tester who wants an explicit contract can still pass `--expected FILE`, a JSON array of failing IDs kept outside the worktree such as `["tests/acceptance.test.mjs::accepted behavior"]`; Red then fails when the observed set differs. The verifier checks the tester-only diff, binds evidence to issue/digest/baseline/head, and transfers ownership to the implementer. It publishes hashes and source-free results in the writer-authenticated issue ledger.
 
-The implementer verifies that accepted SHA and changes production only. It receives acceptance criteria, public interfaces, stable failing IDs, and explicitly public sanitized observations—never test code or raw fixture/stack output. After committing its implementation, the independent verifier runs:
+The implementer verifies that accepted SHA and changes production only. It runs the focused tests as often as needed and iterates until they pass; no declared list gates that loop. It receives acceptance criteria, public interfaces, stable failing IDs, and explicitly public sanitized observations—never test code or raw fixture/stack output. After committing its implementation, the independent verifier runs:
 
 ```sh
 grait orchestrator verify --issue 123 --phase green
 ```
 
-Green reproduces Red on the accepted Red commit and runs the same focused selection on the implementation commit. It must execute and pass all accepted test IDs with no infrastructure errors, and the diff must stay in implementer paths. The ledger records Green after validation succeeds. Push the exact commit and publish a normal ready-for-review PR after completing the accepted scope and documentation, then synchronize it with `grait orchestrator sync --pr N`. CI can start from the published PR. Review waits for the configured checks to pass on its current head. Drafts are only for explicitly user-requested work in progress or early feedback; use `grait orchestrator ready-pr --pr N` after finishing such a draft. A different head needs fresh evidence.
+Green reproduces Red on the accepted Red commit and runs the same focused selection on the implementation commit. It must execute and pass all accepted test IDs with no infrastructure errors, and the diff must stay in implementer paths; an implementer edit to an accepted test file fails. Tests inherited through a merge from the verified default branch (fetched from the repository's clone URL) do not count as implementer edits: each merge's test paths must match Git's clean replay, as in [resume-review](operations.md#resume-review-after-a-push), and only conflict-resolution edits count against the implementer scope. Ledgers recorded with an expected list keep working. The ledger records Green after validation succeeds. Push the exact commit and publish a normal ready-for-review PR after completing the accepted scope and documentation, then synchronize it with `grait orchestrator sync --pr N`. CI can start from the published PR. Review waits for the configured checks to pass on its current head. Drafts are only for explicitly user-requested work in progress or early feedback; use `grait orchestrator ready-pr --pr N` after finishing such a draft. A different head needs fresh evidence.
 
 ## Test corrections
 
@@ -49,6 +43,8 @@ An implementer with a contract-based test concern commits its allowed production
 ```sh
 grait orchestrator handoff --issue 123 --reason 'Acceptance criterion, expected behavior, observed behavior, and requested clarification'
 ```
+
+Fixture or test refactors that change no behavior need no Red. An operator (a `humanOperators` login) declares such a correction cycle by commenting on the ticket with a body starting `behavior-preserving: <reason>`. With a tester-owned correction cycle (cycle 2 or later) and that declaration, `grait orchestrator verify --issue 123 --phase green` runs every accepted test on the exact head and closes the cycle with Green only. The ledger records the operator, reason, comment, cycle, and head; the comment stays visible on the ticket. Each declaration closes one cycle. A declaration by anyone else is rejected, and an undeclared cycle still needs a Red. The declared cycle may change tests, documentation, or implementation paths within the configured scopes, never protected paths.
 
 The tester independently evaluates that reason. It may revise tests but never production. Unresolved disagreement returns to triage or a human. The next Red uses the known Green baseline and checks only the new owner's changes for scope. Never weaken an assertion to bypass a failure. TDD handoffs are bounded to ten cycles; review rounds retain their separate lifetime limit.
 

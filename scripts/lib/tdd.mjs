@@ -1,6 +1,14 @@
 import { matchesGlob } from "node:path";
 import { digest } from "./policy.mjs";
-import { ASSERTION_FAILURE_KIND, ROLES, TDD_ROLES, TDD_STAGES } from "./constants.mjs";
+import {
+  ASSERTION_FAILURE_KIND,
+  BEHAVIOR_PRESERVING_PATTERN,
+  MAX_REPORTED_INFRASTRUCTURE_ERRORS,
+  MIN_BEHAVIOR_PRESERVING_CYCLE,
+  ROLES,
+  TDD_ROLES,
+  TDD_STAGES,
+} from "./constants.mjs";
 import { issueBranch } from "./naming.mjs";
 
 /**
@@ -262,10 +270,13 @@ export function validateEvidence(
     report.head !== head ||
     report.baseline !== baseline ||
     report.phase !== phase ||
-    report.baselinePassed !== true ||
-    report.infrastructureErrors?.length
+    report.baselinePassed !== true
   )
     throw new Error("TDD evidence is stale or the baseline/infrastructure failed");
+  if (report.infrastructureErrors?.length)
+    throw new Error(
+      `${phase === TDD_STAGES.RED ? "Red" : "Green"} rejected for infrastructure errors (such as import or syntax errors), not assertion failures: ${report.infrastructureErrors.slice(0, MAX_REPORTED_INFRASTRUCTURE_ERRORS).join("; ")}`,
+    );
   if (
     !Array.isArray(report.failed) ||
     !Array.isArray(report.passed) ||
@@ -281,18 +292,21 @@ export function validateEvidence(
       `${phase === TDD_STAGES.GREEN ? "Green" : "Red"} evidence contains invalid or duplicate test identities`,
     );
   if (phase === TDD_STAGES.RED) {
-    if (
-      !Array.isArray(expectedFailures) ||
-      !expectedFailures.length ||
-      new Set(expectedFailures).size !== expectedFailures.length
-    )
-      throw new Error("Tester must name the expected failing acceptance tests");
-    const failures = report.failed.map((test) => test.id).sort();
-    if (
-      report.failed.some((test) => test.kind !== ASSERTION_FAILURE_KIND) ||
-      JSON.stringify(failures) !== JSON.stringify([...expectedFailures].sort())
-    )
-      throw new Error("Red requires exactly the expected assertion failures");
+    if (!report.failed.length)
+      throw new Error("Red rejected: no failing tests were observed; the tests must fail first");
+    if (report.failed.some((test) => test.kind !== ASSERTION_FAILURE_KIND))
+      throw new Error("Red rejected: every failure must be an assertion failure");
+    if (expectedFailures !== undefined) {
+      if (
+        !Array.isArray(expectedFailures) ||
+        !expectedFailures.length ||
+        new Set(expectedFailures).size !== expectedFailures.length
+      )
+        throw new Error("An explicit expected list must name the failing acceptance tests");
+      const failures = report.failed.map((test) => test.id).sort();
+      if (JSON.stringify(failures) !== JSON.stringify([...expectedFailures].sort()))
+        throw new Error("Red requires exactly the expected assertion failures");
+    }
   } else if (phase !== TDD_STAGES.GREEN || report.failed.length)
     throw new Error("Green requires all executed tests to pass");
   if (phase === TDD_STAGES.GREEN && expectedFailures?.some((id) => !report.passed.includes(id)))
@@ -304,7 +318,7 @@ export function validateEvidence(
  * Transfers issue worktree ownership from tester to implementer.
  * @param {object} state Current handoff record.
  * @param {object} report Verified Red evidence.
- * @param {string[]} expectedFailures Accepted failing test identities.
+ * @param {string[]} [expectedFailures] Optional explicit contract; the observed failures are recorded either way.
  * @returns {object} Implementer-owned handoff record.
  */
 export function handoffToImplementer(state, report, expectedFailures) {
@@ -322,6 +336,7 @@ export function handoffToImplementer(state, report, expectedFailures) {
     ...state,
     owner: ROLES.IMPLEMENTER,
     phase: TDD_STAGES.IMPLEMENTATION,
+    expectedFailures: report.failed.map((test) => test.id).sort(),
     redHead: state.head,
     ...(report.testFiles && { testFiles: report.testFiles }),
     evidence: [...state.evidence, evidence],
@@ -371,6 +386,69 @@ export function completeImplementation(state, report) {
     ...state,
     owner: null,
     phase: TDD_STAGES.REVIEW,
+    evidence: [...state.evidence, evidence],
+  };
+}
+
+/**
+ * Finds operator declarations that a tester-owned correction cycle changes no behavior.
+ * @param {object[]} comments Ticket comments.
+ * @param {string[]} operators Configured human operator logins.
+ * @returns {{declarations: object[], rejected: number}} Operator declarations, newest first, and the count of other authors' declarations.
+ */
+export function findBehaviorPreservingDeclarations(comments, operators) {
+  const declared = comments
+    .map((comment) => ({
+      comment,
+      reason: BEHAVIOR_PRESERVING_PATTERN.exec(comment.body || "")?.[1]?.trim(),
+    }))
+    .filter(({ reason }) => reason);
+  const isOperator = ({ comment }) =>
+    comment.user?.type !== "Bot" &&
+    operators.some((login) => login.toLowerCase() === comment.user?.login?.toLowerCase());
+  const declarations = declared
+    .filter(isOperator)
+    .map(({ comment, reason }) => ({
+      commentId: comment.id,
+      operator: comment.user.login,
+      reason,
+      url: comment.html_url,
+    }))
+    .reverse();
+  return { declarations, rejected: declared.length - declarations.length };
+}
+
+/**
+ * Closes a tester-owned correction cycle that an operator declared behavior-preserving.
+ * @param {object} state Tester-owned handoff record.
+ * @param {object} report Verified Green evidence on the exact head.
+ * @param {object} declaration Operator, reason, and comment identity of the declaration.
+ * @returns {object} Review-ready handoff record that carries the declaration.
+ */
+export function completeBehaviorPreserving(state, report, declaration) {
+  if (
+    state.owner !== ROLES.TESTER ||
+    state.phase !== TDD_STAGES.TESTS ||
+    state.cycle < MIN_BEHAVIOR_PRESERVING_CYCLE
+  )
+    throw new Error("Only a correction cycle can be declared behavior-preserving");
+  if (state.behaviorPreserving?.some((entry) => entry.commentId === declaration.commentId))
+    throw new Error("This behavior-preserving declaration already closed an earlier cycle");
+  const evidence = validateEvidence(report, {
+    issue: state.issue,
+    acceptanceDigest: state.acceptanceDigest,
+    head: state.head,
+    baseline: state.baseline,
+    phase: TDD_STAGES.GREEN,
+  });
+  return {
+    ...state,
+    owner: null,
+    phase: TDD_STAGES.REVIEW,
+    behaviorPreserving: [
+      ...(state.behaviorPreserving || []),
+      { ...declaration, cycle: state.cycle, head: state.head },
+    ],
     evidence: [...state.evidence, evidence],
   };
 }

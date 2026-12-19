@@ -254,7 +254,7 @@ async function fetchRepository({ root, git, repo, refspec, fetchOptions = [], to
  * @param {object} options - Checkout, Git runner, repository, branch, and optional token.
  * @returns {Promise<string>} Full SHA of the remote tip.
  */
-async function fetchRemoteTip({ root, git, repo, defaultBranch, token }) {
+export async function fetchRemoteTip({ root, git, repo, defaultBranch, token }) {
   await fetchRepository({ root, git, repo, refspec: defaultBranch, token });
   const sha = (await runGit(root, git)(["rev-parse", "FETCH_HEAD"])).stdout.trim();
   if (!FULL_SHA.test(sha)) throw new Error(`Cannot resolve the remote ${defaultBranch} of ${repo}`);

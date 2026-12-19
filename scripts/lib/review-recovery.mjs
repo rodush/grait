@@ -247,6 +247,7 @@ async function assertMergedTestProvenance({ git, run, merges, config, protectedT
 /**
  * Checks each first-parent step from the previous Green snapshot to the candidate.
  * @param {object} options Git runner, exact ancestry and trusted test scope.
+ * @param {boolean} [options.rejectAuthoredTests=true] Whether tests changed in non-merge commits are rejected here.
  * @returns {Promise<void>} Resolves when the candidate's test changes have trusted provenance.
  */
 async function assertReviewTestProvenance({
@@ -257,6 +258,7 @@ async function assertReviewTestProvenance({
   base,
   config,
   protectedTests,
+  rejectAuthoredTests = true,
 }) {
   const { stdout } = await run([
     "rev-list",
@@ -290,9 +292,9 @@ async function assertReviewTestProvenance({
       merges.push([commit, parent, upstream]);
       continue;
     }
-    const changedTest = (await reviewChangedPaths(run, parent, commit)).find((path) =>
-      isTestPath(path, config),
-    );
+    const changedTest =
+      rejectAuthoredTests &&
+      (await reviewChangedPaths(run, parent, commit)).find((path) => isTestPath(path, config));
     if (changedTest)
       throw new Error(
         `Acceptance tests changed in commit ${commit} at ${JSON.stringify(changedTest)}. Reconcile this candidate with a fresh tester handoff`,
@@ -306,6 +308,57 @@ async function assertReviewTestProvenance({
       config,
       protectedTests,
     });
+}
+
+/**
+ * Lists the paths an implementer changed since the accepted Red head. Merges from the trusted
+ * default branch contribute only their conflict-resolution edits, and their tests must match
+ * Git's clean replay, so inherited tests do not count as implementer edits.
+ * @param {object} options Checkout, Git runner, repository credentials, trusted config, and exact commits.
+ * @param {function(): Promise<string>} options.resolveBase Resolves the trusted default-branch tip.
+ * @returns {Promise<string[]>} Repository-relative paths the implementer authored.
+ */
+export async function implementerChangedPaths({
+  root,
+  git,
+  repo,
+  token,
+  config,
+  resolveBase,
+  baseline,
+  redHead,
+  head,
+}) {
+  const local = await reviewGit({ root, git, repo, token }, []);
+  if (!(await local(["rev-list", "--merges", `${redHead}..${head}`])).stdout.trim())
+    return reviewChangedPaths(local, redHead, head);
+  const base = await resolveBase();
+  const run = await reviewGit({ root, git, repo, token }, [base]);
+  const protectedTests = (await reviewChangedPaths(run, baseline, redHead)).filter((path) =>
+    isTestPath(path, config),
+  );
+  await assertReviewTestProvenance({
+    git,
+    run,
+    head,
+    previousHead: redHead,
+    base,
+    config,
+    protectedTests,
+    // The role-scope check reports authored test edits in the implementer's own commits.
+    rejectAuthoredTests: false,
+  });
+  const { stdout } = await run(["rev-list", "--first-parent", "--parents", `${redHead}..${head}`]);
+  const authored = new Set();
+  for (const [commit, parent, upstream] of stdout
+    .trim()
+    .split("\n")
+    .map((line) => line.split(" "))) {
+    const trusted = new Set(upstream ? await reviewChangedPaths(run, parent, upstream) : []);
+    for (const path of await reviewChangedPaths(run, parent, commit))
+      if (!trusted.has(path)) authored.add(path);
+  }
+  return [...authored];
 }
 
 /**
