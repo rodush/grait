@@ -23,6 +23,18 @@ import {
   assertMinimumRejected,
 } from "./helpers/packaged-freshness.mjs";
 import { runGitCommand, configureGitIdentity } from "./helpers/git.mjs";
+import {
+  buildSteps,
+  capturePrintedCommands,
+  createCleanCheckout,
+  dirtyChanges,
+  extractPrintedCommands,
+  readDocumentedCommands,
+  runCommandsWithStubs,
+  assertInstalledAfterBuild,
+  assertNotInstalled,
+  assertRanNoBuildOrInstall,
+} from "./helpers/registry-free-install.mjs";
 
 test("a packaged CLI built from the source default-branch tip passes for every command", async (t) => {
   const f = await createSourceRemote(t);
@@ -399,3 +411,38 @@ test("source scripts whose revision the default branch contains but that lack it
       commandName,
     );
 });
+
+const commandSources = {
+  "the printed refusal": async (t) => {
+    const { checkout, sources } = await capturePrintedCommands(t);
+    return { checkout, commands: extractPrintedCommands(sources.refusal) };
+  },
+  "the printed read-only warning": async (t) => {
+    const { checkout, sources } = await capturePrintedCommands(t);
+    return { checkout, commands: extractPrintedCommands(sources.warning) };
+  },
+  "the documented commands": async (t) => ({
+    checkout: await createCleanCheckout(t),
+    commands: await readDocumentedCommands(),
+  }),
+};
+
+for (const [sourceName, loadCommands] of Object.entries(commandSources)) {
+  test(`${sourceName} build and install from a clean checkout`, async (t) => {
+    const { checkout, commands } = await loadCommands(t);
+    assertInstalledAfterBuild(await runCommandsWithStubs(t, checkout, commands));
+  });
+
+  for (const [changeName, makeChange] of Object.entries(dirtyChanges))
+    test(`${sourceName} stop before building when the checkout has ${changeName}`, async (t) => {
+      const { checkout, commands } = await loadCommands(t);
+      await makeChange(checkout);
+      assertRanNoBuildOrInstall(await runCommandsWithStubs(t, checkout, commands));
+    });
+
+  for (const failedStep of buildSteps)
+    test(`${sourceName} do not install globally when "${failedStep}" fails`, async (t) => {
+      const { checkout, commands } = await loadCommands(t);
+      assertNotInstalled(await runCommandsWithStubs(t, checkout, commands, failedStep));
+    });
+}
