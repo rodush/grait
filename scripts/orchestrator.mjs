@@ -21,7 +21,7 @@ import {
   returnToTester,
 } from "./lib/tdd.mjs";
 import {
-  fetchPublishedBranchTip,
+  hasPublishedBranch,
   fetchRemoteTip,
   gateCliFreshness,
   missingGreenMessage,
@@ -53,11 +53,11 @@ import {
 
 /**
  * Finds the unused operator declaration that closes a tester-owned correction cycle.
- * @param {object} options Local context, issue number, the current handoff record, and whether `next` started the cycle.
+ * @param {object} options Local context, issue number, and the current handoff record.
  * @returns {Promise<object|undefined>} The declaration, or undefined when the ticket has none.
- * @throws {Error} If only non-operators declared, every declaration already closed a cycle, or a review fix cycle is open.
+ * @throws {Error} If only non-operators declared or every declaration already closed a cycle.
  */
-async function findDeclaration({ context, number, tdd, fixCycle }) {
+async function findDeclaration({ context, number, tdd }) {
   const comments = await context.api.list(`repos/${context.repo}/issues/${number}/comments`);
   const { declarations, rejected } = findBehaviorPreservingDeclarations(
     comments,
@@ -65,10 +65,6 @@ async function findDeclaration({ context, number, tdd, fixCycle }) {
   );
   const used = new Set((tdd.behaviorPreserving || []).map((entry) => entry.commentId));
   const available = declarations.find((declaration) => !used.has(declaration.commentId));
-  if (available && fixCycle)
-    throw new Error(
-      "A behavior-preserving declaration cannot close a fix cycle started by next; the findings need a Red",
-    );
   if (available) return available;
   if (declarations.length)
     throw new Error("Every operator declaration on the ticket already closed an earlier cycle");
@@ -81,7 +77,7 @@ async function findDeclaration({ context, number, tdd, fixCycle }) {
 
 /**
  * Accepts a rewritten branch only while the tester owns it and the central repository has no
- * branch of this name containing the recorded head.
+ * branch of this name.
  * @param {object} options Local context, current handoff record, and local head.
  * @returns {Promise<void>} Throws when the rewrite is not allowed.
  */
@@ -98,23 +94,18 @@ async function assertUnpublishedRewrite({ context, tdd, head }) {
     ).code !== 0
   )
     throw new Error(`Recorded baseline ${tdd.baseline} is not an ancestor of ${head}`);
-  const published = await fetchPublishedBranchTip({
-    root: process.cwd(),
-    git: command,
-    repo: context.repo,
-    branch: tdd.branch,
-    token: context.api.token,
-  });
+  // Any central branch of this name counts as published, whether or not it holds the old head.
   if (
-    published &&
-    (
-      await command("git", ["merge-base", "--is-ancestor", tdd.head, published], {
-        allowFailure: true,
-      })
-    ).code === 0
+    await hasPublishedBranch({
+      root: process.cwd(),
+      git: command,
+      repo: context.repo,
+      branch: tdd.branch,
+      token: context.api.token,
+    })
   )
     throw new Error(
-      `Branch ${tdd.branch} is published in ${context.repo} with the recorded head ${tdd.head}; a published branch cannot be rewritten`,
+      `Branch ${tdd.branch} is published in ${context.repo}; a published branch cannot be rewritten`,
     );
 }
 
@@ -312,16 +303,17 @@ export async function orchestratorMain() {
         ).code !== 0
       ) {
         await assertUnpublishedRewrite({ context, tdd, head });
-        // The rewrite dropped the recorded head, so its evidence cannot carry over.
+        // The rewrite dropped the recorded head, so its evidence and accepted Red cannot carry over.
         tdd = state.tdd = { ...tdd, head: tdd.baseline, redHead: null, evidence: [] };
         delete tdd.testFiles;
+        delete tdd.acceptedRed;
       }
       const declaration =
         task === ORCHESTRATOR_COMMANDS.VERIFY &&
         tdd.owner === ROLES.TESTER &&
         values[ORCHESTRATOR_OPTIONS.PHASE] === TDD_STAGES.GREEN &&
         tdd.cycle >= MIN_BEHAVIOR_PRESERVING_CYCLE
-          ? await findDeclaration({ context, number, tdd, fixCycle: Boolean(state.fixPR) })
+          ? await findDeclaration({ context, number, tdd })
           : undefined;
       const changedPaths =
         task !== ORCHESTRATOR_COMMANDS.NEXT && (tdd.owner === ROLES.IMPLEMENTER || declaration)

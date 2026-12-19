@@ -252,9 +252,9 @@ async function fetchRepository({ root, git, repo, refspec, fetchOptions = [], to
 /**
  * Looks up a branch in the central repository; nothing is remembered between calls.
  * @param {object} options - Checkout, Git runner, repository, branch name, and optional token.
- * @returns {Promise<string|null>} Fetched tip SHA, or null when the central repository has no such branch.
+ * @returns {Promise<boolean>} Whether the central repository has a branch of this name.
  */
-export async function fetchPublishedBranchTip({ root, git, repo, branch, token }) {
+export async function hasPublishedBranch({ root, git, repo, branch, token }) {
   const env = {
     ...withoutCredentials(),
     GIT_TERMINAL_PROMPT: "0",
@@ -272,9 +272,7 @@ export async function fetchPublishedBranchTip({ root, git, repo, branch, token }
     ],
     { cwd: root, env },
   );
-  if (!listing.stdout.trim()) return null;
-  await fetchRepository({ root, git, repo, refspec: `refs/heads/${branch}`, token });
-  return (await runGit(root, git)(["rev-parse", "FETCH_HEAD"])).stdout.trim();
+  return Boolean(listing.stdout.trim());
 }
 
 /**
