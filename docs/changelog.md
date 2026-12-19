@@ -2,12 +2,19 @@
 
 Changes that affect you when you install or upgrade [`@rodush/grait`](https://www.npmjs.com/package/@rodush/grait), and any action to take, newest version first. Versions published before this changelog was introduced are not listed.
 
+## 0.16.2
+
+[@rodush/grait 0.16.2 on npm](https://www.npmjs.com/package/@rodush/grait/v/0.16.2)
+
+- The commands printed by a stale-CLI refusal or warning to build and install `main` without a registry now stop before building when the checkout has uncommitted or untracked changes, and chain every step so a failure never reaches the global install.
+  - Action: Run the printed commands from a clean checkout of `main`.
+
 ## 0.16.1
 
 [@rodush/grait 0.16.1 on npm](https://www.npmjs.com/package/@rodush/grait/v/0.16.1)
 
-- The commands printed by a stale-CLI refusal or warning to build and install `main` without a registry now stop before building when the checkout has uncommitted or untracked changes, and chain every step so a failure never reaches the global install.
-  - Action: Run the printed commands from a clean checkout of `main`.
+- Generated Claude role definitions now list the role's own skill in `skills` frontmatter, so Claude preloads it into the role. Codex and Copilot definitions are unchanged.
+  - Action: Upgrade managed files to receive the updated `.claude/agents` definitions.
 
 ## 0.16.0
 
