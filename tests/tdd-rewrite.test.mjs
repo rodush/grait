@@ -1,10 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  acceptedName,
+  closeDeclaredCycle,
   handBackAfterImplementation,
+  handBackAfterObservedRed,
   rescopeBranch,
   rescopedName,
+  squashBranchFromDefault,
   startRed,
   succeeds,
 } from "./helpers/tdd-iteration.mjs";
@@ -53,13 +55,25 @@ test("a branch deleted from the central repository counts as unpublished again",
   assert.equal((await fixture.ledger()).tdd.owner, "implementer");
 });
 
-test("a central branch that does not contain the old head leaves the rewrite accepted", async (t) => {
+test("a central branch with the same name blocks the rewrite even without the old head", async (t) => {
   const fixture = await startRed(t);
   fixture.git("push", "--quiet", "origin", issueBranch);
   await handBackAfterImplementation(fixture);
+  const before = await fixture.ledger();
   await rescopeBranch(fixture);
-  await succeeds(fixture, "verify", "--phase", "red");
-  assert.equal((await fixture.ledger()).tdd.owner, "implementer");
+  await assert.rejects(
+    () => fixture.run("verify", "--phase", "red"),
+    (error) => /published/i.test(error.message) && error.message.includes(issueBranch),
+  );
+  assert.deepEqual((await fixture.ledger()).tdd, before.tdd);
+});
+
+test("a declaration cannot close a cycle after a rewrite dropped the accepted Red", async (t) => {
+  const fixture = await startRed(t);
+  await handBackAfterObservedRed(fixture);
+  await squashBranchFromDefault(fixture);
+  await assert.rejects(() => closeDeclaredCycle(fixture), /accepted Red record/);
+  assert.equal((await fixture.ledger()).tdd.owner, "tester");
 });
 
 test("Red evidence bound to a dropped head does not carry over to Green", async (t) => {

@@ -52,6 +52,15 @@ export async function rescopeBranch(fixture) {
 }
 
 const outcomeImplementation = { "outcome.mjs": "export const outcome = 2;\n" };
+
+/** Rewrites the issue branch from the default branch as one commit holding the accepted test and implementation. */
+export async function squashBranchFromDefault(fixture) {
+  fixture.git("reset", "--quiet", "--hard", "main");
+  await fixture.commit(
+    { [fixture.testFile]: outcomeTestSource(acceptedName, 2), ...outcomeImplementation },
+    "squashed acceptance test and implementation",
+  );
+}
 const requiredCheck = { name: "Delivery validation", appId: 7 };
 const declarationText = "behavior-preserving: a test refactor";
 const pullNumber = 7;

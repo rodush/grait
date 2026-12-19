@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { outcomeTestSource } from "./helpers/tdd-cli.mjs";
 import {
   acceptedName,
@@ -20,8 +22,18 @@ test("a declaration that closed a cycle cannot close a later cycle started by ne
   await handBackAfterObservedRed(fixture);
   await closeDeclaredCycle(fixture);
   await startCorrectionWithNext(fixture);
-  await assert.rejects(() => closeDeclaredCycle(fixture, "// Another layout.\n"), /declaration/i);
+  const source = await readFile(join(fixture.cwd, fixture.testFile), "utf8");
+  await fixture.commit({ [fixture.testFile]: `${source}// Another layout.\n` }, "refactor again");
+  await assert.rejects(() => fixture.run("verify", "--phase", "green"), /already closed/);
   assert.equal((await fixture.ledger()).tdd.owner, "tester");
+});
+
+test("a fresh declaration closes a cycle started by next", async (t) => {
+  const fixture = await startRed(t);
+  await reachGreen(fixture);
+  await startCorrectionWithNext(fixture);
+  await assert.doesNotReject(() => closeDeclaredCycle(fixture));
+  assert.equal((await fixture.ledger()).tdd.phase, "review");
 });
 
 test("a declared Green after next rejects a Red test that was renamed", async (t) => {
@@ -35,7 +47,12 @@ test("a declared Green after next rejects a Red test that was renamed", async (t
     "rename the tests",
   );
   fixture.declare("operator", "behavior-preserving: a test refactor");
-  await assert.rejects(() => fixture.run("verify", "--phase", "green"));
+  await assert.rejects(
+    () => fixture.run("verify", "--phase", "green"),
+    (error) =>
+      error.message.includes(fixture.testId(acceptedName)) &&
+      error.message.includes(fixture.testId(secondAcceptedName)),
+  );
   assert.equal((await fixture.ledger()).tdd.owner, "tester");
 });
 
