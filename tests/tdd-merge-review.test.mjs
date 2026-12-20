@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { outcomeTestSource } from "./helpers/tdd-cli.mjs";
 import {
   acceptedName,
+  assertSuggestedNextStartsCorrection,
   commitProductionCorrection,
-  failRequiredCheckAtHead,
   inheritedTestSource,
   mergeDefaultBranch,
   mergeDefaultBranchWithConflict,
@@ -16,7 +16,6 @@ import {
   startCorrectionWithNext,
   startRed,
   succeeds,
-  suggestedNextArgs,
   twoOutcomeTestsSource,
 } from "./helpers/tdd-iteration.mjs";
 
@@ -60,7 +59,7 @@ test("resume-review accepts a merge whose test-path conflict resolution keeps th
   assert.equal(tdd.cycle, 1);
 });
 
-test("a test brought in by the merge that fails refuses resume-review with the correction path", async (t) => {
+test("a test brought in by the merge that fails refuses resume-review with a runnable correction path", async (t) => {
   const fixture = await startRed(t);
   await reachGreen(fixture);
   const before = (await fixture.ledger()).tdd;
@@ -68,26 +67,8 @@ test("a test brought in by the merge that fails refuses resume-review with the c
   await mergeDefaultBranch(fixture, { [inheritedFile]: outcomeTestSource("inherited outcome", 1) });
   const refusal = await refusalOf(() => resumeReviewAtHead(fixture));
   assert.ok(refusal.includes(`${inheritedFile}::inherited outcome`), refusal);
-  assert.match(refusal, /grait orchestrator next\b/);
   assert.deepEqual((await fixture.ledger()).tdd, before, "No Green is recorded for the merge");
-});
-
-test("the correction path a failing merged-in test suggests starts a correction cycle on the merged head", async (t) => {
-  const fixture = await startRed(t);
-  await reachGreen(fixture);
-  const before = (await fixture.ledger()).tdd;
-  await mergeDefaultBranch(fixture, { [inheritedFile]: outcomeTestSource("inherited outcome", 1) });
-  const refusal = await refusalOf(() => resumeReviewAtHead(fixture));
-  // CI runs the full suite on the merged head, so its required check fails there too.
-  const merged = failRequiredCheckAtHead(fixture);
-  const suggested = suggestedNextArgs(refusal);
-  await succeeds(fixture, ...suggested);
-  const { tdd } = await fixture.ledger();
-  assert.equal(tdd.owner, "tester");
-  assert.equal(tdd.phase, "tests");
-  assert.equal(tdd.cycle, before.cycle + 1);
-  assert.equal(tdd.head, merged, "The cycle starts from the merged head");
-  assert.equal(tdd.evidence.length, before.evidence.length, "No Green is recorded on the merge");
+  await assertSuggestedNextStartsCorrection(fixture, refusal, before);
 });
 
 test("a production-only correction after a failed check on the merged head closes with Green and re-review", async (t) => {
@@ -120,17 +101,45 @@ test("a conflict resolution that adds a new PR-specific test path still needs a 
   assert.deepEqual((await fixture.ledger()).tdd, before);
 });
 
-test("a direct test commit after the merge still needs a tester Red", async (t) => {
+test("a direct edit to an existing test after the merge passes resume-review when every accepted test passes", async (t) => {
   const fixture = await startRed(t);
   await reachGreen(fixture);
   const before = (await fixture.ledger()).tdd;
   await mergeDefaultBranch(fixture, { "docs/main.md": "Main moved on.\n" });
-  await fixture.commit(
+  const head = await fixture.commit(
     { [fixture.testFile]: `${outcomeTestSource(acceptedName, 2)}// Edited after the merge.\n` },
     "edit the test",
   );
+  const recovery = await resumeReviewAtHead(fixture).catch((error) => ({ error }));
+  assert.equal(recovery.action, "review", recovery.error?.message);
+  assert.equal(recovery.head, head);
+  const { tdd } = await fixture.ledger();
+  assert.equal(tdd.head, head);
+  assert.equal(tdd.cycle, before.cycle, "No tester-first cycle starts");
+  assert.equal(tdd.redHead, before.redHead);
+});
+
+test("a pushed head that adds a new test ID still needs a tester Red", async (t) => {
+  const fixture = await startRed(t);
+  await reachGreen(fixture);
+  const before = (await fixture.ledger()).tdd;
+  await fixture.commit(
+    { [fixture.testFile]: twoOutcomeTestsSource(acceptedName, "added outcome", 2) },
+    "add a test",
+  );
   await assert.rejects(() => resumeReviewAtHead(fixture), /tester|\bRed\b/);
   assert.deepEqual((await fixture.ledger()).tdd, before);
+});
+
+test("a pushed edit that leaves an accepted test failing refuses resume-review with its ID and a runnable correction path", async (t) => {
+  const fixture = await startRed(t);
+  await reachGreen(fixture);
+  const before = (await fixture.ledger()).tdd;
+  await fixture.commit({ [fixture.testFile]: outcomeTestSource(acceptedName, 3) }, "edit test");
+  const refusal = await refusalOf(() => resumeReviewAtHead(fixture));
+  assert.ok(refusal.includes(fixture.testId(acceptedName)), refusal);
+  assert.deepEqual((await fixture.ledger()).tdd, before, "No Green is recorded");
+  await assertSuggestedNextStartsCorrection(fixture, refusal, before);
 });
 
 test("a merge from a branch other than the default branch keeps requiring a tester handoff", async (t) => {

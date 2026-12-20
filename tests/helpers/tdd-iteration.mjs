@@ -195,6 +195,22 @@ export async function resumeReviewAfterPush(fixture) {
   return resumeReviewAtHead(fixture);
 }
 
+/**
+ * Runs the `grait orchestrator next` command a resume-review refusal suggests, after the required
+ * check fails on the refused head, and asserts it starts a tester-owned correction cycle there.
+ */
+export async function assertSuggestedNextStartsCorrection(fixture, refusal, before) {
+  // CI runs the full suite on the refused head, so its required check fails there too.
+  const head = failRequiredCheckAtHead(fixture);
+  await succeeds(fixture, ...suggestedNextArgs(refusal));
+  const { tdd } = await fixture.ledger();
+  assert.equal(tdd.owner, "tester");
+  assert.equal(tdd.phase, "tests");
+  assert.equal(tdd.cycle, before.cycle + 1);
+  assert.equal(tdd.head, head, "The cycle starts from the refused head");
+  assert.equal(tdd.evidence.length, before.evidence.length, "No Green is recorded on that head");
+}
+
 /** Resolves with the refusal message of an operation that must be refused. */
 export function refusalOf(operation) {
   return operation().then(

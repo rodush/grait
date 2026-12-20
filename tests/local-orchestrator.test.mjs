@@ -1579,12 +1579,28 @@ test("review recovery blocks candidate merge rules that hide a protected-path co
   assert.deepEqual((await f.ledger(1)).tdd, f.previousTdd);
 });
 
-test("review recovery blocks a protected test edit that is reverted before the candidate", async (t) => {
-  const f = await createReviewRecoveryFixture(t, "transient-test-edit");
-  await assert.rejects(f.resume, /test|handoff/i);
-  assert.equal(f.verification.length, 0);
-  assert.deepEqual((await f.ledger(1)).tdd, f.previousTdd);
-});
+for (const [update, edit] of [
+  ["tests", "an edit to an existing accepted test"],
+  ["transient-test-edit", "a test edit that is reverted before the candidate"],
+])
+  test(`review recovery accepts ${edit} when every accepted test passes`, async (t) => {
+    const f = await createReviewRecoveryFixture(t, update);
+    const result = await f.resume().catch((error) => ({ error }));
+    assert.equal(result.action, "review", result.error?.message);
+    assert.equal(result.head, f.candidate);
+    assert.ok(
+      f.verification.some(
+        ({ phase, head, expectedFailures }) =>
+          phase === "green" &&
+          head === f.candidate &&
+          JSON.stringify(expectedFailures) === JSON.stringify(f.previousTdd.expectedFailures),
+      ),
+      "Green runs every Red ID on the candidate",
+    );
+    const state = await f.ledger(1);
+    assert.equal(state.tdd.head, f.candidate);
+    assert.equal(state.tdd.redHead, f.previousTdd.redHead);
+  });
 
 test("review recovery blocks a protected fixture edit after a clean merge", async (t) => {
   const f = await createReviewRecoveryFixture(t, "fixture-merge-later-edit");
@@ -1630,7 +1646,6 @@ test("review recovery runs accepted tests on an in-scope documentation follow-up
 
 test("review recovery blocks revised acceptance tests and unsafe candidate history or scope", async (t) => {
   for (const [update, explanation] of [
-    ["tests", /test|handoff/i],
     ["new-test", /test|handoff/i],
     ["fixture-merge-mode", /test|fixture|handoff/i],
     ["untrusted-merge", /trust|ancestr/i],
