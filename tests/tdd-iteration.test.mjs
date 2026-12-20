@@ -7,6 +7,8 @@ import {
   acceptedName,
   handBackAfterImplementation,
   handBackAfterObservedRed,
+  inheritedTestSource,
+  refusalOf,
   secondAcceptedName,
   twoOutcomeTestsSource,
   startRed,
@@ -94,7 +96,7 @@ test("a merge from the default branch that adds a test does not block Green", as
   await fixture.redWithExpected();
   await fixture.commit({ "outcome.mjs": "export const outcome = 2;\n" }, "implement");
   fixture.git("switch", "--quiet", "main");
-  await fixture.commit({ "tests/inherited.test.mjs": outcomeTestSource("inherited", 1) }, "main");
+  await fixture.commit({ "tests/inherited.test.mjs": inheritedTestSource("inherited") }, "main");
   fixture.git("push", "--quiet", "origin", "main");
   fixture.git("switch", "--quiet", "agent/issue-1");
   fixture.git("merge", "--quiet", "--no-edit", "main");
@@ -115,7 +117,7 @@ test("a direct edit to an accepted test after a default-branch merge still block
   await assert.rejects(() => fixture.run("verify", "--phase", "green"), /cannot change/);
 });
 
-const behaviorPreservingCycles = [
+const testCorrectionCycles = [
   [
     "a test refactor",
     2,
@@ -124,31 +126,30 @@ const behaviorPreservingCycles = [
   ["a fixture correction", 3, outcomeTestSource(acceptedName, 2)],
 ];
 
-for (const [reason, originalOutcome, corrected] of behaviorPreservingCycles)
-  test(`a cycle declared behavior-preserving by an operator closes with Green only: ${reason}`, async (t) => {
+for (const [reason, originalOutcome, corrected] of testCorrectionCycles)
+  test(`an operator behavior-preserving comment does not let a cycle that changes tests skip Red: ${reason}`, async (t) => {
     const fixture = await startRed(t, { expectedOutcome: originalOutcome });
     await handBackAfterImplementation(fixture);
     await fixture.commit({ [fixture.testFile]: corrected }, "correct the test");
     fixture.declare("operator", `behavior-preserving: ${reason}`);
-    await succeeds(fixture, "verify", "--phase", "green");
+    await assert.rejects(() => fixture.run("verify", "--phase", "green"), /\bRed\b/);
     const { tdd } = await fixture.ledger();
-    assert.equal(tdd.phase, "review");
-    assert.equal(tdd.owner, null);
-    assert.match(JSON.stringify(tdd), new RegExp(`operator.*${reason}|${reason}.*operator`));
+    assert.equal(tdd.owner, "tester");
+    assert.doesNotMatch(JSON.stringify(tdd), new RegExp(reason));
   });
 
-test("an undeclared cycle without a Red is rejected", async (t) => {
+test("a correction cycle that changes tests without a Red is rejected", async (t) => {
   const fixture = await startRed(t);
   await handBackAfterImplementation(fixture);
   await fixture.commit(
     { [fixture.testFile]: outcomeTestSource(acceptedName, 2) + "// Clearer layout.\n" },
     "refactor",
   );
-  await assert.rejects(() => fixture.run("verify", "--phase", "green"));
+  await assert.rejects(() => fixture.run("verify", "--phase", "green"), /\bRed\b/);
   assert.equal((await fixture.ledger()).tdd.owner, "tester");
 });
 
-test("a behavior-preserving declaration from a non-operator is rejected", async (t) => {
+test("a behavior-preserving comment from a non-operator is not consulted", async (t) => {
   const fixture = await startRed(t);
   await handBackAfterImplementation(fixture);
   await fixture.commit(
@@ -156,27 +157,24 @@ test("a behavior-preserving declaration from a non-operator is rejected", async 
     "refactor",
   );
   fixture.declare("outsider", "behavior-preserving: trust me");
-  await assert.rejects(() => fixture.run("verify", "--phase", "green"), /operator|declar/i);
+  const refusal = await refusalOf(() => fixture.run("verify", "--phase", "green"));
+  assert.match(refusal, /\bRed\b/);
+  assert.doesNotMatch(refusal, /operator|declar/i);
   assert.equal((await fixture.ledger()).tdd.owner, "tester");
 });
 
 const renamedOrDroppedTests = [
-  ["renamed", acceptedName, outcomeTestSource("renamed outcome", 2)],
-  ["dropped", secondAcceptedName, outcomeTestSource(acceptedName, 2)],
+  ["renamed", outcomeTestSource("renamed outcome", 2)],
+  ["dropped", outcomeTestSource(acceptedName, 2)],
 ];
 
-for (const [change, missingName, corrected] of renamedOrDroppedTests)
-  test(`Green on a declared cycle rejects a Red test that was ${change} and names its ID`, async (t) => {
+for (const [change, corrected] of renamedOrDroppedTests)
+  test(`a correction cycle in which a Red test was ${change} needs a Red`, async (t) => {
     const fixture = await startRed(t, {
       source: twoOutcomeTestsSource(acceptedName, secondAcceptedName, 2),
     });
     await handBackAfterObservedRed(fixture);
-    const corrections = { [fixture.testFile]: corrected };
-    await fixture.commit(corrections, "correct the test");
-    fixture.declare("operator", "behavior-preserving: a test refactor");
-    await assert.rejects(
-      () => fixture.run("verify", "--phase", "green"),
-      (error) => error.message.includes(fixture.testId(missingName)),
-    );
+    await fixture.commit({ [fixture.testFile]: corrected }, "correct the test");
+    await assert.rejects(() => fixture.run("verify", "--phase", "green"), /\bRed\b/);
     assert.equal((await fixture.ledger()).tdd.owner, "tester");
   });

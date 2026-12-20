@@ -62,15 +62,29 @@ export async function squashBranchFromDefault(fixture) {
   );
 }
 const requiredCheck = { name: "Delivery validation", appId: 7 };
-const declarationText = "behavior-preserving: a test refactor";
 const pullNumber = 7;
 let checkRunId = 1;
+let correctionNumber = 1;
 
 /** Runs the first cycle to an accepted Green that waits for review. */
 export async function reachGreen(fixture) {
   await fixture.run("verify", "--phase", "red");
   await fixture.commit(outcomeImplementation, "implement");
   await fixture.run("verify", "--phase", "green");
+}
+
+/** Records one completed run of the required check on an exact head. */
+function setRequiredCheck(f, head, conclusion) {
+  f.checkRuns.set(head, [
+    {
+      id: checkRunId++,
+      name: requiredCheck.name,
+      app: { id: requiredCheck.appId },
+      head_sha: head,
+      status: "completed",
+      conclusion,
+    },
+  ]);
 }
 
 /** Starts a correction cycle with `next` after a failed required check on the Green head. */
@@ -80,46 +94,105 @@ export async function startCorrectionWithNext(fixture) {
   f.config.ci = { requiredChecks: [requiredCheck] };
   f.item.status = f.config.statuses.review;
   f.pull.head.sha = head;
-  f.checkRuns.set(head, [
-    {
-      id: checkRunId++,
-      name: requiredCheck.name,
-      app: { id: requiredCheck.appId },
-      head_sha: head,
-      status: "completed",
-      conclusion: "failure",
-    },
-  ]);
+  setRequiredCheck(f, head, "failure");
   await fixture.run("next", "--pr", String(pullNumber), "--ci");
 }
 
-/** Commits a test refactor with a fresh comment and closes the tester-owned cycle with it. */
-export async function closeDeclaredCycle(fixture, refactor = "// Clearer layout.\n") {
+/** Commits a production-only correction that keeps the accepted outcome. */
+export function commitProductionCorrection(fixture) {
+  return fixture.commit(
+    { "outcome.mjs": `export const outcome = 2; // correction ${correctionNumber++}\n` },
+    "correct the implementation",
+  );
+}
+
+/** Commits a refactor of the accepted test file that keeps its tests and their behavior. */
+export async function refactorAcceptedTest(fixture, refactor = "// Clearer layout.\n") {
   const source = await readFile(join(fixture.cwd, fixture.testFile), "utf8");
-  await fixture.commit({ [fixture.testFile]: source + refactor }, "refactor the test");
-  fixture.declare("operator", declarationText);
-  await fixture.run("verify", "--phase", "green");
+  return fixture.commit({ [fixture.testFile]: source + refactor }, "refactor the test");
+}
+
+/** Source of a test the default branch adds that passes before and after the issue's change. */
+export function inheritedTestSource(name) {
+  return `import { strictEqual } from "node:assert";
+import test from "node:test";
+import { outcome } from "../outcome.mjs";
+test(${JSON.stringify(name)}, () => strictEqual(typeof outcome, "number"));
+`;
+}
+
+/** Commits the given files on a branch created from the default branch, then returns to the issue branch. */
+async function commitOnBranch(fixture, branchName, files, { publish = false } = {}) {
+  if (branchName === "main") fixture.git("switch", "--quiet", "main");
+  else fixture.git("switch", "--quiet", "-c", branchName, "main");
+  await fixture.commit(files, branchName);
+  if (publish) fixture.git("push", "--quiet", "origin", branchName);
+  fixture.git("switch", "--quiet", "agent/issue-1");
 }
 
 /** Merges a default-branch commit that adds the given files into the issue branch. */
 export async function mergeDefaultBranch(fixture, files, { resolveWith } = {}) {
-  fixture.git("switch", "--quiet", "main");
-  await fixture.commit(files, "main");
-  fixture.git("push", "--quiet", "origin", "main");
-  fixture.git("switch", "--quiet", "agent/issue-1");
+  await commitOnBranch(fixture, "main", files, { publish: true });
   if (!resolveWith) return fixture.git("merge", "--quiet", "--no-edit", "main");
   fixture.git("merge", "--quiet", "--no-commit", "--no-ff", "main");
   await fixture.commit(resolveWith, "merge main");
 }
 
+/** Merges a default-branch commit that conflicts with the issue branch and commits the resolution. */
+export async function mergeDefaultBranchWithConflict(fixture, files, resolution) {
+  await commitOnBranch(fixture, "main", files, { publish: true });
+  assert.throws(
+    () => fixture.git("merge", "--quiet", "--no-edit", "main"),
+    "The default-branch merge must conflict",
+  );
+  return fixture.commit(resolution, "merge main and resolve the conflict");
+}
+
+/** Merges a commit from a branch other than the default branch into the issue branch. */
+export async function mergeSideBranch(fixture, files) {
+  await commitOnBranch(fixture, "side", files);
+  return fixture.git("merge", "--quiet", "--no-edit", "side");
+}
+
+/** Resumes review for the PR at the current local head, with the required check passing there. */
+export function resumeReviewAtHead(fixture) {
+  const { f } = fixture;
+  const head = fixture.git("rev-parse", "HEAD");
+  f.item.status = f.config.statuses.review;
+  f.pull.head.sha = head;
+  f.pull.base.sha = fixture.git("rev-parse", "main");
+  if (f.config.ci) setRequiredCheck(f, head, "success");
+  return f.newOrchestrator().resumeReview(pullNumber);
+}
+
 /** Pushes a descendant of the Green head and resumes review for the PR at that head. */
 export async function resumeReviewAfterPush(fixture) {
-  const { f } = fixture;
   fixture.git("push", "--quiet", "origin", "agent/issue-1");
   await fixture.commit({ "outcome.mjs": "export const outcome = 2; // pushed later\n" }, "push");
-  const base = fixture.git("rev-parse", "main");
-  f.item.status = f.config.statuses.review;
-  f.pull.head.sha = fixture.git("rev-parse", "HEAD");
-  f.pull.base.sha = base;
-  return f.newOrchestrator().resumeReview(pullNumber);
+  return resumeReviewAtHead(fixture);
+}
+
+/** Resolves with the refusal message of an operation that must be refused. */
+export function refusalOf(operation) {
+  return operation().then(
+    () => assert.fail("The operation must be refused"),
+    (error) => error.message,
+  );
+}
+
+/** Adds the declaration record an earlier GRAIT release wrote to the issue ledger. */
+export async function recordLegacyDeclaration(fixture) {
+  const ledger = fixture.f.newOrchestrator().ledger;
+  const { state } = await ledger.load(1);
+  state.tdd.behaviorPreserving = [
+    {
+      commentId: 900,
+      operator: "operator",
+      reason: "a test refactor",
+      url: "https://github.com/example/repo/issues/1#issuecomment-900",
+      cycle: 2,
+      head: state.tdd.head,
+    },
+  ];
+  await ledger.save(1);
 }

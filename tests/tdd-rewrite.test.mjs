@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  closeDeclaredCycle,
   handBackAfterImplementation,
   handBackAfterObservedRed,
   rescopeBranch,
@@ -68,11 +67,11 @@ test("a central branch with the same name blocks the rewrite even without the ol
   assert.deepEqual((await fixture.ledger()).tdd, before.tdd);
 });
 
-test("a declaration cannot close a cycle after a rewrite dropped the accepted Red", async (t) => {
+test("Green cannot close a cycle after a rewrite dropped the accepted Red", async (t) => {
   const fixture = await startRed(t);
   await handBackAfterObservedRed(fixture);
   await squashBranchFromDefault(fixture);
-  await assert.rejects(() => closeDeclaredCycle(fixture), /accepted Red record/);
+  await assert.rejects(() => fixture.run("verify", "--phase", "green"), /\bRed\b/);
   assert.equal((await fixture.ledger()).tdd.owner, "tester");
 });
 
