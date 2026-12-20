@@ -11,6 +11,12 @@ Changes that affect you when you install or upgrade [`@rodush/grait`](https://ww
 - After a merge from the default branch, the merged head needs only Green, CI, and re-review, with no new Red. Resolving a test-path conflict, including by keeping one side, is part of the merge, and edits inside the merge or after it count like other edits to existing tests. Green and `resume-review` also run the tests the merge brought in; a failing one refuses `resume-review`, names the test ID, and prints a runnable `grait orchestrator next --issue N --pr N --ci`, which starts a correction cycle on that head without Green recorded there and keeps the earlier evidence. A new PR-specific test path still needs a fresh tester handoff. `next --ci` releases an unused review reservation on the failed head.
   - Action: None. A `behavior-preserving:` comment is no longer needed. Upgrade managed files to receive the updated `grait-orchestrator` skill and TDD docs.
 
+## 0.17.1
+
+[@rodush/grait 0.17.1 on npm](https://www.npmjs.com/package/@rodush/grait/v/0.17.1)
+
+- Adding or removing a blocker closed as completed no longer invalidates a story's triage, so `claim`, `resume-review`, and later stages proceed; a new or reopened incomplete blocker still stops the story. No action is needed.
+
 ## 0.17.0
 
 [@rodush/grait 0.17.0 on npm](https://www.npmjs.com/package/@rodush/grait/v/0.17.0)

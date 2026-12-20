@@ -1071,14 +1071,14 @@ export class LocalOrchestrator {
       guidance = "; reconcile the changed scope through review and triage before continuing";
     if (state.triagedDigest !== issueDigest(issue) || state.triage?.ready !== true)
       throw new Error(`Fresh accepted triage is required before claiming${guidance}`);
-    const blockers = await this.blockers(this.repo, number);
-    if (
-      blockerKey(blockers.map((blocker) => this.reference(blocker))) !==
-      blockerKey(state.triage.blockers)
-    )
+    // Completed blockers block nothing, so only incomplete ones count as a dependency change.
+    const recorded = new Set(state.triage.blockers.map((reference) => reference.toLowerCase()));
+    const incomplete = (await this.blockers(this.repo, number))
+      .filter((blocker) => !dependencyComplete(blocker))
+      .map((blocker) => this.reference(blocker).toLowerCase());
+    if (incomplete.some((reference) => !recorded.has(reference)))
       throw new Error(`Blocking dependencies changed; triage again${guidance}`);
-    if (!blockers.every(dependencyComplete))
-      throw new Error("Blocking dependencies must be completed successfully");
+    if (incomplete.length) throw new Error("Blocking dependencies must be completed successfully");
   }
 
   /**

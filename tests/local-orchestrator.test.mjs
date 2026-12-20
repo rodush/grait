@@ -58,7 +58,7 @@ test("local readiness cannot invent native blockers or accept unanswered questio
   }
 });
 
-test("local claiming rejects stale scope and native blocker-set changes", async () => {
+test("local claiming rejects stale scope and an added incomplete native blocker", async () => {
   const f = createOrchestratorFixture();
   await f.orchestrator.ready(1, f.assessment());
   f.issue.body = "Changed acceptance criteria";
@@ -66,14 +66,7 @@ test("local claiming rejects stale scope and native blocker-set changes", async 
   assert.equal(f.item.status, f.config.statuses.ready);
   const g = createOrchestratorFixture();
   await g.orchestrator.ready(1, g.assessment());
-  g.blockers.set(1, [
-    {
-      number: 2,
-      repository_url: "https://api.github.com/repos/acme/service",
-      state: "closed",
-      state_reason: "completed",
-    },
-  ]);
+  openNativeDependency(g);
   await assert.rejects(() => g.orchestrator.claim(1));
   assert.equal(g.item.status, g.config.statuses.ready);
 });

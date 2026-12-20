@@ -62,7 +62,7 @@ grait orchestrator worktree --issue 123
 
 The orchestrator counts In Progress stories and Review reservations before each new claim. It can claim eligible Ready work when fewer than five story slots are occupied and can dispatch it when a worker is available. A current-head approval with no effective request for changes frees the story slot, even while inline threads are still open. Pending, rejected, and unverifiable Review stories each occupy one slot. See the [workflow rules](workflow.md#claiming-and-delivery) for how reviews count. Existing claims and Review fixes remain resumable.
 
-The command reserves In Progress before work. Repeated accepted claims return the same issue branch. The command checks current scope, dependencies, and the combined five-story cap. Inaccessible active items count against capacity. Budget one `maxConcurrentWorkers` slot for each active reviewer, with one active reviewer per story. The worktree command prints the assigned absolute path and head. Give that path, acceptance digest, committed SHA, scope, and next owner to each specialist.
+The command reserves In Progress before work. Repeated accepted claims return the same issue branch. The command checks current scope, dependencies, and the combined five-story cap. Blockers closed as completed block nothing, so adding or removing one after triage is not a dependency change; a new or reopened incomplete blocker still stops the story. Inaccessible active items count against capacity. Budget one `maxConcurrentWorkers` slot for each active reviewer, with one active reviewer per story. The worktree command prints the assigned absolute path and head. Give that path, acceptance digest, committed SHA, scope, and next owner to each specialist.
 
 ## Tester-first implementation and publishing
 
@@ -237,7 +237,7 @@ For a test correction use the explicit [handoff](tdd.md#test-corrections). For i
 
 ### Recover an In Progress claim after a scope change
 
-If a claimed issue's title, body, or native blocking dependencies change while it is In Progress, stop the previous worker in its harness and confirm it has relinquished the worktree. Preserve its changes as commits and leave the worktree clean. A remaining worker reservation or unresolved operation needs reconciliation before recovery.
+If a claimed issue's title, body, or incomplete native blocking dependencies change while it is In Progress (completed blockers do not count), stop the previous worker in its harness and confirm it has relinquished the worktree. Preserve its changes as commits and leave the worktree clean. A remaining worker reservation or unresolved operation needs reconciliation before recovery.
 
 Prepare fresh [triage JSON](#triage-and-claim) with the current issue digest, the current native blocker references, and `ready: true`. Complete the updated checklist, resolve open questions, and wait for every blocking dependency to complete. If the claim has a PR, it must still be an open draft on the issue branch with `Closes #123` for this example. Resolve issue and PR pauses before continuing.
 

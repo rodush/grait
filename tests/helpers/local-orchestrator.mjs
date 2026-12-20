@@ -29,6 +29,8 @@ export const repo = "acme/service";
 
 export const head = "a".repeat(40);
 
+export const nativeBlockerNumber = 2;
+
 /** Answers default-branch lookups with one matching revision and delegates other Git reads. */
 async function currentDefaultBranchGit(program, args, options) {
   if (args.includes("fetch")) return { stdout: "", stderr: "", code: 0 };
@@ -312,12 +314,32 @@ export function createOrchestratorFixture({
 
 export function openNativeDependency(f) {
   const dependency = {
-    number: 2,
-    repository_url: "https://api.github.com/repos/acme/service",
+    number: nativeBlockerNumber,
+    repository_url: `https://api.github.com/repos/${repo}`,
     state: "open",
   };
   f.blockers.set(1, [dependency]);
   return dependency;
+}
+
+/** Builds a native blocker closed as completed. */
+export function completedBlocker() {
+  return {
+    number: nativeBlockerNumber,
+    repository_url: `https://api.github.com/repos/${repo}`,
+    state: "closed",
+    state_reason: "completed",
+  };
+}
+
+/** Settles an operation so an unexpected refusal fails as an assertion, not an error. */
+export async function proceeds(operation) {
+  const outcome = await operation().then(
+    (value) => ({ value }),
+    (error) => ({ refusal: error.message }),
+  );
+  assert.equal(outcome.refusal, undefined);
+  return outcome.value;
 }
 
 export function readableIssueComments(f) {
