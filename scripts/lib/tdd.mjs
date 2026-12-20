@@ -2,9 +2,8 @@ import { matchesGlob } from "node:path";
 import { digest } from "./policy.mjs";
 import {
   ASSERTION_FAILURE_KIND,
-  BEHAVIOR_PRESERVING_PATTERN,
   MAX_REPORTED_INFRASTRUCTURE_ERRORS,
-  MIN_BEHAVIOR_PRESERVING_CYCLE,
+  MIN_CORRECTION_CYCLE,
   ROLES,
   TDD_ROLES,
   TDD_STAGES,
@@ -216,6 +215,26 @@ export function assertRoleChanges(files, role, config) {
 }
 
 /**
+ * Checks the paths an implementer authored. Edits to existing test files stay within the tester's
+ * write scope and are decided by the accepted tests at the candidate, not by who made them.
+ * @param {string[]} paths Repository-relative paths the implementer authored.
+ * @param {object} config Workflow configuration.
+ * @returns {string[]} The authored test paths.
+ * @throws {Error} If a path is protected or outside both roles' write scopes.
+ */
+export function assertAuthoredChanges(paths, config) {
+  const files = (selected) => selected.map((filename) => ({ filename }));
+  const tests = paths.filter((path) => isTestPath(path, config));
+  assertRoleChanges(
+    files(paths.filter((path) => !tests.includes(path))),
+    ROLES.IMPLEMENTER,
+    config,
+  );
+  assertRoleChanges(files(tests), ROLES.TESTER, config);
+  return tests;
+}
+
+/**
  * Records the next role and accepted commit for a TDD handoff.
  * @param {object} options Handoff identity and acceptance data.
  * @param {number} options.issue Issue number.
@@ -308,7 +327,9 @@ export function validateEvidence(
         throw new Error("Red requires exactly the expected assertion failures");
     }
   } else if (phase !== TDD_STAGES.GREEN || report.failed.length)
-    throw new Error("Green requires all executed tests to pass");
+    throw new Error(
+      `Green requires all executed tests to pass; failed: ${report.failed.map((test) => test.id).join(", ")}`,
+    );
   const missing =
     phase === TDD_STAGES.GREEN
       ? (expectedFailures || []).filter((id) => !report.passed.includes(id))
@@ -321,7 +342,7 @@ export function validateEvidence(
 }
 
 /**
- * Captures the latest accepted Red a correction cycle must restore if a declaration closes it.
+ * Captures the latest accepted Red that a test-free correction cycle restores when Green closes it.
  * @param {object} state Handoff record that is leaving Review or the implementer's ownership.
  * @returns {object|undefined} Baseline, Red head, and focused test selection, when a Red exists.
  */
@@ -389,6 +410,28 @@ export function returnToTester(state, reason) {
 }
 
 /**
+ * Hands a tester-owned correction cycle that added no test IDs to the implementer under the
+ * accepted Red, so the fix needs no new Red.
+ * @param {object} state Tester-owned correction-cycle handoff record.
+ * @param {string} reason Explanation of the production fix the implementer should make.
+ * @returns {object} Implementer-owned handoff record bound to the accepted Red.
+ */
+export function handOffCorrection(state, reason) {
+  if (state.owner !== ROLES.TESTER || state.phase !== TDD_STAGES.TESTS || !reason?.trim())
+    throw new Error("A tester correction handoff needs a tester-owned cycle and a reason");
+  const { acceptedRed, ...rest } = state;
+  if (!acceptedRed || !state.expectedFailures?.length)
+    throw new Error("A correction cycle without an accepted earlier Red needs a Red");
+  return {
+    ...rest,
+    ...acceptedRed,
+    owner: ROLES.IMPLEMENTER,
+    phase: TDD_STAGES.IMPLEMENTATION,
+    reason,
+  };
+}
+
+/**
  * Records a completed implementation and its accepted head.
  * @param {object} state Current implementer-owned handoff record.
  * @param {object} report Verified Green evidence.
@@ -414,70 +457,34 @@ export function completeImplementation(state, report) {
 }
 
 /**
- * Finds operator declarations that a tester-owned correction cycle changes no behavior.
- * @param {object[]} comments Ticket comments.
- * @param {string[]} operators Configured human operator logins.
- * @returns {{declarations: object[], rejected: number}} Operator declarations, newest first, and the count of other authors' declarations.
- */
-export function findBehaviorPreservingDeclarations(comments, operators) {
-  const declared = comments
-    .map((comment) => ({
-      comment,
-      reason: BEHAVIOR_PRESERVING_PATTERN.exec(comment.body || "")?.[1]?.trim(),
-    }))
-    .filter(({ reason }) => reason);
-  const isOperator = ({ comment }) =>
-    comment.user?.type !== "Bot" &&
-    operators.some((login) => login.toLowerCase() === comment.user?.login?.toLowerCase());
-  const declarations = declared
-    .filter(isOperator)
-    .map(({ comment, reason }) => ({
-      commentId: comment.id,
-      operator: comment.user.login,
-      reason,
-      url: comment.html_url,
-    }))
-    .reverse();
-  return { declarations, rejected: declared.length - declarations.length };
-}
-
-/**
- * Closes a tester-owned correction cycle that an operator declared behavior-preserving.
+ * Closes a tester-owned correction cycle that changed no tests since the last Green.
  * @param {object} state Tester-owned handoff record.
- * @param {object} report Verified Green evidence on the exact head.
- * @param {object} declaration Operator, reason, and comment identity of the declaration.
- * @returns {object} Review-ready handoff record that carries the declaration.
+ * @param {object} report Verified Green evidence on the exact head against the accepted Red head.
+ * @returns {object} Review-ready handoff record that carries the accepted Red forward.
  */
-export function completeBehaviorPreserving(state, report, declaration) {
+export function completeTestFreeCorrection(state, report) {
   if (
     state.owner !== ROLES.TESTER ||
     state.phase !== TDD_STAGES.TESTS ||
-    state.cycle < MIN_BEHAVIOR_PRESERVING_CYCLE
+    state.cycle < MIN_CORRECTION_CYCLE
   )
-    throw new Error("Only a correction cycle can be declared behavior-preserving");
-  if (state.behaviorPreserving?.some((entry) => entry.commentId === declaration.commentId))
-    throw new Error("This behavior-preserving declaration already closed an earlier cycle");
-  if (!state.expectedFailures?.length)
-    throw new Error("A declared Green needs the accepted Red test IDs to re-run");
+    throw new Error("Only a correction cycle can close with Green alone; verify a Red first");
+  const { acceptedRed, ...rest } = state;
+  if (!acceptedRed || !state.expectedFailures?.length)
+    throw new Error("A correction cycle without an accepted earlier Red needs a Red");
   const evidence = validateEvidence(report, {
     issue: state.issue,
     acceptanceDigest: state.acceptanceDigest,
     head: state.head,
-    baseline: state.baseline,
+    baseline: acceptedRed.redHead,
     expectedFailures: state.expectedFailures,
     phase: TDD_STAGES.GREEN,
   });
-  if (!state.acceptedRed) throw new Error("A declared Green needs the earlier accepted Red record");
-  const { acceptedRed, ...rest } = state;
   return {
     ...rest,
     ...acceptedRed,
     owner: null,
     phase: TDD_STAGES.REVIEW,
-    behaviorPreserving: [
-      ...(state.behaviorPreserving || []),
-      { ...declaration, cycle: state.cycle, head: state.head },
-    ],
     evidence: [...state.evidence, evidence],
   };
 }

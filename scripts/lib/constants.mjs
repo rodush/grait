@@ -356,11 +356,8 @@ export const ASSERTION_FAILURE_KIND = "assertion";
 /** Infrastructure errors quoted in a rejection message. */
 export const MAX_REPORTED_INFRASTRUCTURE_ERRORS = 5;
 
-/** Ticket comment marker with which an operator declares a correction cycle behavior-preserving. */
-export const BEHAVIOR_PRESERVING_PATTERN = /^\s*behavior-preserving:[ \t]*(\S[^\n]*)/i;
-
-/** First TDD cycle that is a correction and may be declared behavior-preserving. */
-export const MIN_BEHAVIOR_PRESERVING_CYCLE = 2;
+/** First TDD cycle that is a correction and may close with Green alone when it changes no tests. */
+export const MIN_CORRECTION_CYCLE = 2;
 
 /** Test runner argument that the focused test file selection replaces. */
 export const TEST_FILES_PLACEHOLDER = "{testFiles}";
