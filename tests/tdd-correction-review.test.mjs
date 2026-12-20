@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { outcomeTestSource } from "./helpers/tdd-cli.mjs";
 import {
   acceptedName,
   commitProductionCorrection,
@@ -61,12 +62,50 @@ test("a test-free correction whose change fails a Red test is rejected and names
   assert.equal((await fixture.ledger()).tdd.phase, "tests");
 });
 
-test("a correction cycle started by next that changes a test needs a Red", async (t) => {
+test("a correction cycle started by next that edits an existing test closes with Green alone", async (t) => {
   const fixture = await startRed(t);
   await reachGreen(fixture);
   await startCorrectionWithNext(fixture);
-  await refactorAcceptedTest(fixture);
+  const head = await refactorAcceptedTest(fixture);
+  await succeeds(fixture, "verify", "--phase", "green");
+  const { tdd } = await fixture.ledger();
+  assert.equal(tdd.phase, "review");
+  assert.equal(tdd.head, head);
+  assert.equal(tdd.cycle, 2);
+});
+
+test("a correction cycle started by next that edits a test and restores it closes with Green alone", async (t) => {
+  const fixture = await startRed(t);
+  await reachGreen(fixture);
+  await startCorrectionWithNext(fixture);
+  await fixture.commit(
+    { [fixture.testFile]: twoOutcomeTestsSource(acceptedName, "added outcome", 2) },
+    "add a test",
+  );
+  await fixture.commit({ [fixture.testFile]: outcomeTestSource(acceptedName, 2) }, "restore");
+  await succeeds(fixture, "verify", "--phase", "green");
+  assert.equal((await fixture.ledger()).tdd.phase, "review");
+});
+
+test("a correction cycle started by next that adds a new test ID needs a Red", async (t) => {
+  const fixture = await startRed(t);
+  await reachGreen(fixture);
+  await startCorrectionWithNext(fixture);
+  await fixture.commit(
+    { [fixture.testFile]: twoOutcomeTestsSource(acceptedName, "added outcome", 2) },
+    "add a test",
+  );
   await assert.rejects(() => fixture.run("verify", "--phase", "green"), /\bRed\b/);
+  assert.equal((await fixture.ledger()).tdd.owner, "tester");
+});
+
+test("a correction cycle started by next that edits tests closes Green only when every Red ID passes", async (t) => {
+  const fixture = await startRed(t);
+  await reachGreen(fixture);
+  await startCorrectionWithNext(fixture);
+  await fixture.commit({ [fixture.testFile]: outcomeTestSource(acceptedName, 3) }, "change test");
+  const refusal = await refusalOf(() => fixture.run("verify", "--phase", "green"));
+  assert.ok(refusal.includes(fixture.testId(acceptedName)), refusal);
   assert.equal((await fixture.ledger()).tdd.owner, "tester");
 });
 

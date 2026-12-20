@@ -11,7 +11,7 @@ import {
 } from "../../scripts/lib/tdd.mjs";
 import { verifyCommits } from "../../scripts/lib/verification.mjs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const sourceRoot =
@@ -512,6 +512,9 @@ const recoveryTestId = `${recoveryTestFile}::outcome satisfies the issue`;
 
 const recoveryFixtureFile = "tests/helpers/outcome-fixture.mjs";
 
+/** A fixture module under a configured protected path, used by the protected-merge updates. */
+const protectedRecoveryFixtureFile = "config/outcome-fixture.mjs";
+
 /** Builds real Green and candidate commits for recovery, with mocked GitHub state. */
 export async function createReviewRecoveryFixture(t, update) {
   const f = createOrchestratorFixture({ ci: { requiredChecks: [recoveryCheck] } });
@@ -535,9 +538,13 @@ export async function createReviewRecoveryFixture(t, update) {
   runGit("config", "user.email", "review-recovery@example.test");
   runGit("config", "commit.gpgsign", "false");
   runGit("remote", "add", "origin", `https://github.com/${repo}.git`);
-  const fixtureMerge = update.startsWith("fixture-merge");
-  const changedAttributes = update === "fixture-merge-attributes";
-  const gitlinkConflict = update === "fixture-merge-gitlink";
+  const protectedMerge = update.startsWith("protected-merge");
+  const fixtureMerge = update.startsWith("fixture-merge") || protectedMerge;
+  // Protected-merge updates repeat the matching fixture-merge history on a protected path.
+  const mergeUpdate = protectedMerge ? update.replace(/^protected/, "fixture") : update;
+  const fixtureFile = protectedMerge ? protectedRecoveryFixtureFile : recoveryFixtureFile;
+  const changedAttributes = mergeUpdate === "fixture-merge-attributes";
+  const gitlinkConflict = mergeUpdate === "fixture-merge-gitlink";
   const gitlinkPath = "src/subproject";
   const stageGitlink = (target) =>
     runGit("update-index", "--add", "--cacheinfo", `160000,${target},${gitlinkPath}`);
@@ -556,7 +563,7 @@ export async function createReviewRecoveryFixture(t, update) {
     "",
   ].join("\n");
   if (fixtureMerge) {
-    const initialFixture = await commitFile(recoveryFixtureFile, fixtureSource);
+    const initialFixture = await commitFile(fixtureFile, fixtureSource);
     if (gitlinkConflict) commitGitlink(initialFixture);
   }
   const baseline = await commitFile("src/outcome.mjs", "export default false;\n");
@@ -565,9 +572,9 @@ export async function createReviewRecoveryFixture(t, update) {
   const branchFixture = (
     changedAttributes ? fixtureSource.replace(fixtureNote, "// PR fixture note.") : fixtureSource
   ).replace("branch = 'before'", "branch = 'accepted'");
-  if (fixtureMerge) await commitFile(recoveryFixtureFile, branchFixture);
+  if (fixtureMerge) await commitFile(fixtureFile, branchFixture);
   const fixtureImport = fixtureMerge
-    ? 'import { branch } from "./helpers/outcome-fixture.mjs";'
+    ? `import { branch } from ${JSON.stringify(relative(dirname(recoveryTestFile), fixtureFile).replace(/^(?!\.)/, "./"))};`
     : "";
   const checkFixture = fixtureMerge ? 'assert.equal(branch, "accepted");' : "";
   const testSource = `import test from "node:test";
@@ -585,9 +592,9 @@ test("outcome satisfies the issue", () => {
   let trustedBase = baseline;
   if (fixtureMerge) {
     runGit("switch", "main");
-    const changedExport = update === "fixture-merge-conflict" ? "branch" : "upstream";
+    const changedExport = mergeUpdate === "fixture-merge-conflict" ? "branch" : "upstream";
     const upstreamFixture = await commitFile(
-      recoveryFixtureFile,
+      fixtureFile,
       changedAttributes
         ? fixtureSource.replace(fixtureNote, "// Upstream fixture note.")
         : fixtureSource.replace(`${changedExport} = 'before'`, `${changedExport} = 'upstream'`),
@@ -596,12 +603,14 @@ test("outcome satisfies the issue", () => {
       ? commitGitlink(upstreamFixture)
       : await commitFile("src/outcome.mjs", "export default null;\n");
     runGit("switch", branch);
-    if (changedAttributes)
-      await commitFile(".gitattributes", `${recoveryFixtureFile} merge=union\n`);
+    if (changedAttributes) await commitFile(".gitattributes", `${fixtureFile} merge=union\n`);
     assert.throws(() => runGit("merge", "--no-edit", "main"), { status: 1 });
     const conflictPaths = [gitlinkConflict ? gitlinkPath : "src/outcome.mjs"];
-    if (update === "fixture-merge-conflict") conflictPaths.push(recoveryFixtureFile);
-    assert.deepEqual(runGit("diff", "--name-only", "--diff-filter=U").split("\n"), conflictPaths);
+    if (mergeUpdate === "fixture-merge-conflict") conflictPaths.push(fixtureFile);
+    assert.deepEqual(
+      runGit("diff", "--name-only", "--diff-filter=U").split("\n"),
+      conflictPaths.sort(),
+    );
     if (gitlinkConflict) {
       stageGitlink(previousHead);
     } else {
@@ -611,19 +620,19 @@ test("outcome satisfies the issue", () => {
       );
       runGit("add", "src/outcome.mjs");
     }
-    if (update === "fixture-merge-conflict") {
+    if (mergeUpdate === "fixture-merge-conflict") {
       // Selecting the PR version leaves the path unchanged from the first parent.
-      await writeFile(join(root, recoveryFixtureFile), branchFixture);
-      runGit("add", recoveryFixtureFile);
+      await writeFile(join(root, fixtureFile), branchFixture);
+      runGit("add", fixtureFile);
     }
-    if (update === "fixture-merge-mode") runGit("update-index", "--chmod=+x", recoveryFixtureFile);
+    if (update === "fixture-merge-mode") runGit("update-index", "--chmod=+x", fixtureFile);
     runGit("commit", "-m", "Merge trusted main");
     if (changedAttributes) {
       runGit("rm", ".gitattributes");
       runGit("commit", "-m", "Remove temporary merge attributes");
     }
     if (update === "fixture-merge-later-edit") {
-      await commitFile(recoveryFixtureFile, branchFixture);
+      await commitFile(fixtureFile, branchFixture);
     }
   } else if (["merge", "octopus", "untrusted-merge", "update-branch"].includes(update)) {
     runGit("switch", "main");

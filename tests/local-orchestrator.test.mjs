@@ -1543,16 +1543,38 @@ test("review recovery accepts a clean fixture merge with a separate gitlink conf
   assert.equal((await f.ledger(1)).tdd.head, f.candidate);
 });
 
-test("review recovery blocks a protected fixture conflict even if the PR version is kept", async (t) => {
+test("review recovery accepts a test fixture conflict resolved by keeping the PR version", async (t) => {
   const f = await createReviewRecoveryFixture(t, "fixture-merge-conflict");
-  await assert.rejects(f.resume, /conflict.*(?:fixture|test)|(?:fixture|test).*conflict/i);
+  const result = await f.resume().catch((error) => ({ error }));
+  assert.equal(result.action, "review", result.error?.message);
+  assert.equal(result.head, f.candidate);
+  assert.ok(
+    f.verification.some(({ phase, head }) => phase === "green" && head === f.candidate),
+    "Green runs on the merged head",
+  );
+  const state = await f.ledger(1);
+  assert.equal(state.tdd.head, f.candidate);
+  assert.equal(state.tdd.redHead, f.previousTdd.redHead);
+});
+
+test("review recovery blocks a protected-path conflict even if the PR version is kept", async (t) => {
+  const f = await createReviewRecoveryFixture(t, "protected-merge-conflict");
+  const refusal = await f.resume().then(
+    () => assert.fail("Recovery must refuse a protected-path conflict"),
+    (error) => error.message,
+  );
+  assert.match(refusal, /config\/outcome-fixture\.mjs/);
   assert.equal(f.verification.length, 0);
   assert.deepEqual((await f.ledger(1)).tdd, f.previousTdd);
 });
 
-test("review recovery blocks candidate merge rules that hide a protected fixture conflict", async (t) => {
-  const f = await createReviewRecoveryFixture(t, "fixture-merge-attributes");
-  await assert.rejects(f.resume, /reconcil|handoff/i);
+test("review recovery blocks candidate merge rules that hide a protected-path conflict", async (t) => {
+  const f = await createReviewRecoveryFixture(t, "protected-merge-attributes");
+  const refusal = await f.resume().then(
+    () => assert.fail("Recovery must refuse a hidden protected-path conflict"),
+    (error) => error.message,
+  );
+  assert.match(refusal, /config\/outcome-fixture\.mjs/);
   assert.equal(f.verification.length, 0);
   assert.deepEqual((await f.ledger(1)).tdd, f.previousTdd);
 });

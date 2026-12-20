@@ -87,15 +87,38 @@ function setRequiredCheck(f, head, conclusion) {
   ]);
 }
 
-/** Starts a correction cycle with `next` after a failed required check on the Green head. */
-export async function startCorrectionWithNext(fixture) {
+/** Records a failed required check on the PR's current local head, with the story in Review. */
+export function failRequiredCheckAtHead(fixture) {
   const { f } = fixture;
   const head = fixture.git("rev-parse", "HEAD");
   f.config.ci = { requiredChecks: [requiredCheck] };
   f.item.status = f.config.statuses.review;
   f.pull.head.sha = head;
   setRequiredCheck(f, head, "failure");
+  return head;
+}
+
+/** Starts a correction cycle with `next` after a failed required check on the Green head. */
+export async function startCorrectionWithNext(fixture) {
+  failRequiredCheckAtHead(fixture);
   await fixture.run("next", "--pr", String(pullNumber), "--ci");
+}
+
+const orchestratorCommandPattern = /grait orchestrator ((?:next)\b[^\n.;`'"]*)/;
+const issueOption = "--issue";
+
+/** Extracts the arguments of the `grait orchestrator next` command a refusal suggests, without its issue option. */
+export function suggestedNextArgs(refusal) {
+  const match = refusal.match(orchestratorCommandPattern);
+  assert.ok(match, `The refusal must suggest a grait orchestrator next command: ${refusal}`);
+  const args = match[1].trim().split(/\s+/);
+  const issueIndex = args.indexOf(issueOption);
+  if (issueIndex !== -1) args.splice(issueIndex, 2);
+  assert.ok(
+    args.every((arg) => !/^<|^N$/.test(arg)),
+    `The suggested command must be runnable as given: ${match[0]}`,
+  );
+  return args;
 }
 
 /** Commits a production-only correction that keeps the accepted outcome. */
@@ -195,4 +218,29 @@ export async function recordLegacyDeclaration(fixture) {
     },
   ];
   await ledger.save(1);
+}
+
+const helperFixtureFile = "tests/helpers/outcome-fixture.mjs";
+
+/** Treats helper modules as test fixtures while the runner keeps selecting only test files. */
+export function configureHelperFixtures(fixture) {
+  const { tdd } = fixture.f.config;
+  tdd.testPatterns = [...tdd.testPatterns, "tests/helpers/*.mjs"];
+  tdd.runner = { ...tdd.runner, filePatterns: ["tests/*.test.mjs"] };
+  return helperFixtureFile;
+}
+
+/** Source of a test helper fixture that exports the accepted outcome. */
+export function helperFixtureSource(expectedOutcome, note = "") {
+  return `export const expectedOutcome = ${expectedOutcome};\n${note}`;
+}
+
+/** Source of an acceptance test that reads its expected outcome from the helper fixture. */
+export function helperBackedTestSource(name) {
+  return `import { strictEqual } from "node:assert";
+import test from "node:test";
+import { outcome } from "../outcome.mjs";
+import { expectedOutcome } from "./helpers/outcome-fixture.mjs";
+test(${JSON.stringify(name)}, () => strictEqual(outcome, expectedOutcome));
+`;
 }

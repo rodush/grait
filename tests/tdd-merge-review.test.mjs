@@ -4,6 +4,7 @@ import { outcomeTestSource } from "./helpers/tdd-cli.mjs";
 import {
   acceptedName,
   commitProductionCorrection,
+  failRequiredCheckAtHead,
   inheritedTestSource,
   mergeDefaultBranch,
   mergeDefaultBranchWithConflict,
@@ -15,6 +16,7 @@ import {
   startCorrectionWithNext,
   startRed,
   succeeds,
+  suggestedNextArgs,
   twoOutcomeTestsSource,
 } from "./helpers/tdd-iteration.mjs";
 
@@ -68,6 +70,24 @@ test("a test brought in by the merge that fails refuses resume-review with the c
   assert.ok(refusal.includes(`${inheritedFile}::inherited outcome`), refusal);
   assert.match(refusal, /grait orchestrator next\b/);
   assert.deepEqual((await fixture.ledger()).tdd, before, "No Green is recorded for the merge");
+});
+
+test("the correction path a failing merged-in test suggests starts a correction cycle on the merged head", async (t) => {
+  const fixture = await startRed(t);
+  await reachGreen(fixture);
+  const before = (await fixture.ledger()).tdd;
+  await mergeDefaultBranch(fixture, { [inheritedFile]: outcomeTestSource("inherited outcome", 1) });
+  const refusal = await refusalOf(() => resumeReviewAtHead(fixture));
+  // CI runs the full suite on the merged head, so its required check fails there too.
+  const merged = failRequiredCheckAtHead(fixture);
+  const suggested = suggestedNextArgs(refusal);
+  await succeeds(fixture, ...suggested);
+  const { tdd } = await fixture.ledger();
+  assert.equal(tdd.owner, "tester");
+  assert.equal(tdd.phase, "tests");
+  assert.equal(tdd.cycle, before.cycle + 1);
+  assert.equal(tdd.head, merged, "The cycle starts from the merged head");
+  assert.equal(tdd.evidence.length, before.evidence.length, "No Green is recorded on the merge");
 });
 
 test("a production-only correction after a failed check on the merged head closes with Green and re-review", async (t) => {

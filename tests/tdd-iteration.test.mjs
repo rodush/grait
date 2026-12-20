@@ -2,10 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { outcomeTestSource } from "./helpers/tdd-cli.mjs";
+import { createTddCliFixture, outcomeTestSource } from "./helpers/tdd-cli.mjs";
 import {
   acceptedName,
+  configureHelperFixtures,
   handBackAfterImplementation,
+  helperBackedTestSource,
+  helperFixtureSource,
   handBackAfterObservedRed,
   inheritedTestSource,
   refusalOf,
@@ -77,7 +80,7 @@ test("Green with a recorded expected list passes only when every accepted test p
   assert.equal((await fixture.ledger()).tdd.phase, "review");
 });
 
-test("Green rejects an implementer edit to an accepted test", async (t) => {
+test("Green rejects an implementer edit to an accepted test that leaves it failing", async (t) => {
   const fixture = await startRed(t);
   await fixture.redWithExpected();
   await fixture.commit(
@@ -85,10 +88,80 @@ test("Green rejects an implementer edit to an accepted test", async (t) => {
       "outcome.mjs": "export const outcome = 2;\n",
       [fixture.testFile]: outcomeTestSource(acceptedName, 1),
     },
-    "weaken the test",
+    "change the test",
   );
-  await assert.rejects(() => fixture.run("verify", "--phase", "green"), /cannot change/);
+  const refusal = await refusalOf(() => fixture.run("verify", "--phase", "green"));
+  assert.ok(refusal.includes(fixture.testId(acceptedName)), refusal);
   assert.equal((await fixture.ledger()).tdd.phase, "implementation");
+});
+
+test("an implementer edit to an existing accepted test does not block Green when every accepted test passes", async (t) => {
+  const fixture = await startRed(t);
+  await fixture.redWithExpected();
+  await fixture.commit(
+    {
+      "outcome.mjs": "export const outcome = 2;\n",
+      [fixture.testFile]: outcomeTestSource(acceptedName, 2) + "// Inlined literal.\n",
+    },
+    "implement and tidy the test",
+  );
+  await succeeds(fixture, "verify", "--phase", "green");
+  const { tdd } = await fixture.ledger();
+  assert.equal(tdd.phase, "review");
+  assert.equal(tdd.owner, null);
+});
+
+test("an implementer edit to an existing test helper fixture does not block Green", async (t) => {
+  const fixture = await createTddCliFixture(t);
+  const helperFile = configureHelperFixtures(fixture);
+  await fixture.commit(
+    {
+      [helperFile]: helperFixtureSource(2),
+      [fixture.testFile]: helperBackedTestSource(acceptedName),
+    },
+    "tests",
+  );
+  await succeeds(fixture, "verify", "--phase", "red");
+  await fixture.commit(
+    {
+      "outcome.mjs": "export const outcome = 2;\n",
+      [helperFile]: helperFixtureSource(2, "// Moved helper.\n"),
+    },
+    "implement and move the helper",
+  );
+  await succeeds(fixture, "verify", "--phase", "green");
+  assert.equal((await fixture.ledger()).tdd.phase, "review");
+});
+
+test("an implementer edit to an existing accepted test does not block a handoff", async (t) => {
+  const fixture = await startRed(t);
+  await fixture.redWithExpected();
+  await fixture.commit(
+    {
+      "outcome.mjs": "export const outcome = 2;\n",
+      [fixture.testFile]: outcomeTestSource(acceptedName, 2) + "// Inlined literal.\n",
+    },
+    "implement and tidy the test",
+  );
+  await succeeds(fixture, "handoff", "--reason", "The accepted fixture needs a correction");
+  const { tdd } = await fixture.ledger();
+  assert.equal(tdd.owner, "tester");
+  assert.equal(tdd.cycle, 2);
+});
+
+test("Green decides on the net change: an implementer test edit restored by a later commit does not block it", async (t) => {
+  const fixture = await startRed(t);
+  await fixture.redWithExpected();
+  await fixture.commit(
+    {
+      "outcome.mjs": "export const outcome = 2;\n",
+      [fixture.testFile]: twoOutcomeTestsSource(acceptedName, "temporary outcome", 2),
+    },
+    "implement and add a temporary test",
+  );
+  await fixture.commit({ [fixture.testFile]: outcomeTestSource(acceptedName, 2) }, "restore");
+  await succeeds(fixture, "verify", "--phase", "green");
+  assert.equal((await fixture.ledger()).tdd.phase, "review");
 });
 
 test("a merge from the default branch that adds a test does not block Green", async (t) => {
@@ -104,7 +177,7 @@ test("a merge from the default branch that adds a test does not block Green", as
   assert.equal((await fixture.ledger()).tdd.phase, "review");
 });
 
-test("a direct edit to an accepted test after a default-branch merge still blocks Green", async (t) => {
+test("a direct edit after a default-branch merge that leaves an accepted test failing blocks Green", async (t) => {
   const fixture = await startRed(t);
   await fixture.redWithExpected();
   await fixture.commit({ "outcome.mjs": "export const outcome = 2;\n" }, "implement");
@@ -114,7 +187,9 @@ test("a direct edit to an accepted test after a default-branch merge still block
   fixture.git("switch", "--quiet", "agent/issue-1");
   fixture.git("merge", "--quiet", "--no-edit", "main");
   await fixture.commit({ [fixture.testFile]: outcomeTestSource(acceptedName, 1) }, "weaken");
-  await assert.rejects(() => fixture.run("verify", "--phase", "green"), /cannot change/);
+  const refusal = await refusalOf(() => fixture.run("verify", "--phase", "green"));
+  assert.ok(refusal.includes(fixture.testId(acceptedName)), refusal);
+  assert.equal((await fixture.ledger()).tdd.phase, "implementation");
 });
 
 const testCorrectionCycles = [
@@ -127,26 +202,40 @@ const testCorrectionCycles = [
 ];
 
 for (const [reason, originalOutcome, corrected] of testCorrectionCycles)
-  test(`an operator behavior-preserving comment does not let a cycle that changes tests skip Red: ${reason}`, async (t) => {
+  test(`a correction cycle that edits an existing test without adding a test ID closes with Green alone: ${reason}`, async (t) => {
     const fixture = await startRed(t, { expectedOutcome: originalOutcome });
     await handBackAfterImplementation(fixture);
-    await fixture.commit({ [fixture.testFile]: corrected }, "correct the test");
+    const head = await fixture.commit({ [fixture.testFile]: corrected }, "correct the test");
     fixture.declare("operator", `behavior-preserving: ${reason}`);
-    await assert.rejects(() => fixture.run("verify", "--phase", "green"), /\bRed\b/);
+    await succeeds(fixture, "verify", "--phase", "green");
     const { tdd } = await fixture.ledger();
-    assert.equal(tdd.owner, "tester");
+    assert.equal(tdd.phase, "review");
+    assert.equal(tdd.owner, null);
+    assert.equal(tdd.head, head);
     assert.doesNotMatch(JSON.stringify(tdd), new RegExp(reason));
   });
 
-test("a correction cycle that changes tests without a Red is rejected", async (t) => {
+test("a correction cycle that adds a new test ID without a Red is rejected", async (t) => {
   const fixture = await startRed(t);
   await handBackAfterImplementation(fixture);
   await fixture.commit(
-    { [fixture.testFile]: outcomeTestSource(acceptedName, 2) + "// Clearer layout.\n" },
-    "refactor",
+    { [fixture.testFile]: twoOutcomeTestsSource(acceptedName, "added outcome", 2) },
+    "add a test",
   );
   await assert.rejects(() => fixture.run("verify", "--phase", "green"), /\bRed\b/);
   assert.equal((await fixture.ledger()).tdd.owner, "tester");
+});
+
+test("a correction cycle decides on the net change: a test added and then removed closes with Green alone", async (t) => {
+  const fixture = await startRed(t);
+  await handBackAfterImplementation(fixture);
+  await fixture.commit(
+    { [fixture.testFile]: twoOutcomeTestsSource(acceptedName, "added outcome", 2) },
+    "add a test",
+  );
+  await fixture.commit({ [fixture.testFile]: outcomeTestSource(acceptedName, 2) }, "remove it");
+  await succeeds(fixture, "verify", "--phase", "green");
+  assert.equal((await fixture.ledger()).tdd.phase, "review");
 });
 
 test("a behavior-preserving comment from a non-operator is not consulted", async (t) => {
@@ -157,10 +246,10 @@ test("a behavior-preserving comment from a non-operator is not consulted", async
     "refactor",
   );
   fixture.declare("outsider", "behavior-preserving: trust me");
-  const refusal = await refusalOf(() => fixture.run("verify", "--phase", "green"));
-  assert.match(refusal, /\bRed\b/);
-  assert.doesNotMatch(refusal, /operator|declar/i);
-  assert.equal((await fixture.ledger()).tdd.owner, "tester");
+  await succeeds(fixture, "verify", "--phase", "green");
+  const { tdd } = await fixture.ledger();
+  assert.equal(tdd.phase, "review");
+  assert.doesNotMatch(JSON.stringify(tdd), /trust me/);
 });
 
 const renamedOrDroppedTests = [
