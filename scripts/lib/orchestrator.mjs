@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Ledger } from "./ledger.mjs";
 import {
   assertExemptReviewScope,
+  CorrectableReviewError,
   preservesReviewComparison,
   verifyReviewCandidate,
 } from "./review-recovery.mjs";
@@ -1259,13 +1260,15 @@ export class LocalOrchestrator {
   }
 
   /**
-   * Confirms a failed required check permits a tester-first correction.
+   * Confirms a failed required check, or a Green that review recovery refused on the exact head,
+   * permits a tester-first correction.
    * @param {object} pr Current pull request.
    * @param {{prNumber: number, issue: number, branch: string, head: string}} context Accepted PR and issue identity.
+   * @param {{refusedGreen: boolean}} [options] Whether review recovery refused Green on the exact head.
    * @returns {Promise<void>}
    * @throws {Error} If the PR, claim, review state, or required check does not authorize correction.
    */
-  async authorizeCiFix(pr, context) {
+  async authorizeCiFix(pr, context, { refusedGreen = false } = {}) {
     this.assertClaimedFixHead(pr, context, "CI");
     const { prNumber, head } = context;
     const { state } = await this.ledger.load(prNumber);
@@ -1276,9 +1279,9 @@ export class LocalOrchestrator {
     )
       throw new Error("Current review requires redesign; use the review-driven correction path");
 
-    const checks = await this.checksForHead(head);
     if (
-      !checks.required.some(
+      !refusedGreen &&
+      !(await this.checksForHead(head)).required.some(
         ({ status, conclusion }) =>
           status === GITHUB_STATES.COMPLETED && conclusion === GITHUB_STATES.FAILURE,
       )
@@ -1505,20 +1508,32 @@ export class LocalOrchestrator {
         throw new Error(
           "Review recovery cannot establish the previous Green head for the changed base",
         );
-      const refreshed = await verifyReviewCandidate({
-        root,
-        git,
-        verify,
-        repo: this.repo,
-        token: this.api.token,
-        config: this.config,
-        head,
-        base,
-        tdd: { ...tdd, head: previousHead },
-      });
+      let refreshed;
+      try {
+        refreshed = await verifyReviewCandidate({
+          root,
+          git,
+          verify,
+          repo: this.repo,
+          token: this.api.token,
+          config: this.config,
+          head,
+          base,
+          tdd: { ...tdd, head: previousHead },
+          pr: number,
+        });
+      } catch (error) {
+        // The refused head can start a tester-first correction cycle without its own Green.
+        if (error instanceof CorrectableReviewError) {
+          state.refusedGreen = { head, previousHead };
+          await this.ledger.save(issue);
+        }
+        throw error;
+      }
       await recheck();
       state.tdd = refreshed;
       state.reviewRecovery = { head, previousHead, base };
+      delete state.refusedGreen;
       await this.ledger.save(issue);
     }
 

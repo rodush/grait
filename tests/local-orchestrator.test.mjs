@@ -1536,33 +1536,66 @@ test("review recovery accepts a clean fixture merge with a separate gitlink conf
   assert.equal((await f.ledger(1)).tdd.head, f.candidate);
 });
 
-test("review recovery blocks a protected fixture conflict even if the PR version is kept", async (t) => {
+test("review recovery accepts a test fixture conflict resolved by keeping the PR version", async (t) => {
   const f = await createReviewRecoveryFixture(t, "fixture-merge-conflict");
-  await assert.rejects(f.resume, /conflict.*(?:fixture|test)|(?:fixture|test).*conflict/i);
+  const result = await f.resume().catch((error) => ({ error }));
+  assert.equal(result.action, "review", result.error?.message);
+  assert.equal(result.head, f.candidate);
+  assert.ok(
+    f.verification.some(({ phase, head }) => phase === "green" && head === f.candidate),
+    "Green runs on the merged head",
+  );
+  const state = await f.ledger(1);
+  assert.equal(state.tdd.head, f.candidate);
+  assert.equal(state.tdd.redHead, f.previousTdd.redHead);
+});
+
+test("review recovery blocks a protected-path conflict even if the PR version is kept", async (t) => {
+  const f = await createReviewRecoveryFixture(t, "protected-merge-conflict");
+  const refusal = await f.resume().then(
+    () => assert.fail("Recovery must refuse a protected-path conflict"),
+    (error) => error.message,
+  );
+  assert.match(refusal, /config\/outcome-fixture\.mjs/);
   assert.equal(f.verification.length, 0);
   assert.deepEqual((await f.ledger(1)).tdd, f.previousTdd);
 });
 
-test("review recovery blocks candidate merge rules that hide a protected fixture conflict", async (t) => {
-  const f = await createReviewRecoveryFixture(t, "fixture-merge-attributes");
-  await assert.rejects(f.resume, /reconcil|handoff/i);
+test("review recovery blocks candidate merge rules that hide a protected-path conflict", async (t) => {
+  const f = await createReviewRecoveryFixture(t, "protected-merge-attributes");
+  const refusal = await f.resume().then(
+    () => assert.fail("Recovery must refuse a hidden protected-path conflict"),
+    (error) => error.message,
+  );
+  assert.match(refusal, /config\/outcome-fixture\.mjs/);
   assert.equal(f.verification.length, 0);
   assert.deepEqual((await f.ledger(1)).tdd, f.previousTdd);
 });
 
-test("review recovery blocks a protected test edit that is reverted before the candidate", async (t) => {
-  const f = await createReviewRecoveryFixture(t, "transient-test-edit");
-  await assert.rejects(f.resume, /test|handoff/i);
-  assert.equal(f.verification.length, 0);
-  assert.deepEqual((await f.ledger(1)).tdd, f.previousTdd);
-});
-
-test("review recovery blocks a protected fixture edit after a clean merge", async (t) => {
-  const f = await createReviewRecoveryFixture(t, "fixture-merge-later-edit");
-  await assert.rejects(f.resume, /test|fixture|handoff/i);
-  assert.equal(f.verification.length, 0);
-  assert.deepEqual((await f.ledger(1)).tdd, f.previousTdd);
-});
+for (const [update, edit] of [
+  ["tests", "an edit to an existing accepted test"],
+  ["transient-test-edit", "a test edit that is reverted before the candidate"],
+  ["fixture-merge-later-edit", "a fixture edit after a clean merge"],
+  ["fixture-merge-mode", "a fixture mode change made inside the merge commit"],
+])
+  test(`review recovery accepts ${edit} when every accepted test passes`, async (t) => {
+    const f = await createReviewRecoveryFixture(t, update);
+    const result = await f.resume().catch((error) => ({ error }));
+    assert.equal(result.action, "review", result.error?.message);
+    assert.equal(result.head, f.candidate);
+    assert.ok(
+      f.verification.some(
+        ({ phase, head, expectedFailures }) =>
+          phase === "green" &&
+          head === f.candidate &&
+          JSON.stringify(expectedFailures) === JSON.stringify(f.previousTdd.expectedFailures),
+      ),
+      "Green runs every Red ID on the candidate",
+    );
+    const state = await f.ledger(1);
+    assert.equal(state.tdd.head, f.candidate);
+    assert.equal(state.tdd.redHead, f.previousTdd.redHead);
+  });
 
 test("review recovery blocks a merge with multiple upstream parents", async (t) => {
   const f = await createReviewRecoveryFixture(t, "octopus");
@@ -1601,9 +1634,7 @@ test("review recovery runs accepted tests on an in-scope documentation follow-up
 
 test("review recovery blocks revised acceptance tests and unsafe candidate history or scope", async (t) => {
   for (const [update, explanation] of [
-    ["tests", /test|handoff/i],
     ["new-test", /test|handoff/i],
-    ["fixture-merge-mode", /test|fixture|handoff/i],
     ["untrusted-merge", /trust|ancestr/i],
     ["diverged", /ancestr|diverg|descend|rewrite|merge.base/i],
     ["scope", /scope|protect|path/i],
