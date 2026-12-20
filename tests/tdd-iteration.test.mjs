@@ -252,18 +252,23 @@ test("a behavior-preserving comment from a non-operator is not consulted", async
   assert.doesNotMatch(JSON.stringify(tdd), /trust me/);
 });
 
-const renamedOrDroppedTests = [
-  ["renamed", outcomeTestSource("renamed outcome", 2)],
-  ["dropped", outcomeTestSource(acceptedName, 2)],
-];
-
-for (const [change, corrected] of renamedOrDroppedTests)
-  test(`a correction cycle in which a Red test was ${change} needs a Red`, async (t) => {
-    const fixture = await startRed(t, {
-      source: twoOutcomeTestsSource(acceptedName, secondAcceptedName, 2),
-    });
-    await handBackAfterObservedRed(fixture);
-    await fixture.commit({ [fixture.testFile]: corrected }, "correct the test");
-    await assert.rejects(() => fixture.run("verify", "--phase", "green"), /\bRed\b/);
-    assert.equal((await fixture.ledger()).tdd.owner, "tester");
+test("a correction cycle in which a Red test was renamed needs a Red for the new test ID", async (t) => {
+  const fixture = await startRed(t, {
+    source: twoOutcomeTestsSource(acceptedName, secondAcceptedName, 2),
   });
+  await handBackAfterObservedRed(fixture);
+  await fixture.commit({ [fixture.testFile]: outcomeTestSource("renamed outcome", 2) }, "rename");
+  await assert.rejects(() => fixture.run("verify", "--phase", "green"), /\bRed\b/);
+  assert.equal((await fixture.ledger()).tdd.owner, "tester");
+});
+
+test("a correction cycle that drops a Red test fails Green on the missing test ID", async (t) => {
+  const fixture = await startRed(t, {
+    source: twoOutcomeTestsSource(acceptedName, secondAcceptedName, 2),
+  });
+  await handBackAfterObservedRed(fixture);
+  await fixture.commit({ [fixture.testFile]: outcomeTestSource(acceptedName, 2) }, "drop a test");
+  const refusal = await refusalOf(() => fixture.run("verify", "--phase", "green"));
+  assert.ok(refusal.includes(fixture.testId(secondAcceptedName)), refusal);
+  assert.equal((await fixture.ledger()).tdd.owner, "tester");
+});

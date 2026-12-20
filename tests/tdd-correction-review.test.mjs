@@ -200,3 +200,49 @@ test("a ledger holding a declaration recorded by an earlier release still loads 
   const recovery = await resumeReviewAfterPush(fixture).catch((error) => ({ error }));
   assert.equal(recovery.action, "review", recovery.error?.message);
 });
+
+const testerHandoffsWithoutNewIds = [
+  ["changes no tests", async () => {}],
+  ["only refactors an accepted test", refactorAcceptedTest],
+];
+
+for (const [change, editTests] of testerHandoffsWithoutNewIds)
+  test(`a tester in a correction cycle that ${change} hands the fix to the implementer without a Red`, async (t) => {
+    const fixture = await startRed(t);
+    await reachGreen(fixture);
+    await startCorrectionWithNext(fixture);
+    const { expectedFailures } = (await fixture.ledger()).tdd;
+    await editTests(fixture);
+    await succeeds(fixture, "handoff", "--reason", "The production code needs the correction");
+    const handedOff = (await fixture.ledger()).tdd;
+    assert.equal(handedOff.owner, "implementer");
+    assert.equal(handedOff.cycle, 2);
+    assert.deepEqual(
+      handedOff.expectedFailures,
+      expectedFailures,
+      "The accepted Red IDs carry over",
+    );
+    const head = await commitProductionCorrection(fixture);
+    await succeeds(fixture, "verify", "--phase", "green");
+    const { tdd } = await fixture.ledger();
+    assert.equal(tdd.phase, "review");
+    assert.equal(tdd.owner, null);
+    assert.equal(tdd.head, head);
+  });
+
+test("a tester handoff in a correction cycle that adds a new test ID is refused and names Red", async (t) => {
+  const fixture = await startRed(t);
+  await reachGreen(fixture);
+  await startCorrectionWithNext(fixture);
+  await fixture.commit(
+    { [fixture.testFile]: twoOutcomeTestsSource(acceptedName, "added outcome", 2) },
+    "add a test",
+  );
+  const refusal = await refusalOf(() =>
+    fixture.run("handoff", "--reason", "The production code needs the correction"),
+  );
+  assert.match(refusal, /\bRed\b/);
+  const { tdd } = await fixture.ledger();
+  assert.equal(tdd.owner, "tester");
+  assert.equal(tdd.phase, "tests");
+});

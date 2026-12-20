@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { outcomeTestSource } from "./helpers/tdd-cli.mjs";
 import {
   acceptedName,
+  appendedOutcomeTest,
   assertSuggestedNextStartsCorrection,
   commitProductionCorrection,
   inheritedTestSource,
@@ -11,6 +12,7 @@ import {
   mergeSideBranch,
   reachGreen,
   refusalOf,
+  releaseReviewAssignment,
   resumeReviewAfterPush,
   resumeReviewAtHead,
   startCorrectionWithNext,
@@ -78,6 +80,8 @@ test("a production-only correction after a failed check on the merged head close
   const recovered = await resumeReviewAtHead(fixture).catch((error) => ({ error }));
   assert.equal(recovered.action, "review", recovered.error?.message);
   await startCorrectionWithNext(fixture);
+  // The failed head is not reviewed; the operator releases its reservation once its reviewer stopped.
+  await releaseReviewAssignment(fixture, recovered.assignment);
   await commitProductionCorrection(fixture);
   await succeeds(fixture, "verify", "--phase", "green");
   assert.equal((await fixture.ledger()).tdd.phase, "review");
@@ -99,6 +103,23 @@ test("a conflict resolution that adds a new PR-specific test path still needs a 
   );
   await assert.rejects(() => resumeReviewAtHead(fixture), /tester|\bRed\b/);
   assert.deepEqual((await fixture.ledger()).tdd, before);
+});
+
+test("a conflict resolution that adds a new test ID to a conflicted test file still needs a tester Red", async (t) => {
+  const fixture = await startRed(t);
+  await reachGreen(fixture);
+  const before = (await fixture.ledger()).tdd;
+  await mergeDefaultBranchWithConflict(
+    fixture,
+    { [fixture.testFile]: inheritedTestSource(mainCheckName) },
+    {
+      [fixture.testFile]:
+        twoOutcomeTestsSource(acceptedName, mainCheckName, 2) +
+        appendedOutcomeTest("invented outcome", 2),
+    },
+  );
+  await assert.rejects(() => resumeReviewAtHead(fixture), /tester|\bRed\b/);
+  assert.deepEqual((await fixture.ledger()).tdd, before, "No Green is recorded for the merge");
 });
 
 test("a direct edit to an existing test after the merge passes resume-review when every accepted test passes", async (t) => {

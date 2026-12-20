@@ -208,7 +208,28 @@ export async function assertSuggestedNextStartsCorrection(fixture, refusal, befo
   assert.equal(tdd.phase, "tests");
   assert.equal(tdd.cycle, before.cycle + 1);
   assert.equal(tdd.head, head, "The cycle starts from the refused head");
-  assert.equal(tdd.evidence.length, before.evidence.length, "No Green is recorded on that head");
+  assert.equal(tdd.redHead ?? null, null, "The new cycle has no Red of its own yet");
+  assert.notEqual(tdd.phase, "review", "No Green is current on that head");
+}
+
+/**
+ * Asserts a review reservation is still recorded, then releases it, as the operator does once the
+ * harness confirms its reviewer stopped.
+ */
+export async function releaseReviewAssignment(fixture, assignment) {
+  const orchestrator = fixture.f.newOrchestrator();
+  const { state } = await orchestrator.ledger.load(pullNumber);
+  assert.equal(
+    state.reviewAssignment?.id,
+    assignment,
+    "The reservation stays recorded until it is released explicitly",
+  );
+  return orchestrator.releaseReview(pullNumber, assignment);
+}
+
+/** Source of an extra outcome test appended to an acceptance file that already imports the outcome. */
+export function appendedOutcomeTest(name, expectedOutcome) {
+  return `test(${JSON.stringify(name)}, () => strictEqual(outcome, ${expectedOutcome}));\n`;
 }
 
 /** Resolves with the refusal message of an operation that must be refused. */
