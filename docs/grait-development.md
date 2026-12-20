@@ -46,12 +46,13 @@ grait --version
 
 A newer version on `main` alone does not require an update: the installed `grait` keeps working until `main` raises its [minimum compatible CLI version](#when-to-raise-the-minimum-compatible-cli-version). If `grait` is refused as stale, run the install command from the refusal, or the commands above to install `main`'s version; see the [freshness gate](operations.md#resume-review-after-a-push).
 
-If npm does not have the version yet, use [GitHub Packages](installation.md#install-from-github-packages) or build `main` locally. In a clean checkout of `rodush/grait` at the `main` tip:
+If npm does not have the version yet, use [GitHub Packages](installation.md#install-from-github-packages) or build `main` locally. In a clean checkout of `rodush/grait` at the `main` tip. Every line ends with `&&`, so no step runs after a failure and nothing is installed globally unless the build succeeds. The first line stops before building when the checkout has uncommitted or untracked changes, so a modified tree is never packaged as `main`; it needs no network access. The refusal and warning for a stale CLI print the same commands.
 
 ```sh
-npm ci
-npm run bundle
-node scripts/pack-package.mjs --revision=$(git rev-parse HEAD) --output=dist/grait.tgz
+[ -z "$(git status --porcelain)" ] || { echo "The checkout has uncommitted or untracked changes; commit, stash, or remove them first" >&2; false; } &&
+npm ci &&
+npm run bundle &&
+node scripts/pack-package.mjs --revision=$(git rev-parse HEAD) --output=dist/grait.tgz &&
 npm install --global --ignore-scripts ./dist/grait.tgz
 ```
 
@@ -134,7 +135,7 @@ The package allows the built CLI and license. npm also adds the manifest and REA
 
 Release a new package version in the same PR whenever a change affects the shipped CLI, its public behavior, or the artifacts it installs. Check which templates and policies the bundle ships or uses to generate installed files. Source-only work, such as tests or development guidance that leaves the distribution and installed artifacts unchanged, uses **No release needed** with a reason.
 
-The [freshness gate](operations.md) accepts a released `grait` in this repository by its version and source revision, so the same version must mean the same GRAIT behavior. `npm run check`, which both required CI checks run, enforces this. It also fails when `graitMinCliVersion` in `package.json` is missing, is not a plain `X.Y.Z` string, or is higher than the candidate's package version, because merging that would lock out every packaged CLI. It fetches `main` without credentials, finds the commit where `main` first had the candidate's package version, and fails when any of the following differs from that commit:
+The [freshness gate](operations.md) accepts a released `grait` in this repository by its version and source revision, so the same version must mean the same GRAIT behavior. `npm run check`, which both required CI checks run, enforces this. It also fails when `graitMinCliVersion` in `package.json` is missing, is not a plain `X.Y.Z` string, or is higher than the candidate's package version, because merging that would lock out every packaged CLI. It also fails when the minimum is numerically lower than the one on `main` (`0.9.0` is lower than `0.10.0`), and the message names `graitMinCliVersion` and both values. The minimum only moves up: an equal or higher valid value passes, and a `main` without a minimum yet is not compared. There is no opt-out. It fetches `main` without credentials, finds the commit where `main` first had the candidate's package version, and fails when any of the following differs from that commit:
 
 - the built `dist/cli.mjs`, or the locked version of a package compiled into it
 - `automation/policy/shared.md`

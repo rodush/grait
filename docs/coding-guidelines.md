@@ -14,6 +14,7 @@ These rules apply across programming languages. Add stack-specific rules beside 
 - Avoid using "magic constants" (hardcoded digits and strings) inside function bodies. Exempt import specifiers, encodings such as `"utf8"`, and self-explanatory one-off arguments.
 - Define static values shared across modules once in the project-wide constants module and import them where needed. User-tunable settings belong in configuration files, read through their loader.
 - Declare values used in only one module once as named constants near the top of that module, not inline in function bodies.
+- In tests, keep a static value used once as a literal inside its assert or expect statement, close to context. Name a test value only when several assertions or cases reuse it.
 
 ## Agent workspace isolation
 

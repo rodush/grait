@@ -59,6 +59,8 @@ export const READ_ONLY_COMMANDS = new Set([
 const UNSHALLOW = "--unshallow";
 /** Tarball written by the printed registry-free installation commands, relative to the checkout. */
 const LOCAL_TARBALL = "dist/grait.tgz";
+const DIRTY_CHECKOUT_MESSAGE =
+  "The checkout has uncommitted or untracked changes; commit, stash, or remove them first";
 const STRICT_VERSION = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 const OLDER_VERSION = "The running CLI is older";
 const UNIDENTIFIED_REVISION = "The running CLI has no source revision";
@@ -525,19 +527,34 @@ async function packagedStaleness(checkout, git, running, required) {
 }
 
 /**
+ * Builds the registry-free commands that build and install a revision from a checkout. Each line
+ * ends with `&&`, so a failed step, including the clean-tree guard, never reaches the install.
+ * @param {string} revision - Revision argument for the package build.
+ * @returns {string} Indented command lines.
+ */
+export function buildInstallCommands(revision) {
+  const install = "npm install --global --ignore-scripts";
+  return [
+    `[ -z "$(git status --porcelain)" ] || { echo "${DIRTY_CHECKOUT_MESSAGE}" >&2; false; } &&`,
+    "npm ci &&",
+    "npm run bundle &&",
+    `node scripts/pack-package.mjs --revision=${revision} --output=${LOCAL_TARBALL} &&`,
+    `${install} ./${LOCAL_TARBALL}`,
+  ]
+    .map((line) => `  ${line}`)
+    .join("\n");
+}
+
+/**
  * Builds the update commands for a packaged CLI: the registry release of the minimum, and a
  * build from the default branch for the time that release is not published yet.
  * @param {{revision: string, minimum: string}} required - Default-branch identity with a valid minimum.
  * @returns {string} Remedy text.
  */
 function packagedRemedy({ revision, minimum }) {
-  const install = "npm install --global --ignore-scripts";
-  return `${install} ${PACKAGE_NAME}@${minimum}
+  return `npm install --global --ignore-scripts ${PACKAGE_NAME}@${minimum}
 If npm does not have ${minimum} yet, build and install ${SOURCE_DEFAULT_BRANCH} instead. From a clean checkout of ${SOURCE_REPOSITORY} at the ${SOURCE_DEFAULT_BRANCH} tip ${revision}, run:
-  npm ci
-  npm run bundle
-  node scripts/pack-package.mjs --revision=${revision} --output=${LOCAL_TARBALL}
-  ${install} ./${LOCAL_TARBALL}`;
+${buildInstallCommands(revision)}`;
 }
 
 /**

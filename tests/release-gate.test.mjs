@@ -7,10 +7,13 @@ import {
   adopterRepository,
   assertBumpRequired,
   assertIncreaseRequired,
+  assertMinimumLowered,
   assertMinimumRequired,
   assertPassed,
   assertStillGated,
   createReleaseGateFixture,
+  minimumNinth,
+  minimumTenth,
   sourceRepository,
 } from "./helpers/release-gate.mjs";
 
@@ -147,6 +150,40 @@ const cases = [
   [
     "does not require a minimum CLI version outside rodush/grait",
     { candidate: ["missingMinimum"], repository: adopterRepository },
+    assertPassed,
+  ],
+  [
+    "fails when the candidate's minimum CLI version is numerically lower than main's",
+    { mainMinimum: minimumTenth, candidateMinimum: minimumNinth },
+    assertMinimumLowered,
+  ],
+  [
+    "fails when a bumped candidate lowers the minimum CLI version below main's",
+    { mainMinimum: minimumTenth, candidateMinimum: minimumNinth, bumped: true },
+    assertMinimumLowered,
+  ],
+  [
+    "passes when the candidate keeps main's minimum CLI version",
+    { mainMinimum: minimumTenth, candidateMinimum: minimumTenth },
+    assertPassed,
+  ],
+  [
+    "passes when the candidate raises the minimum CLI version above main's",
+    { mainMinimum: minimumNinth, candidateMinimum: minimumTenth },
+    assertPassed,
+  ],
+  [
+    "passes when main has no minimum CLI version yet",
+    { mainMinimum: null, candidateMinimum: minimumNinth },
+    assertPassed,
+  ],
+  [
+    "does not compare the minimum CLI version with main's outside rodush/grait",
+    {
+      mainMinimum: minimumTenth,
+      candidateMinimum: minimumNinth,
+      repository: adopterRepository,
+    },
     assertPassed,
   ],
   [
