@@ -15,9 +15,9 @@ import {
   assertRoleChanges,
   assertTddWriteScopes,
   handoffToImplementer,
-  completeBehaviorPreserving,
   completeImplementation,
-  findBehaviorPreservingDeclarations,
+  completeTestFreeCorrection,
+  isTestPath,
   returnToTester,
 } from "./lib/tdd.mjs";
 import {
@@ -28,13 +28,18 @@ import {
 } from "./lib/freshness.mjs";
 import { readReplyRequest } from "./lib/thread-reply.mjs";
 import { implementerChangedPaths, reviewGit } from "./lib/review-recovery.mjs";
-import { assertApplicationRunner, selectTestFiles, verifyCommits } from "./lib/verification.mjs";
+import {
+  assertApplicationRunner,
+  changedTestFiles,
+  selectTestFiles,
+  verifyCommits,
+} from "./lib/verification.mjs";
 import {
   CLI_COMMANDS,
   CLI_OPTIONS,
   DECISION_ACTIONS,
   HARNESS,
-  MIN_BEHAVIOR_PRESERVING_CYCLE,
+  MIN_CORRECTION_CYCLE,
   ORCHESTRATOR_COMMANDS,
   ROLES,
   SKILL_ROOTS,
@@ -50,30 +55,6 @@ import {
   skillPath,
   worktreesDirectory,
 } from "./lib/naming.mjs";
-
-/**
- * Finds the unused operator declaration that closes a tester-owned correction cycle.
- * @param {object} options Local context, issue number, and the current handoff record.
- * @returns {Promise<object|undefined>} The declaration, or undefined when the ticket has none.
- * @throws {Error} If only non-operators declared or every declaration already closed a cycle.
- */
-async function findDeclaration({ context, number, tdd }) {
-  const comments = await context.api.list(`repos/${context.repo}/issues/${number}/comments`);
-  const { declarations, rejected } = findBehaviorPreservingDeclarations(
-    comments,
-    context.config.humanOperators,
-  );
-  const used = new Set((tdd.behaviorPreserving || []).map((entry) => entry.commentId));
-  const available = declarations.find((declaration) => !used.has(declaration.commentId));
-  if (available) return available;
-  if (declarations.length)
-    throw new Error("Every operator declaration on the ticket already closed an earlier cycle");
-  if (rejected)
-    throw new Error(
-      "A behavior-preserving declaration must come from a configured operator (humanOperators)",
-    );
-  return undefined;
-}
 
 /**
  * Accepts a rewritten branch only while the tester owns it and the central repository has no
@@ -308,15 +289,14 @@ export async function orchestratorMain() {
         delete tdd.testFiles;
         delete tdd.acceptedRed;
       }
-      const declaration =
+      // A tester-owned correction cycle that changed no tests closes with Green alone.
+      const testFree =
         task === ORCHESTRATOR_COMMANDS.VERIFY &&
         tdd.owner === ROLES.TESTER &&
         values[ORCHESTRATOR_OPTIONS.PHASE] === TDD_STAGES.GREEN &&
-        tdd.cycle >= MIN_BEHAVIOR_PRESERVING_CYCLE
-          ? await findDeclaration({ context, number, tdd })
-          : undefined;
+        tdd.cycle >= MIN_CORRECTION_CYCLE;
       const changedPaths =
-        task !== ORCHESTRATOR_COMMANDS.NEXT && (tdd.owner === ROLES.IMPLEMENTER || declaration)
+        task !== ORCHESTRATOR_COMMANDS.NEXT && (tdd.owner === ROLES.IMPLEMENTER || testFree)
           ? await implementerChangedPaths({
               root: process.cwd(),
               git: command,
@@ -332,7 +312,6 @@ export async function orchestratorMain() {
                     .default_branch,
                   token: context.api.token,
                 }),
-              baseline: tdd.baseline,
               redHead: tdd.head,
               head,
             })
@@ -425,7 +404,7 @@ export async function orchestratorMain() {
             await context.project.move(item, context.config.statuses.inProgress);
           }
         }
-        // Used declarations and the Red IDs a declared Green must pass outlive the cycle.
+        // The accepted Red and its IDs outlive the cycle, so a test-free correction can close with Green.
         state.tdd = {
           ...createHandoff({
             issue: number,
@@ -437,23 +416,26 @@ export async function orchestratorMain() {
           }),
           expectedFailures: tdd.expectedFailures,
           acceptedRed: acceptedRedOf(tdd),
-          behaviorPreserving: tdd.behaviorPreserving,
         };
         state.fixPR = prNumber;
       } else {
-        if (declaration)
-          // A declared cycle may touch tests, documentation, or implementation, never protected paths.
-          for (const file of paths)
-            try {
-              assertRoleChanges([file], ROLES.TESTER, context.config);
-            } catch {
-              assertRoleChanges([file], ROLES.IMPLEMENTER, context.config);
-            }
-        else assertRoleChanges(paths, tdd.owner, context.config);
+        if (testFree) {
+          const changedTest = changedPaths.find((path) => isTestPath(path, context.config));
+          if (changedTest)
+            throw new Error(
+              `A correction cycle that changes tests needs a Red: ${changedTest} changed since the cycle started; run verify --phase red`,
+            );
+          if (!tdd.acceptedRed || !tdd.expectedFailures?.length)
+            throw new Error(
+              "A correction cycle without an accepted earlier Red needs a Red; run verify --phase red",
+            );
+        }
+        // A test-free correction may change implementation paths, never tests or protected paths.
+        assertRoleChanges(paths, testFree ? ROLES.IMPLEMENTER : tdd.owner, context.config);
         if (task === ORCHESTRATOR_COMMANDS.HANDOFF) {
           state.tdd = returnToTester({ ...tdd, head }, values[ORCHESTRATOR_OPTIONS.REASON]);
         } else {
-          const phase = declaration
+          const phase = testFree
             ? TDD_STAGES.GREEN
             : tdd.owner === ROLES.TESTER
               ? TDD_STAGES.RED
@@ -461,23 +443,30 @@ export async function orchestratorMain() {
                 ? TDD_STAGES.GREEN
                 : null;
           if (!phase || values[ORCHESTRATOR_OPTIONS.PHASE] !== phase)
-            throw new Error("Verification phase must match the current exclusive role owner");
+            throw new Error(
+              phase === TDD_STAGES.RED
+                ? "This tester-owned cycle needs a Red; run verify --phase red"
+                : "Verification phase must match the current exclusive role owner",
+            );
           const expectedFile = phase === TDD_STAGES.RED && values[ORCHESTRATOR_OPTIONS.EXPECTED];
-          const expectedFailures = declaration
-            ? tdd.expectedFailures
-            : expectedFile
-              ? JSON.parse(await readFile(expectedFile, "utf8"))
-              : phase === TDD_STAGES.GREEN
-                ? tdd.expectedFailures
-                : undefined;
+          const expectedFailures = expectedFile
+            ? JSON.parse(await readFile(expectedFile, "utf8"))
+            : phase === TDD_STAGES.GREEN
+              ? tdd.expectedFailures
+              : undefined;
           const runner = context.config.tdd.runner;
-          const testFiles = runner.command.includes(TEST_FILES_PLACEHOLDER)
-            ? await selectTestFiles({
+          const focused = runner.command.includes(TEST_FILES_PLACEHOLDER);
+          const accepted = testFree
+            ? tdd.acceptedRed
+            : { baseline: tdd.baseline, redHead: phase === TDD_STAGES.RED ? head : tdd.redHead };
+          const testFiles = focused
+            ? (accepted.testFiles ??
+              (await selectTestFiles({
                 root: process.cwd(),
-                baseline: tdd.baseline,
-                redHead: phase === TDD_STAGES.RED || declaration ? head : tdd.redHead,
+                baseline: accepted.baseline,
+                redHead: accepted.redHead,
                 config: context.config,
-              })
+              })))
             : undefined;
           if (
             phase === TDD_STAGES.GREEN &&
@@ -490,15 +479,24 @@ export async function orchestratorMain() {
             issue: number,
             acceptanceDigest: tdd.acceptanceDigest,
             head,
-            baseline: phase === TDD_STAGES.RED || declaration ? tdd.baseline : tdd.redHead,
+            baseline: phase === TDD_STAGES.RED ? tdd.baseline : accepted.redHead,
             phase,
             expectedFailures,
-            behaviorPreserving: Boolean(declaration),
+            // Green also runs the tests a default-branch merge brought in since the accepted Red.
+            inheritedTestFiles:
+              focused && phase === TDD_STAGES.GREEN
+                ? await changedTestFiles({
+                    root: process.cwd(),
+                    baseline: accepted.redHead,
+                    head,
+                    config: context.config,
+                  })
+                : [],
             runner,
             testFiles,
           });
-          state.tdd = declaration
-            ? completeBehaviorPreserving({ ...tdd, head }, report, declaration)
+          state.tdd = testFree
+            ? completeTestFreeCorrection({ ...tdd, head }, report)
             : phase === TDD_STAGES.RED
               ? handoffToImplementer({ ...tdd, head }, report, expectedFailures)
               : completeImplementation({ ...tdd, head }, report);

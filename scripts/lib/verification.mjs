@@ -46,25 +46,34 @@ export function assertApplicationRunner(runner) {
 }
 
 /**
- * Selects the changed test files for focused verification.
- * @param {object} options Verification root, baseline, Red head, and workflow config.
- * @returns {Promise<string[]>} Changed test files selected for focused verification.
- * @throws {Error} If no accepted test files were changed at the Red head.
+ * Lists the focused test files that exist at `head` and changed since `baseline`.
+ * @param {object} options Verification root, exact commits, and workflow config.
+ * @returns {Promise<string[]>} Changed focused test files, possibly none.
  */
-export async function selectTestFiles({ root, baseline, redHead, config, git = command }) {
+export async function changedTestFiles({ root, baseline, head, config, git = command }) {
   const { stdout } = await git(
     "git",
-    ["diff", "--no-renames", "--diff-filter=ACMT", "--name-only", "-z", baseline, redHead],
+    ["diff", "--no-renames", "--diff-filter=ACMT", "--name-only", "-z", baseline, head],
     { cwd: root, env: { ...withoutCredentials(), GIT_NO_REPLACE_OBJECTS: "1" } },
   );
   const patterns = config.tdd.runner.filePatterns;
-  const files = stdout
+  return stdout
     .split("\0")
     .filter(
       (file) =>
         isTestPath(file, config) &&
         (!patterns || patterns.some((pattern) => matchesGlob(file, pattern))),
     );
+}
+
+/**
+ * Selects the changed test files for focused verification.
+ * @param {object} options Verification root, baseline, Red head, and workflow config.
+ * @returns {Promise<string[]>} Changed test files selected for focused verification.
+ * @throws {Error} If no accepted test files were changed at the Red head.
+ */
+export async function selectTestFiles({ root, baseline, redHead, config, git = command }) {
+  const files = await changedTestFiles({ root, baseline, head: redHead, config, git });
   if (!files.length)
     throw new Error("Focused verification requires changed acceptance test files at the Red head");
   return files;
@@ -96,6 +105,7 @@ async function snapshotTestFiles(cwd, testFiles, allowMissing) {
 /**
  * Verifies the accepted commit snapshots for the requested phase.
  * @param {object} options Accepted commit, issue, phase, runner, and test-selection data.
+ * @param {string[]} [options.inheritedTestFiles] Focused tests a default-branch merge brought in; only the candidate runs them.
  * @returns {Promise<object>} Sanitized verification report bound to the accepted commits.
  * @throws {Error} If snapshots, runner output, or phase evidence is invalid.
  */
@@ -105,7 +115,7 @@ export async function verifyCommits({
   baseline,
   phase,
   expectedFailures,
-  behaviorPreserving = false,
+  inheritedTestFiles = [],
   issue,
   acceptanceDigest,
   runner,
@@ -127,9 +137,10 @@ export async function verifyCommits({
      * Runs the configured test adapter in an isolated snapshot of a commit.
      * @param {string} sha Exact commit SHA to archive.
      * @param {string} name Snapshot label used for the working directory and report.
+     * @param {string[]} [files] Focused test files to run in the snapshot.
      * @returns {Promise<object>} Test adapter report for the snapshot.
      */
-    const run = async (sha, name) => {
+    const run = async (sha, name, files = testFiles) => {
       const cwd = join(temporary, name);
       await mkdir(cwd);
       const archive = join(temporary, `${name}.tar`);
@@ -139,7 +150,7 @@ export async function verifyCommits({
       });
       await command("tar", ["-xf", archive, "-C", cwd]);
       const selected = focused
-        ? await snapshotTestFiles(cwd, testFiles, phase === TDD_STAGES.RED && name === "baseline")
+        ? await snapshotTestFiles(cwd, files, phase === TDD_STAGES.RED && name === "baseline")
         : [];
       if (focused && !selected.length) return { passed: [], failed: [], infrastructureErrors: [] };
       const home = join(temporary, `${name}-home`);
@@ -206,12 +217,8 @@ export async function verifyCommits({
         infrastructureErrors: report.infrastructureErrors,
       };
     };
-    // A declared behavior-preserving cycle has no Red; only the exact head runs.
-    const base = behaviorPreserving ? undefined : await run(baseline, "baseline");
-    if (behaviorPreserving) {
-      if (phase !== TDD_STAGES.GREEN)
-        throw new Error("Only Green can close a behavior-preserving cycle");
-    } else if (phase === TDD_STAGES.GREEN)
+    const base = await run(baseline, "baseline");
+    if (phase === TDD_STAGES.GREEN)
       validateEvidence(
         { ...base, ...binding, phase: TDD_STAGES.RED, baselinePassed: true },
         { ...binding, phase: TDD_STAGES.RED, expectedFailures },
@@ -221,7 +228,15 @@ export async function verifyCommits({
         { ...base, ...binding, phase: TDD_STAGES.GREEN, baselinePassed: true },
         { ...binding, phase: TDD_STAGES.GREEN },
       );
-    const report = { ...(await run(head, "candidate")), ...binding, baselinePassed: true };
+    const candidateFiles =
+      focused && phase === TDD_STAGES.GREEN
+        ? [...new Set([...testFiles, ...inheritedTestFiles])]
+        : testFiles;
+    const report = {
+      ...(await run(head, "candidate", candidateFiles)),
+      ...binding,
+      baselinePassed: true,
+    };
     validateEvidence(report, { ...binding, expectedFailures });
     return report;
   } finally {

@@ -2,6 +2,14 @@
 
 Changes that affect you when you install or upgrade [`@rodush/grait`](https://www.npmjs.com/package/@rodush/grait), and any action to take, newest version first. Versions published before this changelog was introduced are not listed.
 
+## 0.18.0
+
+[@rodush/grait 0.18.0 on npm](https://www.npmjs.com/package/@rodush/grait/v/0.18.0)
+
+- The operator `behavior-preserving:` declaration is removed; no human takes part in the TDD loop. A tester-owned correction cycle (cycle 2 or later) that changes no tests since it started closes with `verify --phase green` alone and may change implementation paths, never tests or protected paths. Its Green reruns the earlier accepted Red and must pass every test ID recorded as failing at Red. A cycle that changes tests, renames, or drops a Red test needs a Red, and the refusal says so. A `behavior-preserving:` comment has no effect; ledgers that recorded a declaration still load and recover review.
+- After a merge from the default branch, including its resolution of conflicts on test paths, the merged head needs only Green, CI, and re-review, with no new Red. Green and `resume-review` also run the tests the merge brought in; a failing one refuses `resume-review`, names the test ID, and points to `grait orchestrator next`. A new PR-specific test path still needs a fresh tester handoff. `next --ci` releases an unused review reservation on the failed head.
+  - Action: None. A `behavior-preserving:` comment is no longer needed. Upgrade managed files to receive the updated `grait-orchestrator` skill and TDD docs.
+
 ## 0.17.0
 
 [@rodush/grait 0.17.0 on npm](https://www.npmjs.com/package/@rodush/grait/v/0.17.0)
