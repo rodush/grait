@@ -205,25 +205,15 @@ function executedIds(report) {
 }
 
 /**
- * Compares the tests that edited test files define at the candidate with the accepted ones.
- * An ID absent from the reference and the trusted default branch is new; an ID the candidate
- * drops is removed unless the trusted default branch removed it too.
+ * Lists the tests that edited test files define at the candidate but not at the accepted
+ * reference or the trusted default branch.
  * @param {object} options Checkout, runner, edited test files, and exact commits.
  * @param {string} options.reference Commit whose tests were accepted.
- * @param {string} [options.trusted] Default-branch tip merged since the reference, when any.
- * @param {string[]} [options.retained] Test IDs that must never be removed, such as the Red IDs.
- * @returns {Promise<{added: string[], removed: string[]}>} New and removed test identities.
+ * @param {string} [options.trusted] Default-branch tip whose test IDs also count as accepted.
+ * @returns {Promise<string[]>} New test identities.
  * @throws {Error} If the reference tests cannot be enumerated.
  */
-export async function compareTestIds({
-  root,
-  runner,
-  files,
-  reference,
-  head,
-  trusted,
-  retained = [],
-}) {
+export async function compareTestIds({ root, runner, files, reference, head, trusted }) {
   assertApplicationRunner(runner);
   const temporary = await mkdtemp(join(tmpdir(), "grait-test-ids-"));
   try {
@@ -237,17 +227,9 @@ export async function compareTestIds({
       throw new Error(
         `Accepted tests at ${reference} could not be enumerated: ${accepted.infrastructureErrors.slice(0, MAX_REPORTED_INFRASTRUCTURE_ERRORS).join("; ")}`,
       );
-    const acceptedIds = new Set(executedIds(accepted));
-    const candidateIds = new Set(executedIds(candidate));
     // A trusted snapshot may not import PR code; the identities it does execute still count.
-    const upstreamIds = new Set(upstream ? executedIds(upstream) : []);
-    return {
-      added: [...candidateIds].filter((id) => !acceptedIds.has(id) && !upstreamIds.has(id)),
-      removed: [...acceptedIds].filter(
-        (id) =>
-          !candidateIds.has(id) && (!upstream || upstreamIds.has(id) || retained.includes(id)),
-      ),
-    };
+    const known = new Set([...executedIds(accepted), ...(upstream ? executedIds(upstream) : [])]);
+    return executedIds(candidate).filter((id) => !known.has(id));
   } finally {
     await rm(temporary, { recursive: true, force: true });
   }

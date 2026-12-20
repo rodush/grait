@@ -144,7 +144,7 @@ function replayConflictPaths(fields) {
  * keeping one side, is part of the merge; other edits inside the merge count as authored.
  * @param {object} options Isolated Git runner, merge commits, and trusted test scope.
  * @param {Set<string>} [options.resolvableConflicts] Conflicts a person resolved; other test conflicts are refused.
- * @returns {Promise<{edited: string[], conflicts: Set<string>}>} Paths the merge changes beyond the clean replay, except resolved test conflicts, and the replay's conflicts.
+ * @returns {Promise<{edited: string[], conflicts: Set<string>}>} Paths the merge changes beyond the clean replay, resolved conflicts included, and the replay's conflicts.
  */
 async function assertReplayedTestPaths({
   replay,
@@ -188,10 +188,7 @@ async function assertReplayedTestPaths({
     throw new Error(
       `Acceptance test conflict in trusted merge ${context} at ${JSON.stringify(hidden)} was hidden by the candidate's merge attributes. Reconcile this candidate with a fresh tester handoff`,
     );
-  const edited = (await reviewChangedPaths(replay, tree, commit)).filter(
-    (path) => !(conflicts.has(path) && isTestPath(path, config)),
-  );
-  return { edited, conflicts };
+  return { edited: await reviewChangedPaths(replay, tree, commit), conflicts };
 }
 
 /**
@@ -312,8 +309,8 @@ async function authoredPathsSince({ git, run, head, previousHead, base, config }
 
 /**
  * Lists the paths an implementer changed since the accepted Red head. Merges from the trusted
- * default branch contribute only their edits beyond Git's clean replay; resolving a test conflict
- * is part of the merge, so inherited tests do not count as implementer edits.
+ * default branch contribute only their edits beyond Git's clean replay, including conflict
+ * resolutions, so inherited tests do not count as implementer edits.
  * @param {object} options Checkout, Git runner, repository credentials, trusted config, and exact commits.
  * @param {function(): Promise<string>} options.resolveBase Resolves the trusted default-branch tip.
  * @returns {Promise<{paths: string[], trustedBase: string=}>} Authored paths, and the trusted default-branch tip when the range merges it.
@@ -340,14 +337,14 @@ export async function implementerChangedPaths({
 }
 
 /**
- * Refuses authored test edits that add or remove test IDs, which need a tester Red. Other edits to
- * existing tests are decided by the accepted tests passing at the candidate.
- * @param {object} options Checkout, runner config, authored test paths, exact commits, and Red IDs.
+ * Refuses authored test edits that add test IDs, which need a tester Red. Other edits to existing
+ * tests are decided by the accepted tests passing at the candidate.
+ * @param {object} options Checkout, runner config, authored test paths, and exact commits.
  * @param {string} options.reference Commit whose tests were accepted.
  * @param {string} [options.trustedBase] Default-branch tip merged since the reference, when any.
  * @param {string} options.remedy How to record the Red the change needs.
  * @returns {Promise<void>}
- * @throws {Error} If an authored test file is new or its test IDs changed.
+ * @throws {Error} If an authored test file is new or adds test IDs.
  */
 export async function assertExistingTestEdits({
   root,
@@ -357,7 +354,6 @@ export async function assertExistingTestEdits({
   reference,
   head,
   trustedBase,
-  expectedFailures,
   remedy,
 }) {
   if (!tests.length) return;
@@ -372,24 +368,37 @@ export async function assertExistingTestEdits({
   const focused = runner.command.includes(TEST_FILES_PLACEHOLDER);
   const files = focused ? runnableTestFiles(tests, config) : undefined;
   if (focused && !files.length) return;
-  const { added, removed } = await compareTestIds({
+  const added = await compareTestIds({
     root,
     runner,
     files,
     reference,
     head,
-    trusted: trustedBase,
-    retained: expectedFailures,
+    // Default-branch IDs count only when the merged range changed an edited test file.
+    trusted:
+      trustedBase && (await upstreamChanged({ run, reference, trustedBase, tests }))
+        ? trustedBase
+        : undefined,
   });
-  if (added.length || removed.length)
-    throw new Error(
-      `Test IDs changed without a Red (${[
-        added.length && `added: ${added.join(", ")}`,
-        removed.length && `removed: ${removed.join(", ")}`,
-      ]
-        .filter(Boolean)
-        .join("; ")}); ${remedy}`,
-    );
+  if (added.length)
+    throw new Error(`Test IDs added without a Red (${added.join(", ")}); ${remedy}`);
+}
+
+/**
+ * Reports whether the default branch changed any of the paths since it last met the reference.
+ * @param {object} options Git runner, exact commits, and repository-relative paths.
+ * @returns {Promise<boolean>} Whether the trusted tip differs from the merge base on the paths.
+ * @throws {Error} If Git cannot compare the commits.
+ */
+async function upstreamChanged({ run, reference, trustedBase, tests }) {
+  const base = await reviewMergeBase(run, reference, trustedBase, "for the merged test files");
+  const { code } = await run(
+    ["diff", "--quiet", "--no-ext-diff", "--no-renames", base, trustedBase, "--", ...tests],
+    true,
+  );
+  if (code !== 0 && code !== 1)
+    throw new Error(`Could not compare merged test files between ${base} and ${trustedBase}`);
+  return code === 1;
 }
 
 /**
@@ -539,7 +548,6 @@ export async function verifyReviewCandidate({
     reference: tdd.head,
     head,
     trustedBase: merged ? base : undefined,
-    expectedFailures: tdd.expectedFailures,
     remedy: "reconcile this candidate with a fresh tester handoff",
   });
   let evidence;

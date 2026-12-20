@@ -1291,11 +1291,6 @@ export class LocalOrchestrator {
       );
     const current = await this.api.request(`repos/${this.repo}/pulls/${prNumber}`);
     this.assertClaimedFixHead(current, context, "CI");
-    // The failed head will not be reviewed; the corrected head gets a fresh review reservation.
-    if (state.reviewAssignment?.head === head && !state.pendingReview) {
-      delete state.reviewAssignment;
-      await this.ledger.save(prNumber);
-    }
   }
 
   /**

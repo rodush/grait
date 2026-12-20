@@ -19,6 +19,7 @@ import {
   completeImplementation,
   completeTestFreeCorrection,
   returnToTester,
+  handOffCorrection,
 } from "./lib/tdd.mjs";
 import {
   hasPublishedBranch,
@@ -293,12 +294,14 @@ export async function orchestratorMain() {
         delete tdd.testFiles;
         delete tdd.acceptedRed;
       }
-      // A tester-owned correction cycle that changed no tests closes with Green alone.
+      // A tester-owned correction cycle that adds no test IDs closes with Green alone or hands
+      // the fix to the implementer, both under the accepted Red.
       const testFree =
-        task === ORCHESTRATOR_COMMANDS.VERIFY &&
         tdd.owner === ROLES.TESTER &&
-        values[ORCHESTRATOR_OPTIONS.PHASE] === TDD_STAGES.GREEN &&
-        tdd.cycle >= MIN_CORRECTION_CYCLE;
+        tdd.cycle >= MIN_CORRECTION_CYCLE &&
+        (task === ORCHESTRATOR_COMMANDS.HANDOFF ||
+          (task === ORCHESTRATOR_COMMANDS.VERIFY &&
+            values[ORCHESTRATOR_OPTIONS.PHASE] === TDD_STAGES.GREEN));
       const authoring =
         task !== ORCHESTRATOR_COMMANDS.NEXT && (tdd.owner === ROLES.IMPLEMENTER || testFree);
       const { paths: changedPaths, trustedBase } = authoring
@@ -416,7 +419,7 @@ export async function orchestratorMain() {
             await context.project.move(item, context.config.statuses.inProgress);
           }
         }
-        // The accepted Red, its IDs, and earlier evidence outlive the cycle, so a test-free correction can close with Green.
+        // The accepted Red and its IDs outlive the cycle, so a test-free correction can close with Green.
         state.tdd = {
           ...createHandoff({
             issue: number,
@@ -427,7 +430,6 @@ export async function orchestratorMain() {
             cycle: tdd.cycle + 1,
           }),
           expectedFailures: tdd.expectedFailures,
-          evidence: tdd.evidence,
           acceptedRed: acceptedRedOf(tdd),
         };
         state.fixPR = prNumber;
@@ -446,8 +448,24 @@ export async function orchestratorMain() {
             tdd.owner,
             context.config,
           );
+        const assertNoNewTestIds = () =>
+          assertExistingTestEdits({
+            root: process.cwd(),
+            git: command,
+            config: context.config,
+            tests: editedTests,
+            reference: tdd.head,
+            head,
+            trustedBase,
+            remedy: testFree
+              ? "run verify --phase red"
+              : `return ownership to the tester with grait orchestrator handoff --issue ${number} --reason TEXT`,
+          });
         if (task === ORCHESTRATOR_COMMANDS.HANDOFF) {
-          state.tdd = returnToTester({ ...tdd, head }, values[ORCHESTRATOR_OPTIONS.REASON]);
+          if (testFree) {
+            await assertNoNewTestIds();
+            state.tdd = handOffCorrection({ ...tdd, head }, values[ORCHESTRATOR_OPTIONS.REASON]);
+          } else state.tdd = returnToTester({ ...tdd, head }, values[ORCHESTRATOR_OPTIONS.REASON]);
         } else {
           const phase = testFree
             ? TDD_STAGES.GREEN
@@ -462,20 +480,7 @@ export async function orchestratorMain() {
                 ? "This tester-owned cycle needs a Red; run verify --phase red"
                 : "Verification phase must match the current exclusive role owner",
             );
-          if (phase === TDD_STAGES.GREEN)
-            await assertExistingTestEdits({
-              root: process.cwd(),
-              git: command,
-              config: context.config,
-              tests: editedTests,
-              reference: tdd.head,
-              head,
-              trustedBase,
-              expectedFailures: tdd.expectedFailures,
-              remedy: testFree
-                ? "run verify --phase red"
-                : `return ownership to the tester with grait orchestrator handoff --issue ${number} --reason TEXT`,
-            });
+          if (phase === TDD_STAGES.GREEN) await assertNoNewTestIds();
           const expectedFile = phase === TDD_STAGES.RED && values[ORCHESTRATOR_OPTIONS.EXPECTED];
           const expectedFailures = expectedFile
             ? JSON.parse(await readFile(expectedFile, "utf8"))

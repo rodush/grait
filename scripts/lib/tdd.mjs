@@ -410,6 +410,28 @@ export function returnToTester(state, reason) {
 }
 
 /**
+ * Hands a tester-owned correction cycle that added no test IDs to the implementer under the
+ * accepted Red, so the fix needs no new Red.
+ * @param {object} state Tester-owned correction-cycle handoff record.
+ * @param {string} reason Explanation of the production fix the implementer should make.
+ * @returns {object} Implementer-owned handoff record bound to the accepted Red.
+ */
+export function handOffCorrection(state, reason) {
+  if (state.owner !== ROLES.TESTER || state.phase !== TDD_STAGES.TESTS || !reason?.trim())
+    throw new Error("A tester correction handoff needs a tester-owned cycle and a reason");
+  const { acceptedRed, ...rest } = state;
+  if (!acceptedRed || !state.expectedFailures?.length)
+    throw new Error("A correction cycle without an accepted earlier Red needs a Red");
+  return {
+    ...rest,
+    ...acceptedRed,
+    owner: ROLES.IMPLEMENTER,
+    phase: TDD_STAGES.IMPLEMENTATION,
+    reason,
+  };
+}
+
+/**
  * Records a completed implementation and its accepted head.
  * @param {object} state Current implementer-owned handoff record.
  * @param {object} report Verified Green evidence.
