@@ -32,7 +32,7 @@ The local reviewer evaluates the exact PR head without executing contributor cod
 
 Fix and verification replies go in the original threads through `grait github reply` and `grait orchestrator reply`. Agents only reply; the human operator resolves review threads.
 
-Incremental fixes stay Review. A rethink needs an In Progress slot before redesign; wait in Review when capacity is unavailable. Each testable fix repeats tester → independent Red → implementer → independent Green; a fix that adds no test ID closes with Green alone. Fixes follow the same repository write scope as initial implementation. Fork authors apply their own branch changes; no automatic pushes to arbitrary contributor forks.
+Incremental fixes stay Review. A rethink needs an In Progress slot before redesign; wait in Review when capacity is unavailable. Each testable fix repeats tester → independent Red → implementer → independent Green; a fix that adds no test ID closes with Green alone, and its tester hands a needed production fix to the implementer without a Red. Fixes follow the same repository write scope as initial implementation. Fork authors apply their own branch changes; no automatic pushes to arbitrary contributor forks.
 
 ## Stops and completion
 
