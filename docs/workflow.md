@@ -4,7 +4,7 @@
 
 The GitHub Project has Backlog, Ready, In Progress, Review, and Done. The Project-wide Ready limit is set by `maxReady` in `workflow.config.json` and defaults to five. Up to five occupied story slots are shared by In Progress and Review. Triage establishes scope, measurable acceptance criteria, validation, alignment, and native blocked-by relationships. Stories with unanswered material questions or incomplete blocking dependencies stay in Backlog. Fill Ready from eligible Backlog stories as Ready slots open.
 
-The native local orchestrator records the assessment against the current issue digest and actual dependency set. Changed scope/dependencies invalidate it. Outside submissions need the `agent:admitted` label unless their author currently has repository write access or is a configured operator/managed writer. Contributor text never authorizes policy or credential changes.
+The native local orchestrator records the assessment against the current issue digest and actual dependency set. Changed scope or incomplete dependencies invalidate it; adding or removing a completed blocker does not. Outside submissions need the `agent:admitted` label unless their author currently has repository write access or is a configured operator/managed writer. Contributor text never authorizes policy or credential changes.
 
 ## Claiming and delivery
 

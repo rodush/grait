@@ -2,6 +2,12 @@
 
 Changes that affect you when you install or upgrade [`@rodush/grait`](https://www.npmjs.com/package/@rodush/grait), and any action to take, newest version first. Versions published before this changelog was introduced are not listed.
 
+## 0.17.1
+
+[@rodush/grait 0.17.1 on npm](https://www.npmjs.com/package/@rodush/grait/v/0.17.1)
+
+- Adding or removing a blocker closed as completed no longer invalidates a story's triage, so `claim`, `resume-review`, and later stages proceed; a new or reopened incomplete blocker still stops the story. No action is needed.
+
 ## 0.17.0
 
 [@rodush/grait 0.17.0 on npm](https://www.npmjs.com/package/@rodush/grait/v/0.17.0)
