@@ -4,7 +4,12 @@ import { join, matchesGlob } from "node:path";
 import { packageResource, bundledRuntime, runtimeFile } from "./runtime-resources.mjs";
 import { command, withoutCredentials } from "./setup-process.mjs";
 import { isTestPath, validateEvidence } from "./tdd.mjs";
-import { INTERNAL_FLAGS, TDD_STAGES, TEST_FILES_PLACEHOLDER } from "./constants.mjs";
+import {
+  INTERNAL_FLAGS,
+  MAX_REPORTED_INFRASTRUCTURE_ERRORS,
+  TDD_STAGES,
+  TEST_FILES_PLACEHOLDER,
+} from "./constants.mjs";
 
 /**
  * Confirms the configured application test runner is usable.
@@ -56,14 +61,22 @@ export async function changedTestFiles({ root, baseline, head, config, git = com
     ["diff", "--no-renames", "--diff-filter=ACMT", "--name-only", "-z", baseline, head],
     { cwd: root, env: { ...withoutCredentials(), GIT_NO_REPLACE_OBJECTS: "1" } },
   );
+  return runnableTestFiles(stdout.split("\0"), config);
+}
+
+/**
+ * Keeps the test paths the focused runner executes.
+ * @param {string[]} paths Repository-relative paths.
+ * @param {object} config Workflow configuration.
+ * @returns {string[]} Test files the configured runner selects.
+ */
+export function runnableTestFiles(paths, config) {
   const patterns = config.tdd.runner.filePatterns;
-  return stdout
-    .split("\0")
-    .filter(
-      (file) =>
-        isTestPath(file, config) &&
-        (!patterns || patterns.some((pattern) => matchesGlob(file, pattern))),
-    );
+  return paths.filter(
+    (file) =>
+      isTestPath(file, config) &&
+      (!patterns || patterns.some((pattern) => matchesGlob(file, pattern))),
+  );
 }
 
 /**
@@ -100,6 +113,146 @@ async function snapshotTestFiles(cwd, testFiles, allowMissing) {
   return files;
 }
 
+/**
+ * Runs the configured test adapter in an isolated snapshot of a commit.
+ * @param {object} options Checkout, scratch directory, runner, exact commit, snapshot label, and focused files.
+ * @param {boolean} [options.allowMissing=false] Whether focused files absent from the snapshot are skipped.
+ * @returns {Promise<object>} Sanitized test adapter report for the snapshot.
+ * @throws {Error} If the snapshot or the adapter report is invalid.
+ */
+async function runSnapshot({ root, temporary, runner, sha, name, files, allowMissing = false }) {
+  const focused = runner.command.includes(TEST_FILES_PLACEHOLDER);
+  const cwd = join(temporary, name);
+  await mkdir(cwd);
+  const archive = join(temporary, `${name}.tar`);
+  await command("git", ["archive", "--format=tar", `--output=${archive}`, sha], {
+    cwd: root,
+    env: { ...withoutCredentials(), GIT_NO_REPLACE_OBJECTS: "1" },
+  });
+  await command("tar", ["-xf", archive, "-C", cwd]);
+  const selected = focused ? await snapshotTestFiles(cwd, files, allowMissing) : [];
+  if (focused && !selected.length) return { passed: [], failed: [], infrastructureErrors: [] };
+  const home = join(temporary, `${name}-home`);
+  await mkdir(home);
+  const env = {
+    PATH: process.env.PATH,
+    ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+    HOME: home,
+    USERPROFILE: home,
+    TMPDIR: home,
+    NPM_CONFIG_CACHE: join(home, "npm-cache"),
+    NPM_CONFIG_USERCONFIG: join(home, "npmrc"),
+    NPM_CONFIG_IGNORE_SCRIPTS: "true",
+    NPM_CONFIG_MIN_RELEASE_AGE: "3",
+    CI: "true",
+  };
+  if (runner.install?.length)
+    await command(runner.install[0], runner.install.slice(1), { cwd, env });
+  const args = runner.command.flatMap((arg) => {
+    if (arg === TEST_FILES_PLACEHOLDER) return selected;
+    if (focused && arg === "{nodeAdapter}")
+      return bundledRuntime
+        ? [runtimeFile, INTERNAL_FLAGS.NODE_ADAPTER, INTERNAL_FLAGS.LITERAL_FILES]
+        : [packageResource("scripts/adapters/node-suite.mjs"), INTERNAL_FLAGS.LITERAL_FILES];
+    if (bundledRuntime && arg.includes("{nodeAdapter}")) {
+      if (arg !== "{nodeAdapter}")
+        throw new Error("Use {nodeAdapter} as a separate command argument");
+      return [runtimeFile, INTERNAL_FLAGS.NODE_ADAPTER];
+    }
+    return [arg.replaceAll("{nodeAdapter}", packageResource("scripts/adapters/node-suite.mjs"))];
+  });
+  const result = await command(args[0], args.slice(1), { cwd, env, allowFailure: true });
+  let report;
+  try {
+    report = JSON.parse(result.stdout);
+  } catch {
+    throw new Error(
+      "Test adapter must emit one bounded JSON report; raw test output is not handed to implementation",
+    );
+  }
+  if (
+    !Array.isArray(report.passed) ||
+    !Array.isArray(report.failed) ||
+    !Array.isArray(report.infrastructureErrors) ||
+    Buffer.byteLength(result.stdout) > 100000
+  )
+    throw new Error("Test adapter returned an invalid report");
+  if (
+    ![0, 1].includes(result.code) ||
+    (result.code === 0) !== (!report.failed.length && !report.infrastructureErrors.length)
+  )
+    throw new Error("Test adapter report disagrees with its exit status");
+  // Publish only explicitly public adapter observations, never arbitrary report fields.
+  const { sanitizeObservation } = await import("../adapters/test-observation.mjs");
+  return {
+    passed: report.passed,
+    failed: report.failed.map((test) => ({
+      id: test.id,
+      kind: test.kind,
+      ...(test.observation ? { observation: sanitizeObservation(test.observation) } : {}),
+    })),
+    infrastructureErrors: report.infrastructureErrors,
+  };
+}
+
+/**
+ * Lists the test identities a report executed.
+ * @param {object} report Sanitized test adapter report.
+ * @returns {string[]} Passed and failed test identities.
+ */
+function executedIds(report) {
+  return [...report.passed, ...report.failed.map((test) => test.id)];
+}
+
+/**
+ * Compares the tests that edited test files define at the candidate with the accepted ones.
+ * An ID absent from the reference and the trusted default branch is new; an ID the candidate
+ * drops is removed unless the trusted default branch removed it too.
+ * @param {object} options Checkout, runner, edited test files, and exact commits.
+ * @param {string} options.reference Commit whose tests were accepted.
+ * @param {string} [options.trusted] Default-branch tip merged since the reference, when any.
+ * @param {string[]} [options.retained] Test IDs that must never be removed, such as the Red IDs.
+ * @returns {Promise<{added: string[], removed: string[]}>} New and removed test identities.
+ * @throws {Error} If the reference tests cannot be enumerated.
+ */
+export async function compareTestIds({
+  root,
+  runner,
+  files,
+  reference,
+  head,
+  trusted,
+  retained = [],
+}) {
+  assertApplicationRunner(runner);
+  const temporary = await mkdtemp(join(tmpdir(), "grait-test-ids-"));
+  try {
+    const options = { root, temporary, runner, files, allowMissing: true };
+    const [accepted, candidate, upstream] = await Promise.all([
+      runSnapshot({ ...options, sha: reference, name: "reference" }),
+      runSnapshot({ ...options, sha: head, name: "candidate" }),
+      trusted && runSnapshot({ ...options, sha: trusted, name: "trusted" }),
+    ]);
+    if (accepted.infrastructureErrors.length)
+      throw new Error(
+        `Accepted tests at ${reference} could not be enumerated: ${accepted.infrastructureErrors.slice(0, MAX_REPORTED_INFRASTRUCTURE_ERRORS).join("; ")}`,
+      );
+    const acceptedIds = new Set(executedIds(accepted));
+    const candidateIds = new Set(executedIds(candidate));
+    // A trusted snapshot may not import PR code; the identities it does execute still count.
+    const upstreamIds = new Set(upstream ? executedIds(upstream) : []);
+    return {
+      added: [...candidateIds].filter((id) => !acceptedIds.has(id) && !upstreamIds.has(id)),
+      removed: [...acceptedIds].filter(
+        (id) =>
+          !candidateIds.has(id) && (!upstream || upstreamIds.has(id) || retained.includes(id)),
+      ),
+    };
+  } finally {
+    await rm(temporary, { recursive: true, force: true });
+  }
+}
+
 // Runs committed snapshots, not the mutable agent checkout. This strips process
 // credentials but is not an OS sandbox: use an isolated host for untrusted tests.
 /**
@@ -134,89 +287,22 @@ export async function verifyCommits({
   const binding = { issue, acceptanceDigest, head, baseline, phase, ...(focused && { testFiles }) };
   try {
     /**
-     * Runs the configured test adapter in an isolated snapshot of a commit.
+     * Runs one snapshot of this verification.
      * @param {string} sha Exact commit SHA to archive.
      * @param {string} name Snapshot label used for the working directory and report.
      * @param {string[]} [files] Focused test files to run in the snapshot.
      * @returns {Promise<object>} Test adapter report for the snapshot.
      */
-    const run = async (sha, name, files = testFiles) => {
-      const cwd = join(temporary, name);
-      await mkdir(cwd);
-      const archive = join(temporary, `${name}.tar`);
-      await command("git", ["archive", "--format=tar", `--output=${archive}`, sha], {
-        cwd: root,
-        env: { ...withoutCredentials(), GIT_NO_REPLACE_OBJECTS: "1" },
+    const run = (sha, name, files = testFiles) =>
+      runSnapshot({
+        root,
+        temporary,
+        runner,
+        sha,
+        name,
+        files,
+        allowMissing: phase === TDD_STAGES.RED && name === "baseline",
       });
-      await command("tar", ["-xf", archive, "-C", cwd]);
-      const selected = focused
-        ? await snapshotTestFiles(cwd, files, phase === TDD_STAGES.RED && name === "baseline")
-        : [];
-      if (focused && !selected.length) return { passed: [], failed: [], infrastructureErrors: [] };
-      const home = join(temporary, `${name}-home`);
-      await mkdir(home);
-      const env = {
-        PATH: process.env.PATH,
-        ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
-        HOME: home,
-        USERPROFILE: home,
-        TMPDIR: home,
-        NPM_CONFIG_CACHE: join(home, "npm-cache"),
-        NPM_CONFIG_USERCONFIG: join(home, "npmrc"),
-        NPM_CONFIG_IGNORE_SCRIPTS: "true",
-        NPM_CONFIG_MIN_RELEASE_AGE: "3",
-        CI: "true",
-      };
-      if (runner.install?.length)
-        await command(runner.install[0], runner.install.slice(1), { cwd, env });
-      const args = runner.command.flatMap((arg) => {
-        if (arg === TEST_FILES_PLACEHOLDER) return selected;
-        if (focused && arg === "{nodeAdapter}")
-          return bundledRuntime
-            ? [runtimeFile, INTERNAL_FLAGS.NODE_ADAPTER, INTERNAL_FLAGS.LITERAL_FILES]
-            : [packageResource("scripts/adapters/node-suite.mjs"), INTERNAL_FLAGS.LITERAL_FILES];
-        if (bundledRuntime && arg.includes("{nodeAdapter}")) {
-          if (arg !== "{nodeAdapter}")
-            throw new Error("Use {nodeAdapter} as a separate command argument");
-          return [runtimeFile, INTERNAL_FLAGS.NODE_ADAPTER];
-        }
-        return [
-          arg.replaceAll("{nodeAdapter}", packageResource("scripts/adapters/node-suite.mjs")),
-        ];
-      });
-      const result = await command(args[0], args.slice(1), { cwd, env, allowFailure: true });
-      let report;
-      try {
-        report = JSON.parse(result.stdout);
-      } catch {
-        throw new Error(
-          "Test adapter must emit one bounded JSON report; raw test output is not handed to implementation",
-        );
-      }
-      if (
-        !Array.isArray(report.passed) ||
-        !Array.isArray(report.failed) ||
-        !Array.isArray(report.infrastructureErrors) ||
-        Buffer.byteLength(result.stdout) > 100000
-      )
-        throw new Error("Test adapter returned an invalid report");
-      if (
-        ![0, 1].includes(result.code) ||
-        (result.code === 0) !== (!report.failed.length && !report.infrastructureErrors.length)
-      )
-        throw new Error("Test adapter report disagrees with its exit status");
-      // Publish only explicitly public adapter observations, never arbitrary report fields.
-      const { sanitizeObservation } = await import("../adapters/test-observation.mjs");
-      return {
-        passed: report.passed,
-        failed: report.failed.map((test) => ({
-          id: test.id,
-          kind: test.kind,
-          ...(test.observation ? { observation: sanitizeObservation(test.observation) } : {}),
-        })),
-        infrastructureErrors: report.infrastructureErrors,
-      };
-    };
     const base = await run(baseline, "baseline");
     if (phase === TDD_STAGES.GREEN)
       validateEvidence(

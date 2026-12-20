@@ -11,13 +11,13 @@ import { resolveRoleProfile } from "./lib/role-profiles.mjs";
 import { assertWorkerCheckout, withWorkerHandoff } from "./lib/worker-handoff.mjs";
 import {
   acceptedRedOf,
+  assertAuthoredChanges,
   createHandoff,
   assertRoleChanges,
   assertTddWriteScopes,
   handoffToImplementer,
   completeImplementation,
   completeTestFreeCorrection,
-  isTestPath,
   returnToTester,
 } from "./lib/tdd.mjs";
 import {
@@ -27,7 +27,11 @@ import {
   missingGreenMessage,
 } from "./lib/freshness.mjs";
 import { readReplyRequest } from "./lib/thread-reply.mjs";
-import { implementerChangedPaths, reviewGit } from "./lib/review-recovery.mjs";
+import {
+  assertExistingTestEdits,
+  implementerChangedPaths,
+  reviewGit,
+} from "./lib/review-recovery.mjs";
 import {
   assertApplicationRunner,
   changedTestFiles,
@@ -295,32 +299,33 @@ export async function orchestratorMain() {
         tdd.owner === ROLES.TESTER &&
         values[ORCHESTRATOR_OPTIONS.PHASE] === TDD_STAGES.GREEN &&
         tdd.cycle >= MIN_CORRECTION_CYCLE;
-      const changedPaths =
-        task !== ORCHESTRATOR_COMMANDS.NEXT && (tdd.owner === ROLES.IMPLEMENTER || testFree)
-          ? await implementerChangedPaths({
-              root: process.cwd(),
-              git: command,
-              repo: context.repo,
-              token: context.api.token,
-              config: context.config,
-              resolveBase: async () =>
-                fetchRemoteTip({
-                  root: process.cwd(),
-                  git: command,
-                  repo: context.repo,
-                  defaultBranch: (await context.api.request(`repos/${context.repo}`))
-                    .default_branch,
-                  token: context.api.token,
-                }),
-              redHead: tdd.head,
-              head,
-            })
-          : (
+      const authoring =
+        task !== ORCHESTRATOR_COMMANDS.NEXT && (tdd.owner === ROLES.IMPLEMENTER || testFree);
+      const { paths: changedPaths, trustedBase } = authoring
+        ? await implementerChangedPaths({
+            root: process.cwd(),
+            git: command,
+            repo: context.repo,
+            token: context.api.token,
+            config: context.config,
+            resolveBase: async () =>
+              fetchRemoteTip({
+                root: process.cwd(),
+                git: command,
+                repo: context.repo,
+                defaultBranch: (await context.api.request(`repos/${context.repo}`)).default_branch,
+                token: context.api.token,
+              }),
+            redHead: tdd.head,
+            head,
+          })
+        : {
+            paths: (
               await command("git", ["diff", "--no-renames", "--name-only", "-z", tdd.head, head])
             ).stdout
               .split("\0")
-              .filter(Boolean);
-      const paths = changedPaths.map((filename) => ({ filename }));
+              .filter(Boolean),
+          };
       if (task === ORCHESTRATOR_COMMANDS.NEXT) {
         const prNumber = Number(values[CLI_OPTIONS.PR]);
         if (!/^[1-9]\d*$/.test(values[CLI_OPTIONS.PR] || "") || !Number.isSafeInteger(prNumber))
@@ -328,9 +333,16 @@ export async function orchestratorMain() {
         const pr = await context.api.request(`repos/${context.repo}/pulls/${prNumber}`);
         const fixContext = { prNumber, issue: number, branch, head };
         if (values[ORCHESTRATOR_OPTIONS.CI]) {
-          if (!hasCurrentGreen(state, head) || state.fixPR)
-            throw new Error("CI correction requires the previous Green handoff at this exact head");
-          await orchestrator.authorizeCiFix(pr, fixContext);
+          // Review recovery recorded the Green it refused on a head past the recorded Green.
+          const refusedGreen =
+            state.refusedGreen?.head === head &&
+            state.refusedGreen.previousHead === tdd.head &&
+            tdd.phase === TDD_STAGES.REVIEW;
+          if ((!hasCurrentGreen(state, head) && !refusedGreen) || state.fixPR)
+            throw new Error(
+              "CI correction requires the previous Green handoff, or a Green refused by resume-review, at this exact head",
+            );
+          await orchestrator.authorizeCiFix(pr, fixContext, { refusedGreen });
         } else {
           const { state: reviewState } = await orchestrator.ledger.load(pr.number);
           const decision = (await import("./lib/policy.mjs")).loopDecision(
@@ -404,7 +416,7 @@ export async function orchestratorMain() {
             await context.project.move(item, context.config.statuses.inProgress);
           }
         }
-        // The accepted Red and its IDs outlive the cycle, so a test-free correction can close with Green.
+        // The accepted Red, its IDs, and earlier evidence outlive the cycle, so a test-free correction can close with Green.
         state.tdd = {
           ...createHandoff({
             issue: number,
@@ -415,23 +427,25 @@ export async function orchestratorMain() {
             cycle: tdd.cycle + 1,
           }),
           expectedFailures: tdd.expectedFailures,
+          evidence: tdd.evidence,
           acceptedRed: acceptedRedOf(tdd),
         };
         state.fixPR = prNumber;
+        delete state.refusedGreen;
       } else {
-        if (testFree) {
-          const changedTest = changedPaths.find((path) => isTestPath(path, context.config));
-          if (changedTest)
-            throw new Error(
-              `A correction cycle that changes tests needs a Red: ${changedTest} changed since the cycle started; run verify --phase red`,
-            );
-          if (!tdd.acceptedRed || !tdd.expectedFailures?.length)
-            throw new Error(
-              "A correction cycle without an accepted earlier Red needs a Red; run verify --phase red",
-            );
-        }
-        // A test-free correction may change implementation paths, never tests or protected paths.
-        assertRoleChanges(paths, testFree ? ROLES.IMPLEMENTER : tdd.owner, context.config);
+        if (testFree && (!tdd.acceptedRed || !tdd.expectedFailures?.length))
+          throw new Error(
+            "A correction cycle without an accepted earlier Red needs a Red; run verify --phase red",
+          );
+        // Authored edits to existing tests stay allowed; the accepted tests passing decides them.
+        let editedTests = [];
+        if (authoring) editedTests = assertAuthoredChanges(changedPaths, context.config);
+        else
+          assertRoleChanges(
+            changedPaths.map((filename) => ({ filename })),
+            tdd.owner,
+            context.config,
+          );
         if (task === ORCHESTRATOR_COMMANDS.HANDOFF) {
           state.tdd = returnToTester({ ...tdd, head }, values[ORCHESTRATOR_OPTIONS.REASON]);
         } else {
@@ -448,6 +462,20 @@ export async function orchestratorMain() {
                 ? "This tester-owned cycle needs a Red; run verify --phase red"
                 : "Verification phase must match the current exclusive role owner",
             );
+          if (phase === TDD_STAGES.GREEN)
+            await assertExistingTestEdits({
+              root: process.cwd(),
+              git: command,
+              config: context.config,
+              tests: editedTests,
+              reference: tdd.head,
+              head,
+              trustedBase,
+              expectedFailures: tdd.expectedFailures,
+              remedy: testFree
+                ? "run verify --phase red"
+                : `return ownership to the tester with grait orchestrator handoff --issue ${number} --reason TEXT`,
+            });
           const expectedFile = phase === TDD_STAGES.RED && values[ORCHESTRATOR_OPTIONS.EXPECTED];
           const expectedFailures = expectedFile
             ? JSON.parse(await readFile(expectedFile, "utf8"))

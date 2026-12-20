@@ -215,6 +215,26 @@ export function assertRoleChanges(files, role, config) {
 }
 
 /**
+ * Checks the paths an implementer authored. Edits to existing test files stay within the tester's
+ * write scope and are decided by the accepted tests at the candidate, not by who made them.
+ * @param {string[]} paths Repository-relative paths the implementer authored.
+ * @param {object} config Workflow configuration.
+ * @returns {string[]} The authored test paths.
+ * @throws {Error} If a path is protected or outside both roles' write scopes.
+ */
+export function assertAuthoredChanges(paths, config) {
+  const files = (selected) => selected.map((filename) => ({ filename }));
+  const tests = paths.filter((path) => isTestPath(path, config));
+  assertRoleChanges(
+    files(paths.filter((path) => !tests.includes(path))),
+    ROLES.IMPLEMENTER,
+    config,
+  );
+  assertRoleChanges(files(tests), ROLES.TESTER, config);
+  return tests;
+}
+
+/**
  * Records the next role and accepted commit for a TDD handoff.
  * @param {object} options Handoff identity and acceptance data.
  * @param {number} options.issue Issue number.
